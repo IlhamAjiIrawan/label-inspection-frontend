@@ -2136,7 +2136,9 @@
     function dualUpdateBackMini() {
         if (!dualBackMiniEl || !lastCaptureBack) return;
         if (dualBackPreviewEl) dualBackPreviewEl.src = lastCaptureBack.url;
-        if (backReviewImgEl && lastCaptureBack.url) backReviewImgEl.src = lastCaptureBack.url;
+        if (backReviewImgEl && lastCaptureBack.url) {
+            backReviewImgEl.src = lastCaptureBack.annotatedUrl || lastCaptureBack.url;
+        }
         if (dualBackMetaEl && selectedTemplate) {
             var sizeTxt = lastCaptureBack.widthCm + ' x ' + lastCaptureBack.heightCm + ' cm';
             dualBackMetaEl.textContent = selectedTemplate.id + ' - ' + selectedTemplate.name + ' - ' + sizeTxt + ' - ' + lastCaptureBack.filename;
@@ -2145,8 +2147,8 @@
     }
 
     function dualSyncResultImages() {
-        if (dualFrontImgEl && lastCaptureFront) dualFrontImgEl.src = lastCaptureFront.url;
-        if (dualBackImgEl && lastCaptureBack) dualBackImgEl.src = lastCaptureBack.url;
+        if (dualFrontImgEl && lastCaptureFront) dualFrontImgEl.src = lastCaptureFront.annotatedUrl || lastCaptureFront.url;
+        if (dualBackImgEl && lastCaptureBack) dualBackImgEl.src = lastCaptureBack.annotatedUrl || lastCaptureBack.url;
         ['front', 'back'].forEach(function (side) {
             [1, 2].forEach(function (idx) {
                 var cap = splitGetCap(side, idx);
@@ -2164,6 +2166,7 @@
         splitResetPanels(side);
         dualSyncSplitAggregates();
         if (side === 'front') {
+            if (lastCaptureFront) lastCaptureFront.annotatedUrl = null;
             pendingOcrFront = null; dualFrontDone = false;
             dualSetBadge(dualFrontBadgeEl, 'idle', 'idle');
             if (dualFrontOcrEl) dualFrontOcrEl.textContent = 'Belum OCR — atur rotasi lalu tekan Proses.';
@@ -2171,6 +2174,7 @@
             dualShowMiniFeedback('Rotasi diubah — tekan Simpan.', false);
             dualSetStageInfo('front');
         } else {
+            if (lastCaptureBack) lastCaptureBack.annotatedUrl = null;
             pendingOcrBack = null; dualBackDone = false;
             dualSetBadge(dualBackBadgeEl, 'idle', 'idle');
             if (dualBackOcrEl) dualBackOcrEl.textContent = 'Belum OCR — atur rotasi lalu tekan Proses.';
@@ -2502,7 +2506,9 @@
         if (lastCaptureFront) {
             dualFrontMiniEl.classList.remove('hidden');
             if (dualFrontThumbEl) dualFrontThumbEl.src = lastCaptureFront.url;
-            if (frontReviewImgEl && lastCaptureFront.url) frontReviewImgEl.src = lastCaptureFront.url;
+            if (frontReviewImgEl && lastCaptureFront.url) {
+                frontReviewImgEl.src = lastCaptureFront.annotatedUrl || lastCaptureFront.url;
+            }
             if (dualFrontMetaEl && selectedTemplate) {
                 // Pakai angka rotated vertical dari capture (3.5 x 16 cm), bukan guide horizontal.
                 var sizeTxt = lastCaptureFront.widthCm + ' x ' + lastCaptureFront.heightCm + ' cm';
@@ -2594,6 +2600,7 @@
         var cap = {
             blob: fullBlob,
             url: URL.createObjectURL(fullBlob),
+            annotatedUrl: data.annotated_preview || null,
             filename: dualBuildFilename(side),
             templateId: tId,
             templateName: tName,
@@ -2681,11 +2688,14 @@
             dualSetBadge(dualBackBadgeEl, 'idle', 'idle');
             try { stopCamera(); } catch (e) {}
 
+            dualSetStageInfo('back');
+            dualShowBackMini(cap);
+
             splitSetAdjustVisible('back', false);
             splitSetTripleVisible('back', true);
 
             if (backReviewImgEl) {
-                backReviewImgEl.src = data.annotated_preview || cap.url;
+                backReviewImgEl.src = cap.annotatedUrl || data.annotated_preview || cap.url;
             }
 
             var bEls1 = splitPanelEls('back', 1), bEls2 = splitPanelEls('back', 2);
@@ -2697,8 +2707,6 @@
             if (bEls2.res.img) bEls2.res.img.src = cap2.url;
             if (bEls2.mini.meta) bEls2.mini.meta.textContent = 'Label 2 · ' + slot2.w + ' × ' + slot2.h + ' px' + (slot2.is_fallback ? ' (Auto)' : ' (OpenCV)');
 
-            dualSetStageInfo('back');
-            dualShowBackMini(cap);
             dualShowBackMiniFeedback('Label terdeteksi! Memproses OCR Label 1...', false);
         }
 

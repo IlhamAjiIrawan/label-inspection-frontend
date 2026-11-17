@@ -36,7 +36,7 @@ class CheckSplitOcrController extends Controller
             'check_session_code'  => 'required|string|max:64|regex:/^CHK-[A-Za-z0-9\-_]+$/',
             'side'                => 'required|string|in:front,back',
             'label_slot'          => 'required|integer|min:1|max:2',
-            'template_id'         => 'required|string|in:S,M,L,XL,TL',
+            'template_id'         => 'required|string|in:S,M,L,XL,TL,AUTO',
             'template_name'       => 'required|string|max:50',
             'template_width'      => 'required|integer|min:1',
             'template_height'     => 'required|integer|min:1',

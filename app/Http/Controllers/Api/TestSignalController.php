@@ -131,7 +131,7 @@ class TestSignalController extends Controller
     {
         $validated = $request->validate([
             'image'           => 'required|image|max:5120',
-            'template_id'     => 'required|string|in:S,M,L,XL,TL',
+            'template_id'     => 'required|string|in:S,M,L,XL,TL,AUTO',
             'template_name'   => 'required|string|max:50',
             'template_width'  => 'required|integer|min:1',
             'template_height' => 'required|integer|min:1',
@@ -383,7 +383,7 @@ class TestSignalController extends Controller
     {
         $validated = $request->validate([
             'image'           => 'required|image|max:5120',
-            'template_id'     => 'required|string|in:S,M,L,XL,TL',
+            'template_id'     => 'required|string|in:S,M,L,XL,TL,AUTO',
             'template_name'   => 'required|string|max:50',
             'template_width'  => 'required|integer|min:1',
             'template_height' => 'required|integer|min:1',

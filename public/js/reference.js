@@ -2288,8 +2288,19 @@
             var fd = new FormData();
             fd.append('image', blob, 'process-' + side + '.png');
             var token = '';
-            try { token = sessionStorage.getItem('label_inspection_token'); } catch (e) {}
-            var headers = token ? { 'Authorization': 'Bearer ' + token } : {};
+            try { token = sessionStorage.getItem('label_inspection_token') || localStorage.getItem('label_inspection_token') || ''; } catch (e) {}
+            if (!token) {
+                if (side === 'front') dualShowMiniFeedback('Sesi telah berakhir. Silakan login kembali.', true);
+                else dualShowBackMiniFeedback('Sesi telah berakhir. Silakan login kembali.', true);
+                dualSetBusy(side, false);
+                dualSetRotateUI(side, true);
+                dualSetProcessUI(side, true);
+                return;
+            }
+            var headers = {
+                'Authorization': 'Bearer ' + token,
+                'Accept': 'application/json'
+            };
 
             fetch('/api/references/detect-regions', {
                 method: 'POST',
@@ -2297,7 +2308,24 @@
                 body: fd
             })
             .then(function (res) {
-                if (!res.ok) throw new Error('HTTP ' + res.status);
+                if (res.status === 401) {
+                    try { sessionStorage.removeItem('label_inspection_token'); } catch (e) {}
+                    throw new Error('UNAUTHORIZED');
+                }
+                var ct = res.headers.get('content-type') || '';
+                if (!res.ok) {
+                    if (ct.indexOf('application/json') !== -1) {
+                        return res.json().then(function (d) {
+                            var firstErr = (d && d.errors && typeof d.errors === 'object') ? Object.values(d.errors)[0] : null;
+                            var errDetail = Array.isArray(firstErr) ? firstErr[0] : firstErr;
+                            throw new Error(errDetail || (d && d.message) || ('HTTP ' + res.status));
+                        });
+                    }
+                    throw new Error('Server error (HTTP ' + res.status + ')');
+                }
+                if (ct.indexOf('application/json') === -1) {
+                    throw new Error('Respon server bukan format JSON yang valid');
+                }
                 return res.json();
             })
             .then(function (data) {
@@ -2314,8 +2342,11 @@
             })
             .catch(function (err) {
                 console.error('[AUTO-DETECT] Deteksi gagal:', err);
-                if (side === 'front') dualShowMiniFeedback('Gagal deteksi otomatis. Periksa koneksi backend.', true);
-                else dualShowBackMiniFeedback('Gagal deteksi otomatis. Periksa koneksi backend.', true);
+                var errMsg = (err && err.message === 'UNAUTHORIZED')
+                    ? 'Sesi berakhir. Silakan login kembali.'
+                    : ((err && err.message) || 'Gagal deteksi otomatis. Periksa koneksi backend.');
+                if (side === 'front') dualShowMiniFeedback(errMsg, true);
+                else dualShowBackMiniFeedback(errMsg, true);
                 dualSetBusy(side, false);
                 dualSetRotateUI(side, true);
                 dualSetProcessUI(side, true);
@@ -2802,7 +2833,7 @@
         var cap = (side === 'front') ? lastCaptureFront : lastCaptureBack;
         if (!cap || !cap.blob) return;
         var token = '';
-        try { token = sessionStorage.getItem('label_inspection_token'); } catch (e) {}
+        try { token = sessionStorage.getItem('label_inspection_token') || localStorage.getItem('label_inspection_token') || ''; } catch (e) {}
         if (!token) { dualRenderOcrError(side, 'Sesi telah berakhir. Silakan login kembali.'); return; }
         var aborter = dualGetAbort(side);
         dualSetBadge(side === 'front' ? dualFrontBadgeEl : dualBackBadgeEl, 'processing', 'processing');
@@ -2820,7 +2851,14 @@
         fd.append('resolution_w', cap.widthPx);
         fd.append('resolution_h', cap.heightPx);
         fd.append('filesize', cap.filesize);
-        var fetchOpts = { method: 'POST', headers: { 'Authorization': 'Bearer ' + token }, body: fd };
+        var fetchOpts = {
+            method: 'POST',
+            headers: {
+                'Authorization': 'Bearer ' + token,
+                'Accept': 'application/json'
+            },
+            body: fd
+        };
         if (aborter && aborter.signal) fetchOpts.signal = aborter.signal;
         var capturedFilename = cap.filename;
         fetch('/api/ocr/preview', fetchOpts).then(function (res) {
@@ -2829,7 +2867,16 @@
                 var wait = (d && d.retry_after_seconds) || 60;
                 throw new Error('RATE_LIMITED:' + wait);
             }, function () { throw new Error('RATE_LIMITED:60'); });
-            if (!res.ok) return res.json().then(function (d) { throw new Error(d.message || 'Server error'); });
+            var ct = res.headers.get('content-type') || '';
+            if (!res.ok) {
+                if (ct.indexOf('application/json') !== -1) {
+                    return res.json().then(function (d) { throw new Error((d && d.message) || ('HTTP ' + res.status)); });
+                }
+                throw new Error('Server error (HTTP ' + res.status + ')');
+            }
+            if (ct.indexOf('application/json') === -1) {
+                throw new Error('Respon server bukan format JSON yang valid');
+            }
             return res.json();
         }).then(function (data) {
             var syncOcr = null;
@@ -2925,7 +2972,7 @@
             return;
         }
         var token = '';
-        try { token = sessionStorage.getItem('label_inspection_token'); } catch (e) {}
+        try { token = sessionStorage.getItem('label_inspection_token') || localStorage.getItem('label_inspection_token') || ''; } catch (e) {}
         if (!token) {
             dualRenderSplitOcrError(side, idx, 'Sesi telah berakhir. Silakan login kembali.');
             if (typeof doneCb === 'function') { try { doneCb(); } catch (e) {} }
@@ -2955,7 +3002,14 @@
         fd.append('resolution_w', cap.widthPx);
         fd.append('resolution_h', cap.heightPx);
         fd.append('filesize', cap.filesize);
-        var fetchOpts = { method: 'POST', headers: { 'Authorization': 'Bearer ' + token }, body: fd };
+        var fetchOpts = {
+            method: 'POST',
+            headers: {
+                'Authorization': 'Bearer ' + token,
+                'Accept': 'application/json'
+            },
+            body: fd
+        };
         if (aborter && aborter.signal) fetchOpts.signal = aborter.signal;
         var capturedFilename = cap.filename;
         fetch('/api/ocr/preview', fetchOpts).then(function (res) {
@@ -2964,7 +3018,20 @@
                 var wait = (d && d.retry_after_seconds) || 60;
                 throw new Error('RATE_LIMITED:' + wait);
             }, function () { throw new Error('RATE_LIMITED:60'); });
-            if (!res.ok) return res.json().then(function (d) { throw new Error(d.message || 'Server error'); });
+            var ct = res.headers.get('content-type') || '';
+            if (!res.ok) {
+                if (ct.indexOf('application/json') !== -1) {
+                    return res.json().then(function (d) {
+                        var firstErr = (d && d.errors && typeof d.errors === 'object') ? Object.values(d.errors)[0] : null;
+                        var errDetail = Array.isArray(firstErr) ? firstErr[0] : firstErr;
+                        throw new Error(errDetail || (d && d.message) || ('HTTP ' + res.status));
+                    });
+                }
+                throw new Error('Server error (HTTP ' + res.status + ')');
+            }
+            if (ct.indexOf('application/json') === -1) {
+                throw new Error('Respon server bukan format JSON yang valid');
+            }
             return res.json();
         }).then(function (data) {
             var syncOcr = null;
@@ -3397,12 +3464,28 @@
         fd.append('resolution_h', cap.heightPx);
         fd.append('filesize', cap.filesize);
         dualAppendOcr(fd, ocr);
-        return fetch('/api/references', { method: 'POST', headers: { 'Authorization': 'Bearer ' + token }, body: fd })
-            .then(function (res) {
-                if (res.status === 401) throw new Error('UNAUTHORIZED');
-                if (!res.ok) return res.json().then(function (d) { throw new Error(d.message || ('HTTP ' + res.status)); });
-                return res.json();
-            });
+        return fetch('/api/references', {
+            method: 'POST',
+            headers: {
+                'Authorization': 'Bearer ' + token,
+                'Accept': 'application/json'
+            },
+            body: fd
+        })
+        .then(function (res) {
+            if (res.status === 401) throw new Error('UNAUTHORIZED');
+            var ct = res.headers.get('content-type') || '';
+            if (!res.ok) {
+                if (ct.indexOf('application/json') !== -1) {
+                    return res.json().then(function (d) { throw new Error((d && d.message) || ('HTTP ' + res.status)); });
+                }
+                throw new Error('Server error (HTTP ' + res.status + ')');
+            }
+            if (ct.indexOf('application/json') === -1) {
+                throw new Error('Respon server bukan format JSON yang valid');
+            }
+            return res.json();
+        });
     }
 
     function dualSetSaving(busy, text) {

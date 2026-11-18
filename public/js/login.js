@@ -146,6 +146,15 @@
 
         initNikInput();
 
+        var notice = null;
+        try {
+            notice = sessionStorage.getItem('login_notice');
+            if (notice) {
+                sessionStorage.removeItem('login_notice');
+                showError('error-box', notice);
+            }
+        } catch (e) {}
+
         document.addEventListener('keydown', function (e) {
             if (e.key === 'Escape') hideError('error-box');
         });
@@ -190,6 +199,10 @@
                     if (result.ok && result.data.token) {
                         setToken(result.data.token);
                         window.location.href = '/dashboard';
+                    } else if (result.status === 403) {
+                        var inactiveMsg = (result.data && result.data.message) ? result.data.message : 'Akun Anda sedang dinonaktifkan. Hubungi Supervisor/Admin QC.';
+                        showError('error-box', inactiveMsg);
+                        setFieldInvalid(nikInput, true);
                     } else if (result.status === 429) {
                         showError('error-box', 'Too many attempts. Please try again later.');
                     } else if (result.status === 422) {

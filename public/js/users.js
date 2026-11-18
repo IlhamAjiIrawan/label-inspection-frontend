@@ -1,0 +1,849 @@
+(function () {
+    'use strict';
+
+    var state = {
+        currentPage: 1,
+        lastPage: 1,
+        total: 0,
+        perPage: 15,
+        search: '',
+        role: '',
+        status: '',
+        currentUser: null,
+        users: [],
+        isLoading: false,
+        deleteTarget: null
+    };
+
+    var searchTimer = null;
+
+    // DOM Elements
+    var tableBody, paginationContainer, paginationInfo, paginationPageNum, btnPrevPage, btnNextPage;
+    var filterSearch, filterRole, filterStatus, btnRefreshList, refreshIcon;
+    var toastBanner, toastMessage, toastIcon, toastClose;
+
+    // KPI Stat elements
+    var statTotal, statOperators, statAdmins, statInactive;
+
+    // Modals
+    var modalAdd, formAdd, addName, addNik, addNikCounter, addIsActive, addErrorBox, btnSubmitAdd;
+    var modalEdit, formEdit, editUserId, editName, editNik, editNikCounter, editIsActive, editErrorBox, btnSubmitEdit, editRoleContainer, editSelfRoleNotice, editStatusToggleWrapper;
+    var modalDelete, deleteUserName, deleteUserNik, deleteErrorBox, btnConfirmDelete;
+
+    function initDom() {
+        tableBody = document.getElementById('user-table-body');
+        paginationContainer = document.getElementById('pagination-container');
+        paginationInfo = document.getElementById('pagination-info');
+        paginationPageNum = document.getElementById('pagination-page-num');
+        btnPrevPage = document.getElementById('btn-prev-page');
+        btnNextPage = document.getElementById('btn-next-page');
+
+        filterSearch = document.getElementById('filter-search');
+        filterRole = document.getElementById('filter-role');
+        filterStatus = document.getElementById('filter-status');
+        btnRefreshList = document.getElementById('btn-refresh-list');
+        refreshIcon = document.getElementById('refresh-icon');
+
+        toastBanner = document.getElementById('toast-banner');
+        toastMessage = document.getElementById('toast-message');
+        toastIcon = document.getElementById('toast-icon');
+        toastClose = document.getElementById('toast-close');
+
+        // Stats
+        statTotal = document.getElementById('stat-total');
+        statOperators = document.getElementById('stat-operators');
+        statAdmins = document.getElementById('stat-admins');
+        statInactive = document.getElementById('stat-inactive');
+
+        // Add User Modal elements
+        modalAdd = document.getElementById('modal-add-user');
+        formAdd = document.getElementById('form-add-user');
+        addName = document.getElementById('add-name');
+        addNik = document.getElementById('add-nik');
+        addNikCounter = document.getElementById('add-nik-counter');
+        addIsActive = document.getElementById('add-is-active');
+        addErrorBox = document.getElementById('add-error-box');
+        btnSubmitAdd = document.getElementById('btn-submit-add');
+
+        // Edit User Modal elements
+        modalEdit = document.getElementById('modal-edit-user');
+        formEdit = document.getElementById('form-edit-user');
+        editUserId = document.getElementById('edit-user-id');
+        editName = document.getElementById('edit-name');
+        editNik = document.getElementById('edit-nik');
+        editNikCounter = document.getElementById('edit-nik-counter');
+        editIsActive = document.getElementById('edit-is-active');
+        editErrorBox = document.getElementById('edit-error-box');
+        btnSubmitEdit = document.getElementById('btn-submit-edit');
+        editRoleContainer = document.getElementById('edit-role-container');
+        editSelfRoleNotice = document.getElementById('edit-self-role-notice');
+        editStatusToggleWrapper = document.getElementById('edit-status-toggle-wrapper');
+
+        // Delete Modal elements
+        modalDelete = document.getElementById('modal-delete-user');
+        deleteUserName = document.getElementById('delete-user-name');
+        deleteUserNik = document.getElementById('delete-user-nik');
+        deleteErrorBox = document.getElementById('delete-error-box');
+        btnConfirmDelete = document.getElementById('btn-confirm-delete');
+    }
+
+    // --- Toast / Notification Helper ---
+    var toastTimeout = null;
+    function showToast(message, type) {
+        if (!toastBanner) return;
+        if (toastTimeout) clearTimeout(toastTimeout);
+
+        var isSuccess = type !== 'error';
+        toastMessage.textContent = message;
+
+        if (toastIcon) {
+            toastIcon.innerHTML = isSuccess
+                ? '<svg class="w-5 h-5 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>'
+                : '<svg class="w-5 h-5 text-[#E04438]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>';
+        }
+
+        toastBanner.classList.remove('hidden');
+
+        toastTimeout = setTimeout(function () {
+            toastBanner.classList.add('hidden');
+        }, 4000);
+    }
+
+    function formatDate(isoStr) {
+        if (!isoStr) return '-';
+        try {
+            var d = new Date(isoStr);
+            return d.toLocaleDateString('id-ID', {
+                day: 'numeric',
+                month: 'short',
+                year: 'numeric'
+            });
+        } catch (e) {
+            return isoStr.substring(0, 10);
+        }
+    }
+
+    function formatNikDisplay(nik) {
+        if (!nik) return '-';
+        if (nik.length === 9) {
+            return nik.slice(0, 3) + ' ' + nik.slice(3, 6) + ' ' + nik.slice(6);
+        }
+        return nik;
+    }
+
+    // --- Fetch Users API ---
+    function fetchUsers(page) {
+        if (state.isLoading) return;
+        state.isLoading = true;
+        state.currentPage = page || 1;
+
+        renderLoading();
+        if (refreshIcon) refreshIcon.classList.add('animate-spin');
+
+        var params = new URLSearchParams({
+            page: state.currentPage,
+            per_page: state.perPage
+        });
+        if (state.search) params.append('search', state.search);
+        if (state.role) params.append('role', state.role);
+        if (state.status !== '') params.append('status', state.status);
+
+        fetch('/api/users?' + params.toString(), {
+            method: 'GET',
+            headers: App.authHeaders()
+        })
+            .then(function (response) {
+                if (response.status === 401) {
+                    App.clearToken();
+                    window.location.href = '/login';
+                    throw new Error('unauthorized');
+                }
+                if (response.status === 403) {
+                    alert('Akses Ditolak: Hanya Admin QC yang berhak mengakses halaman ini.');
+                    window.location.href = '/dashboard';
+                    throw new Error('forbidden');
+                }
+                if (!response.ok) throw new Error('fetch_error');
+                return response.json();
+            })
+            .then(function (res) {
+                if (!res.success) throw new Error(res.message || 'Gagal memuat user');
+                state.users = res.data || [];
+                var meta = res.meta || {};
+                state.currentPage = meta.current_page || 1;
+                state.lastPage = meta.last_page || 1;
+                state.total = meta.total || 0;
+
+                // Update Stats
+                if (res.stats) {
+                    if (statTotal) statTotal.textContent = res.stats.total;
+                    if (statOperators) statOperators.textContent = res.stats.operators;
+                    if (statAdmins) statAdmins.textContent = res.stats.admins;
+                    if (statInactive) statInactive.textContent = res.stats.inactive;
+                }
+
+                renderTable();
+                renderPagination();
+            })
+            .catch(function (err) {
+                if (err.message !== 'unauthorized' && err.message !== 'forbidden') {
+                    renderError(err.message || 'Gagal memuat data dari server.');
+                }
+            })
+            .finally(function () {
+                state.isLoading = false;
+                if (refreshIcon) refreshIcon.classList.remove('animate-spin');
+            });
+    }
+
+    function renderLoading() {
+        if (!tableBody) return;
+        tableBody.innerHTML =
+            '<tr>' +
+            '  <td colspan="6" class="px-6 py-12 text-center text-[#6C757D]">' +
+            '    <div class="inline-flex items-center gap-2.5">' +
+            '      <svg class="w-5 h-5 animate-spin text-[#0284C7]" fill="none" viewBox="0 0 24 24">' +
+            '        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>' +
+            '        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>' +
+            '      </svg>' +
+            '      <span class="text-sm font-medium">Memuat data karyawan...</span>' +
+            '    </div>' +
+            '  </td>' +
+            '</tr>';
+    }
+
+    function renderError(msg) {
+        if (!tableBody) return;
+        tableBody.innerHTML =
+            '<tr>' +
+            '  <td colspan="6" class="px-6 py-8 text-center text-[#E04438]">' +
+            '    <p class="font-semibold text-sm">' + escapeHtml(msg) + '</p>' +
+            '    <button type="button" class="btn-retry mt-3 px-4 py-2 rounded-xl border border-[#6C757D]/30 bg-[#F8F9FA] text-xs font-semibold text-[#212529] hover:bg-white transition">Coba Segarkan Kembali</button>' +
+            '  </td>' +
+            '</tr>';
+
+        var btnRetry = tableBody.querySelector('.btn-retry');
+        if (btnRetry) {
+            btnRetry.addEventListener('click', function () {
+                fetchUsers(state.currentPage);
+            });
+        }
+    }
+
+    function renderTable() {
+        if (!tableBody) return;
+        if (!state.users || state.users.length === 0) {
+            tableBody.innerHTML =
+                '<tr>' +
+                '  <td colspan="6" class="px-6 py-12 text-center text-[#6C757D]">' +
+                '    <div class="max-w-xs mx-auto">' +
+                '      <div class="w-12 h-12 mx-auto rounded-2xl bg-[#E9ECEF] border border-[#6C757D]/20 flex items-center justify-center text-[#6C757D] mb-3">' +
+                '        <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">' +
+                '          <path stroke-linecap="round" stroke-linejoin="round" d="M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z"/>' +
+                '        </svg>' +
+                '      </div>' +
+                '      <p class="font-bold text-[#212529]">Tidak ada karyawan ditemukan</p>' +
+                '      <p class="text-xs text-[#6C757D] mt-1">Coba sesuaikan kata kunci pencarian atau bersihkan filter.</p>' +
+                '    </div>' +
+                '  </td>' +
+                '</tr>';
+            return;
+        }
+
+        var myId = state.currentUser ? state.currentUser.id : null;
+        var html = '';
+
+        state.users.forEach(function (u) {
+            var isSelf = (myId !== null && u.id === myId);
+            var initial = u.name ? u.name.charAt(0).toUpperCase() : '?';
+            var isAdmin = (u.role === 'admin');
+            var isActive = Boolean(u.is_active);
+
+            html += '<tr class="hover:bg-[#F8F9FA] transition group border-b border-[#6C757D]/10 last:border-b-0" data-user-id="' + u.id + '">';
+
+            // 1. User (Avatar + Name + Self badge)
+            html += '<td class="px-5 py-3.5 whitespace-nowrap">';
+            html += '  <div class="flex items-center gap-3">';
+            html += '    <div class="size-9 rounded-full flex items-center justify-center text-sm font-bold ' +
+                (isAdmin ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-sky-100 text-[#0284C7] border border-[#0284C7]/30') + '">' +
+                escapeHtml(initial) + '</div>';
+            html += '    <div class="min-w-0">';
+            html += '      <div class="flex items-center gap-2">';
+            html += '        <span class="font-bold text-[#212529] text-sm">' + escapeHtml(u.name || '-') + '</span>';
+            if (isSelf) {
+                html += '        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-[#0284C7] border border-[#0284C7]/20">Akun Anda</span>';
+            }
+            html += '      </div>';
+            html += '      <span class="text-xs text-[#6C757D]">' + escapeHtml(u.username || '-') + '</span>';
+            html += '    </div>';
+            html += '  </div>';
+            html += '</td>';
+
+            // 2. NIK (Monospace Tag)
+            html += '<td class="px-5 py-3.5 whitespace-nowrap">';
+            html += '  <span class="font-mono text-xs font-bold text-[#212529] tracking-wider bg-[#F8F9FA] px-2.5 py-1 rounded-lg border border-[#6C757D]/20 inline-block">' +
+                escapeHtml(formatNikDisplay(u.nik)) + '</span>';
+            html += '</td>';
+
+            // 3. Role Badge
+            html += '<td class="px-5 py-3.5 whitespace-nowrap">';
+            if (isAdmin) {
+                html += '<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/10 text-amber-800 border border-amber-500/30">';
+                html += '<svg class="w-3.5 h-3.5 text-amber-700" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>';
+                html += 'Admin QC</span>';
+            } else {
+                html += '<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-500/10 text-[#0284C7] border border-[#0284C7]/30">';
+                html += '<svg class="w-3.5 h-3.5 text-[#0284C7]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>';
+                html += 'Operator QC</span>';
+            }
+            html += '</td>';
+
+            // 4. Status Toggle Switch
+            html += '<td class="px-5 py-3.5 whitespace-nowrap">';
+            if (isSelf) {
+                html += '<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-300 cursor-default" title="Akun Anda selalu aktif">';
+                html += '<span class="size-1.5 rounded-full bg-emerald-500"></span> Aktif</span>';
+            } else {
+                html += '<button type="button" data-action="toggle-status" data-id="' + u.id + '" data-status="' + (isActive ? 'active' : 'inactive') + '" ' +
+                    'class="inline-flex items-center gap-1.5 group/btn cursor-pointer transition focus:outline-none" title="Klik untuk ubah status aktif">';
+                if (isActive) {
+                    html += '<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-300 group-hover/btn:border-emerald-400 transition">';
+                    html += '<span class="size-1.5 rounded-full bg-emerald-500 animate-pulse"></span> Aktif</span>';
+                } else {
+                    html += '<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#E9ECEF] text-[#6C757D] border border-[#6C757D]/30 group-hover/btn:border-[#6C757D]/50 transition">';
+                    html += '<span class="size-1.5 rounded-full bg-gray-400"></span> Nonaktif</span>';
+                }
+                html += '<svg class="w-3.5 h-3.5 text-[#6C757D] opacity-40 group-hover/btn:opacity-100 transition" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"/></svg>';
+                html += '</button>';
+            }
+            html += '</td>';
+
+            // 5. Created At
+            html += '<td class="px-5 py-3.5 whitespace-nowrap text-xs text-[#6C757D]">';
+            html += escapeHtml(formatDate(u.created_at));
+            html += '</td>';
+
+            // 6. Actions (Edit & Delete)
+            html += '<td class="px-5 py-3.5 whitespace-nowrap text-right text-sm font-medium">';
+            html += '  <div class="inline-flex items-center justify-end gap-2">';
+            // Edit
+            html += '    <button type="button" data-action="edit" data-id="' + u.id + '" ' +
+                'class="px-2.5 py-1.5 rounded-xl border border-[#6C757D]/30 bg-[#F8F9FA] hover:bg-white text-[#212529] hover:border-[#0284C7] hover:text-[#0284C7] text-xs font-semibold inline-flex items-center gap-1 transition" title="Edit Data Karyawan">';
+            html += '      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>';
+            html += '      <span>Edit</span>';
+            html += '    </button>';
+
+            // Delete (disabled if self)
+            if (isSelf) {
+                html += '    <button type="button" disabled class="px-2.5 py-1.5 rounded-xl border border-[#6C757D]/20 bg-[#F8F9FA] text-[#6C757D]/40 text-xs font-semibold inline-flex items-center gap-1 cursor-not-allowed" title="Tidak dapat menghapus akun sendiri">';
+                html += '      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>';
+                html += '      <span>Delete</span>';
+                html += '    </button>';
+            } else {
+                html += '    <button type="button" data-action="delete" data-id="' + u.id + '" ' +
+                    'class="px-2.5 py-1.5 rounded-xl border border-[#E04438]/40 bg-[#F8F9FA] hover:bg-[#E04438]/10 text-[#E04438] text-xs font-semibold inline-flex items-center gap-1 transition" title="Hapus Karyawan">';
+                html += '      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>';
+                html += '      <span>Delete</span>';
+                html += '    </button>';
+            }
+
+            html += '  </div>';
+            html += '</td>';
+
+            html += '</tr>';
+        });
+
+        tableBody.innerHTML = html;
+        attachTableEvents();
+    }
+
+    function renderPagination() {
+        if (!paginationContainer) return;
+        if (state.total === 0) {
+            paginationContainer.classList.add('hidden');
+            return;
+        }
+
+        paginationContainer.classList.remove('hidden');
+        var from = ((state.currentPage - 1) * state.perPage) + 1;
+        var to = Math.min(state.currentPage * state.perPage, state.total);
+
+        if (paginationInfo) {
+            paginationInfo.textContent = 'Menampilkan ' + from + '-' + to + ' dari ' + state.total + ' user terdaftar';
+        }
+        if (paginationPageNum) {
+            paginationPageNum.textContent = state.currentPage + ' / ' + state.lastPage;
+        }
+        if (btnPrevPage) {
+            btnPrevPage.disabled = (state.currentPage <= 1);
+        }
+        if (btnNextPage) {
+            btnNextPage.disabled = (state.currentPage >= state.lastPage);
+        }
+    }
+
+    function attachTableEvents() {
+        if (!tableBody) return;
+
+        // Toggle Status buttons
+        tableBody.querySelectorAll('[data-action="toggle-status"]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                var id = btn.getAttribute('data-id');
+                var currentStatus = btn.getAttribute('data-status');
+                var newStatus = (currentStatus !== 'active');
+                handleToggleStatus(id, newStatus, btn);
+            });
+        });
+
+        // Edit buttons
+        tableBody.querySelectorAll('[data-action="edit"]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                var id = parseInt(btn.getAttribute('data-id'), 10);
+                var user = state.users.find(function (x) { return x.id === id; });
+                if (user) openEditModal(user);
+            });
+        });
+
+        // Delete buttons
+        tableBody.querySelectorAll('[data-action="delete"]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                var id = parseInt(btn.getAttribute('data-id'), 10);
+                var user = state.users.find(function (x) { return x.id === id; });
+                if (user) openDeleteModal(user);
+            });
+        });
+    }
+
+    // --- Action: Toggle Status Aktif/Nonaktif ---
+    function handleToggleStatus(userId, shouldBeActive, btnEl) {
+        btnEl.disabled = true;
+        btnEl.classList.add('opacity-50');
+
+        fetch('/api/users/' + userId + '/toggle-active', {
+            method: 'PATCH',
+            headers: App.authHeaders(),
+            body: JSON.stringify({ is_active: shouldBeActive })
+        })
+            .then(function (res) {
+                return res.json().then(function (data) {
+                    return { ok: res.ok, status: res.status, data: data };
+                });
+            })
+            .then(function (result) {
+                if (!result.ok) {
+                    throw new Error(result.data.message || 'Gagal mengubah status user.');
+                }
+                var updated = result.data.data;
+                showToast(result.data.message || 'Status user berhasil diperbarui.', 'success');
+                // Refresh list & stats
+                fetchUsers(state.currentPage);
+            })
+            .catch(function (err) {
+                showToast(err.message || 'Terjadi kesalahan saat mengubah status.', 'error');
+            })
+            .finally(function () {
+                btnEl.disabled = false;
+                btnEl.classList.remove('opacity-50');
+            });
+    }
+
+    // --- Modal Add User Handlers ---
+    function openAddModal() {
+        if (!modalAdd) return;
+        if (formAdd) formAdd.reset();
+        if (addNikCounter) addNikCounter.textContent = '0/9 digit';
+        if (addErrorBox) {
+            addErrorBox.textContent = '';
+            addErrorBox.classList.add('hidden');
+        }
+        modalAdd.classList.remove('hidden');
+        if (addName) addName.focus();
+    }
+
+    function closeAddModal() {
+        if (modalAdd) modalAdd.classList.add('hidden');
+    }
+
+    function handleAddSubmit(e) {
+        e.preventDefault();
+        var name = (addName ? addName.value : '').trim();
+        var nik = (addNik ? addNik.value : '').trim();
+        var roleEl = formAdd ? formAdd.querySelector('input[name="add_role"]:checked') : null;
+        var role = roleEl ? roleEl.value : 'operator';
+        var isActive = Boolean(addIsActive && addIsActive.checked);
+
+        if (!name) {
+            showAddError('Nama lengkap karyawan wajib diisi.');
+            return;
+        }
+        if (!/^[0-9]{9}$/.test(nik)) {
+            showAddError('NIK karyawan harus tepat 9 digit angka.');
+            return;
+        }
+
+        setAddBusy(true);
+
+        fetch('/api/users', {
+            method: 'POST',
+            headers: App.authHeaders(),
+            body: JSON.stringify({
+                name: name,
+                nik: nik,
+                role: role,
+                is_active: isActive
+            })
+        })
+            .then(function (res) {
+                return res.json().then(function (data) {
+                    return { ok: res.ok, status: res.status, data: data };
+                });
+            })
+            .then(function (result) {
+                if (!result.ok) {
+                    var msg = result.data.message || 'Gagal menambahkan user.';
+                    if (result.status === 422 && result.data.errors) {
+                        var firstErrKey = Object.keys(result.data.errors)[0];
+                        msg = result.data.errors[firstErrKey][0];
+                    }
+                    throw new Error(msg);
+                }
+
+                closeAddModal();
+                showToast(result.data.message || 'Karyawan baru berhasil didaftarkan.', 'success');
+                fetchUsers(1);
+            })
+            .catch(function (err) {
+                showAddError(err.message);
+            })
+            .finally(function () {
+                setAddBusy(false);
+            });
+    }
+
+    function showAddError(msg) {
+        if (!addErrorBox) return;
+        addErrorBox.textContent = msg;
+        addErrorBox.classList.remove('hidden');
+    }
+
+    function setAddBusy(busy) {
+        if (!btnSubmitAdd) return;
+        btnSubmitAdd.disabled = busy;
+        btnSubmitAdd.innerHTML = busy
+            ? '<svg class="w-4 h-4 animate-spin text-white inline-block" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg><span>Menyimpan...</span>'
+            : '<span>Simpan Karyawan</span>';
+    }
+
+    // --- Modal Edit User Handlers ---
+    function openEditModal(user) {
+        if (!modalEdit || !user) return;
+        if (editErrorBox) {
+            editErrorBox.textContent = '';
+            editErrorBox.classList.add('hidden');
+        }
+
+        var isSelf = (state.currentUser && state.currentUser.id === user.id);
+
+        if (editUserId) editUserId.value = user.id;
+        if (editName) editName.value = user.name || '';
+        if (editNik) {
+            editNik.value = user.nik || '';
+            if (editNikCounter) editNikCounter.textContent = (user.nik ? user.nik.length : 0) + '/9 digit';
+        }
+
+        // Set role radio
+        if (formEdit) {
+            var radios = formEdit.querySelectorAll('input[name="edit_role"]');
+            radios.forEach(function (r) {
+                r.checked = (r.value === user.role);
+                r.disabled = isSelf; // tidak bisa ubah role sendiri
+            });
+        }
+        if (editSelfRoleNotice) {
+            if (isSelf) editSelfRoleNotice.classList.remove('hidden');
+            else editSelfRoleNotice.classList.add('hidden');
+        }
+
+        // Set status
+        if (editIsActive) {
+            editIsActive.checked = Boolean(user.is_active);
+            editIsActive.disabled = isSelf;
+        }
+        if (editStatusToggleWrapper) {
+            if (isSelf) editStatusToggleWrapper.classList.add('opacity-50', 'pointer-events-none');
+            else editStatusToggleWrapper.classList.remove('opacity-50', 'pointer-events-none');
+        }
+
+        modalEdit.classList.remove('hidden');
+        if (editName) editName.focus();
+    }
+
+    function closeEditModal() {
+        if (modalEdit) modalEdit.classList.add('hidden');
+    }
+
+    function handleEditSubmit(e) {
+        e.preventDefault();
+        var id = editUserId ? editUserId.value : null;
+        if (!id) return;
+
+        var name = (editName ? editName.value : '').trim();
+        var nik = (editNik ? editNik.value : '').trim();
+        var roleEl = formEdit ? formEdit.querySelector('input[name="edit_role"]:checked') : null;
+        var role = roleEl ? roleEl.value : 'operator';
+        var isActive = Boolean(editIsActive && editIsActive.checked);
+
+        if (!name) {
+            showEditError('Nama lengkap karyawan wajib diisi.');
+            return;
+        }
+        if (!/^[0-9]{9}$/.test(nik)) {
+            showEditError('NIK karyawan harus tepat 9 digit angka.');
+            return;
+        }
+
+        setEditBusy(true);
+
+        fetch('/api/users/' + id, {
+            method: 'PUT',
+            headers: App.authHeaders(),
+            body: JSON.stringify({
+                name: name,
+                nik: nik,
+                role: role,
+                is_active: isActive
+            })
+        })
+            .then(function (res) {
+                return res.json().then(function (data) {
+                    return { ok: res.ok, status: res.status, data: data };
+                });
+            })
+            .then(function (result) {
+                if (!result.ok) {
+                    var msg = result.data.message || 'Gagal menyimpan perubahan.';
+                    if (result.status === 422 && result.data.errors) {
+                        var firstErrKey = Object.keys(result.data.errors)[0];
+                        msg = result.data.errors[firstErrKey][0];
+                    }
+                    throw new Error(msg);
+                }
+
+                closeEditModal();
+                showToast(result.data.message || 'Data karyawan berhasil diperbarui.', 'success');
+                fetchUsers(state.currentPage);
+            })
+            .catch(function (err) {
+                showEditError(err.message);
+            })
+            .finally(function () {
+                setEditBusy(false);
+            });
+    }
+
+    function showEditError(msg) {
+        if (!editErrorBox) return;
+        editErrorBox.textContent = msg;
+        editErrorBox.classList.remove('hidden');
+    }
+
+    function setEditBusy(busy) {
+        if (!btnSubmitEdit) return;
+        btnSubmitEdit.disabled = busy;
+        btnSubmitEdit.innerHTML = busy
+            ? '<svg class="w-4 h-4 animate-spin text-white inline-block" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg><span>Menyimpan...</span>'
+            : '<span>Simpan Perubahan</span>';
+    }
+
+    // --- Modal Delete Handlers ---
+    function openDeleteModal(user) {
+        if (!modalDelete || !user) return;
+        state.deleteTarget = user;
+
+        if (deleteUserName) deleteUserName.textContent = user.name || '-';
+        if (deleteUserNik) deleteUserNik.textContent = formatNikDisplay(user.nik);
+        if (deleteErrorBox) {
+            deleteErrorBox.textContent = '';
+            deleteErrorBox.classList.add('hidden');
+        }
+
+        modalDelete.classList.remove('hidden');
+        if (btnConfirmDelete) btnConfirmDelete.focus();
+    }
+
+    function closeDeleteModal() {
+        state.deleteTarget = null;
+        if (modalDelete) modalDelete.classList.add('hidden');
+    }
+
+    function handleConfirmDelete() {
+        if (!state.deleteTarget) return;
+        var id = state.deleteTarget.id;
+
+        if (btnConfirmDelete) {
+            btnConfirmDelete.disabled = true;
+            btnConfirmDelete.textContent = 'Menghapus...';
+        }
+
+        fetch('/api/users/' + id, {
+            method: 'DELETE',
+            headers: App.authHeaders()
+        })
+            .then(function (res) {
+                return res.json().then(function (data) {
+                    return { ok: res.ok, status: res.status, data: data };
+                });
+            })
+            .then(function (result) {
+                if (!result.ok) {
+                    throw new Error(result.data.message || 'Gagal menghapus user.');
+                }
+                closeDeleteModal();
+                showToast(result.data.message || 'Karyawan berhasil dihapus.', 'success');
+                if (state.users.length === 1 && state.currentPage > 1) {
+                    state.currentPage -= 1;
+                }
+                fetchUsers(state.currentPage);
+            })
+            .catch(function (err) {
+                if (deleteErrorBox) {
+                    deleteErrorBox.textContent = err.message || 'Terjadi kesalahan saat menghapus user.';
+                    deleteErrorBox.classList.remove('hidden');
+                }
+            })
+            .finally(function () {
+                if (btnConfirmDelete) {
+                    btnConfirmDelete.disabled = false;
+                    btnConfirmDelete.textContent = 'Ya, Hapus';
+                }
+            });
+    }
+
+    // --- Sanitization & Counters ---
+    function setupNikInputs() {
+        function attachNikCounter(input, counter) {
+            if (!input || !counter) return;
+            input.addEventListener('input', function () {
+                var clean = input.value.replace(/[^0-9]/g, '').slice(0, 9);
+                input.value = clean;
+                counter.textContent = clean.length + '/9 digit';
+            });
+        }
+        attachNikCounter(addNik, addNikCounter);
+        attachNikCounter(editNik, editNikCounter);
+    }
+
+    function escapeHtml(str) {
+        if (!str) return '';
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    // --- Init ---
+    document.addEventListener('DOMContentLoaded', function () {
+        if (!window.App) return;
+
+        initDom();
+        App.protectPage({ requireAdmin: true });
+        App.initLogout();
+        setupNikInputs();
+
+        // Ambil currentUser saat ini
+        App.fetchCurrentUser().then(function (u) {
+            state.currentUser = u;
+            fetchUsers(1);
+        }).catch(function () {
+            // protectPage redirects
+        });
+
+        // Filter events
+        if (filterSearch) {
+            filterSearch.addEventListener('input', function () {
+                clearTimeout(searchTimer);
+                searchTimer = setTimeout(function () {
+                    state.search = filterSearch.value.trim();
+                    fetchUsers(1);
+                }, 300);
+            });
+        }
+
+        if (filterRole) {
+            filterRole.addEventListener('change', function () {
+                state.role = filterRole.value;
+                fetchUsers(1);
+            });
+        }
+
+        if (filterStatus) {
+            filterStatus.addEventListener('change', function () {
+                state.status = filterStatus.value;
+                fetchUsers(1);
+            });
+        }
+
+        if (btnRefreshList) {
+            btnRefreshList.addEventListener('click', function () {
+                fetchUsers(state.currentPage);
+            });
+        }
+
+        // Pagination events
+        if (btnPrevPage) {
+            btnPrevPage.addEventListener('click', function () {
+                if (state.currentPage > 1) fetchUsers(state.currentPage - 1);
+            });
+        }
+        if (btnNextPage) {
+            btnNextPage.addEventListener('click', function () {
+                if (state.currentPage < state.lastPage) fetchUsers(state.currentPage + 1);
+            });
+        }
+
+        // Toast close
+        if (toastClose) {
+            toastClose.addEventListener('click', function () {
+                if (toastBanner) toastBanner.classList.add('hidden');
+            });
+        }
+
+        // Modal triggers
+        var btnAddUser = document.getElementById('btn-add-user');
+        if (btnAddUser) {
+            btnAddUser.addEventListener('click', openAddModal);
+        }
+
+        if (formAdd) {
+            formAdd.addEventListener('submit', handleAddSubmit);
+        }
+        if (formEdit) {
+            formEdit.addEventListener('submit', handleEditSubmit);
+        }
+        if (btnConfirmDelete) {
+            btnConfirmDelete.addEventListener('click', handleConfirmDelete);
+        }
+
+        // Modal close buttons (including backdrop click)
+        document.querySelectorAll('[data-close-modal="add"]').forEach(function (btn) {
+            btn.addEventListener('click', closeAddModal);
+        });
+        document.querySelectorAll('[data-close-modal="edit"]').forEach(function (btn) {
+            btn.addEventListener('click', closeEditModal);
+        });
+        document.querySelectorAll('[data-close-modal="delete"]').forEach(function (btn) {
+            btn.addEventListener('click', closeDeleteModal);
+        });
+
+        // Close on ESC
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') {
+                closeAddModal();
+                closeEditModal();
+                closeDeleteModal();
+            }
+        });
+    });
+})();

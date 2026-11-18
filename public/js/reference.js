@@ -4475,6 +4475,10 @@
 
     // ===== Delete card Choose: popup konfirmasi + hapus DB & daftar =====
     function openDeleteModal(target) {
+        if (window.App && typeof window.App.isAdmin === 'function' && !window.App.isAdmin()) {
+            alert('Hanya Admin QC yang berhak menghapus reference.');
+            return;
+        }
         deleteTarget = target || null;
         if (!deleteModal || !deleteTarget) return;
         if (deleteModalFiles) {

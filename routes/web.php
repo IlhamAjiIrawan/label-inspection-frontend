@@ -32,3 +32,7 @@ Route::get('/reference', function () {
 Route::get('/check', function () {
     return view('check');
 })->name('check');
+
+Route::get('/users', function () {
+    return view('users');
+})->name('users');

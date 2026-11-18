@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\LabelCaptureController;
 use App\Http\Controllers\Api\OcrCallbackController;
 use App\Http\Controllers\Api\ReferenceController;
 use App\Http\Controllers\Api\TestSignalController;
+use App\Http\Controllers\Api\UserManagementController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -30,7 +31,22 @@ Route::middleware(['throttle:login'])->group(function () {
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/user', function (Request $request) {
-        return $request->user();
+        $user = $request->user();
+        if (!$user->is_active) {
+            $user->tokens()->delete();
+            return response()->json([
+                'message' => 'Akun Anda sedang dinonaktifkan. Hubungi Supervisor/Admin QC.',
+                'error'   => 'account_inactive'
+            ], 403);
+        }
+        return response()->json([
+            'id'        => $user->id,
+            'name'      => $user->name,
+            'username'  => $user->username,
+            'nik'       => $user->nik,
+            'role'      => $user->role ?? 'operator',
+            'is_active' => (bool) $user->is_active,
+        ]);
     });
 
     Route::get('/references', [ReferenceController::class, 'index'])->middleware('throttle:30,1');
@@ -96,6 +112,15 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/check/sessions/{session}/compare-similarity', [CheckCaptureController::class, 'compareSimilarity'])->middleware('throttle:10,1');
     // Visual Compare Mode — hasil compare per batch untuk polling browser/web (sementara)
     Route::get('/check/sessions/{session}/compare-result', [CheckCompareCallbackController::class, 'show'])->middleware('throttle:30,1');
+
+    // Manajemen User — Hanya Role Admin QC
+    Route::middleware('admin')->group(function () {
+        Route::get('/users', [UserManagementController::class, 'index'])->middleware('throttle:30,1');
+        Route::post('/users', [UserManagementController::class, 'store'])->middleware('throttle:15,1');
+        Route::match(['put', 'patch'], '/users/{id}', [UserManagementController::class, 'update'])->middleware('throttle:15,1');
+        Route::patch('/users/{id}/toggle-active', [UserManagementController::class, 'toggleActive'])->middleware('throttle:20,1');
+        Route::delete('/users/{id}', [UserManagementController::class, 'destroy'])->middleware('throttle:10,1');
+    });
 });
 
 // PUBLIC webhook — FastAPI PUSH (tidak pakai sanctum, verifikasi HMAC di controller)

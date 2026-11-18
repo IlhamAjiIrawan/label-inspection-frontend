@@ -1301,7 +1301,19 @@ class ReferenceController extends Controller
      */
     public function destroy(Request $request, $id)
     {
-        $ref = Reference::where('user_id', $request->user()->id)->find($id);
+        if (!$request->user()->isAdmin()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Akses ditolak. Hanya Admin / Supervisor QC yang memiliki izin untuk menghapus Reference.',
+                'error'   => 'forbidden_role',
+            ], 403);
+        }
+
+        $refQuery = Reference::query();
+        if (!$request->user()->isAdmin()) {
+            $refQuery->where('user_id', $request->user()->id);
+        }
+        $ref = $refQuery->find($id);
         if (!$ref) {
             return response()->json([
                 'success' => false,
@@ -1385,12 +1397,24 @@ class ReferenceController extends Controller
      */
     public function destroySession(Request $request, $sessionKey)
     {
+        if (!$request->user()->isAdmin()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Akses ditolak. Hanya Admin / Supervisor QC yang memiliki izin untuk menghapus Reference.',
+                'error'   => 'forbidden_role',
+            ], 403);
+        }
+
         $sk = substr(trim((string) $sessionKey), 0, 64);
         if ($sk === '' || !preg_match('/^[A-Za-z0-9\-_]+$/', $sk)) {
             return response()->json(['success' => false, 'message' => 'Session tidak valid'], 422);
         }
         $uid = (int) $request->user()->id;
-        $rows = Reference::where('user_id', $uid)->where('session_key', $sk)->get();
+        $rowsQuery = Reference::where('session_key', $sk);
+        if (!$request->user()->isAdmin()) {
+            $rowsQuery->where('user_id', $uid);
+        }
+        $rows = $rowsQuery->get();
         if ($rows->isEmpty()) {
             return response()->json(['success' => false, 'message' => 'Reference tidak ditemukan'], 404);
         }
@@ -1470,6 +1494,14 @@ class ReferenceController extends Controller
      */
     public function destroyLibrary(Request $request, $refId)
     {
+        if (!$request->user()->isAdmin()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Akses ditolak. Hanya Admin / Supervisor QC yang memiliki izin untuk menghapus Reference.',
+                'error'   => 'forbidden_role',
+            ], 403);
+        }
+
         if (!preg_match('/^ref-[A-Za-z0-9\-_]+$/', (string) $refId)) {
             return response()->json([
                 'success' => false,
@@ -1478,13 +1510,17 @@ class ReferenceController extends Controller
         }
 
         $uid = $request->user()->id;
-        $locals = Reference::where('user_id', $uid)->where('fastapi_ref_id', $refId)->get();
+        $localsQuery = Reference::where('fastapi_ref_id', $refId);
+        if (!$request->user()->isAdmin()) {
+            $localsQuery->where('user_id', $uid);
+        }
+        $locals = $localsQuery->get();
         if ($locals->isEmpty()) {
             return response()->json([
                 'success' => false,
-                'message' => 'Tidak bisa dihapus — item ini bukan dari sesi capture Anda.',
-                'error'   => 'forbidden',
-            ], 403);
+                'message' => 'Tidak bisa dihapus — item Reference tidak ditemukan.',
+                'error'   => 'not_found',
+            ], 404);
         }
 
         foreach ($locals as $ref) {

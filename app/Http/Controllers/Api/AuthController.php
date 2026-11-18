@@ -30,6 +30,14 @@ class AuthController extends Controller
             return response()->json(['message' => 'Employee NIK not registered'], 401);
         }
 
+        // Cek status aktif akun
+        if (! $user->is_active) {
+            return response()->json([
+                'message' => 'Akun Anda sedang dinonaktifkan. Hubungi Supervisor/Admin QC.',
+                'error'   => 'account_inactive',
+            ], 403);
+        }
+
         $user->tokens()->delete();
 
         $token = $user->createToken('login', ['*'], now()->addMinutes(60))->plainTextToken;
@@ -37,10 +45,12 @@ class AuthController extends Controller
         return response()->json([
             'token' => $token,
             'user'  => [
-                'id'       => $user->id,
-                'name'     => $user->name,
-                'nik'      => $user->nik,
-                'username' => $user->username,
+                'id'        => $user->id,
+                'name'      => $user->name,
+                'nik'       => $user->nik,
+                'username'  => $user->username,
+                'role'      => $user->role ?? 'operator',
+                'is_active' => (bool) $user->is_active,
             ],
         ]);
     }

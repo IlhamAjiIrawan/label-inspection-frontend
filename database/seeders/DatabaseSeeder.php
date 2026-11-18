@@ -20,10 +20,12 @@ class DatabaseSeeder extends Seeder
         User::updateOrCreate(
             ['nik' => '000000000'],
             [
-                'name'     => 'Dev Operator',
-                'username' => 'dev',
-                'email'    => 'dev@labelinspection.test',
-                'password' => Hash::make(Str::random(32)),
+                'name'      => 'Dev Operator',
+                'username'  => 'dev',
+                'role'      => 'admin',
+                'is_active' => true,
+                'email'     => 'dev@labelinspection.test',
+                'password'  => Hash::make(Str::random(32)),
             ]
         );
 
@@ -31,10 +33,12 @@ class DatabaseSeeder extends Seeder
         User::updateOrCreate(
             ['username' => 'admin'],
             [
-                'name'     => 'Admin Label Inspection',
-                'email'    => 'admin@labelinspection.test',
-                'nik'      => '000000001',
-                'password' => Hash::make('password123'),
+                'name'      => 'Admin Label Inspection',
+                'email'     => 'admin@labelinspection.test',
+                'nik'       => '000000001',
+                'role'      => 'admin',
+                'is_active' => true,
+                'password'  => Hash::make('password123'),
             ]
         );
 
@@ -42,10 +46,12 @@ class DatabaseSeeder extends Seeder
         User::updateOrCreate(
             ['username' => 'operator1'],
             [
-                'name'     => 'Operator QC 1',
-                'nik'      => '000000002',
-                'email'    => 'operator1@labelinspection.test',
-                'password' => Hash::make(Str::random(32)),
+                'name'      => 'Operator QC 1',
+                'nik'       => '000000002',
+                'role'      => 'operator',
+                'is_active' => true,
+                'email'     => 'operator1@labelinspection.test',
+                'password'  => Hash::make(Str::random(32)),
             ]
         );
     }

@@ -21,6 +21,8 @@ class User extends Authenticatable
         'name',
         'username',
         'nik',
+        'role',
+        'is_active',
         'email',
         'password',
     ];
@@ -42,7 +44,24 @@ class User extends Authenticatable
      */
     protected $casts = [
         'email_verified_at' => 'datetime',
+        'is_active'         => 'boolean',
     ];
+
+    /**
+     * Cek apakah user memiliki peran Admin / Supervisor QC.
+     */
+    public function isAdmin(): bool
+    {
+        return strtolower((string) ($this->role ?? '')) === 'admin';
+    }
+
+    /**
+     * Cek apakah user memiliki peran Operator QC.
+     */
+    public function isOperator(): bool
+    {
+        return strtolower((string) ($this->role ?? 'operator')) === 'operator';
+    }
 
     /**
      * Get the references for the user.

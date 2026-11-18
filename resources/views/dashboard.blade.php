@@ -15,13 +15,17 @@
                 <a href="{{ route('dashboard') }}" class="text-[#0284C7] font-semibold">Dashboard</a>
                 <a href="{{ route('reference') }}" class="hover:text-[#0284C7] transition">Reference</a>
                 <a href="{{ route('check') }}" class="hover:text-[#0284C7] transition">Check Label</a>
+                <a id="nav-users-link" href="{{ route('users') }}" class="hidden admin-only hover:text-[#0284C7] transition">Users</a>
             </div>
 
             <div class="flex items-center gap-3">
                 <div id="user-panel" class="hidden sm:flex items-center gap-3">
                     <div class="text-right hidden md:block">
-                        <p id="user-name" class="text-sm font-semibold leading-none text-[#212529]"></p>
-                        <p id="user-nik" class="text-xs leading-none text-[#6C757D] tabular-nums"></p>
+                        <div class="flex items-center justify-end gap-1.5">
+                            <p id="user-name" class="text-sm font-semibold leading-none text-[#212529]"></p>
+                            <span id="user-role-badge" class="hidden px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider"></span>
+                        </div>
+                        <p id="user-nik" class="text-xs leading-none text-[#6C757D] tabular-nums mt-1"></p>
                     </div>
                     <span id="user-initial" class="hidden sm:inline-flex size-8 items-center justify-center rounded-full bg-[#0284C7] text-white text-sm font-bold"></span>
                 </div>
@@ -42,7 +46,7 @@
         <p id="today-date" class="text-sm text-[#6C757D]">-</p>
     </div>
 
-    <div class="mt-8 grid gap-6 md:grid-cols-2">
+    <div class="mt-8 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
         <a href="{{ route('reference') }}"
            class="group bg-[#E9ECEF] rounded-2xl border border-[#6C757D]/30 shadow-sm p-6 md:p-8 transition hover:border-[#6C757D]/50 hover:shadow-md">
             <div class="flex items-start justify-between">
@@ -89,6 +93,32 @@
 
             <span class="mt-6 inline-flex items-center px-4 py-2.5 rounded-xl bg-[#0284C7] text-white text-sm font-semibold transition shadow-sm group-hover:bg-[#0369A1]">
                 Open Checking
+                <svg class="ml-2 w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M17 8l4 4m0 0l-4 4m4-4H3"/>
+                </svg>
+            </span>
+        </a>
+
+        <a id="user-mgmt-card" href="{{ route('users') }}"
+           class="hidden admin-only group bg-[#E9ECEF] rounded-2xl border border-[#6C757D]/30 shadow-sm p-6 md:p-8 transition hover:border-[#6C757D]/50 hover:shadow-md">
+            <div class="flex items-start justify-between">
+                <span class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-[#F8F9FA] text-[#6C757D] border border-[#6C757D]/20">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"/>
+                    </svg>
+                </span>
+                <svg class="w-5 h-5 text-[#6C757D]/40 transition group-hover:translate-x-1 group-hover:text-[#0284C7]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M17 8l4 4m0 0l-4 4m4-4H3"/>
+                </svg>
+            </div>
+
+            <h2 class="mt-5 text-lg font-bold text-[#212529]">User Management</h2>
+            <p class="mt-1 text-sm text-[#6C757D]">Manage QC operators and supervisors, access roles, and system login permissions.</p>
+
+            <span class="mt-4 inline-block px-2.5 py-1 rounded-full bg-[#F8F9FA] text-[#6C757D] border border-[#6C757D]/20 text-xs font-medium">User Accounts</span>
+
+            <span class="mt-6 inline-flex items-center px-4 py-2.5 rounded-xl bg-[#0284C7] text-white text-sm font-semibold transition shadow-sm group-hover:bg-[#0369A1]">
+                Open Users
                 <svg class="ml-2 w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M17 8l4 4m0 0l-4 4m4-4H3"/>
                 </svg>

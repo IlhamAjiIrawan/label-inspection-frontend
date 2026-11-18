@@ -15,11 +15,24 @@
                 <a href="{{ route('dashboard') }}" class="hover:text-sky-600 transition">Dashboard</a>
                 <a href="{{ route('reference') }}" class="hover:text-sky-600 transition">Reference</a>
                 <a href="{{ route('check') }}" class="text-sky-600 font-semibold">Check Label</a>
+                <a id="nav-users-link" href="{{ route('users') }}" class="hidden admin-only hover:text-sky-600 transition">Users</a>
             </div>
 
-            <button id="logout-btn" class="px-4 py-2 rounded-xl border border-[#6C757D]/40 text-[#212529] text-sm font-semibold hover:bg-[#E9ECEF] transition disabled:opacity-60 disabled:cursor-not-allowed">
-                Logout
-            </button>
+            <div class="flex items-center gap-3">
+                <div id="user-panel" class="hidden sm:flex items-center gap-3">
+                    <div class="text-right hidden md:block">
+                        <div class="flex items-center justify-end gap-1.5">
+                            <p id="user-name" class="text-sm font-semibold leading-none text-[#212529]"></p>
+                            <span id="user-role-badge" class="hidden px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider"></span>
+                        </div>
+                        <p id="user-nik" class="text-xs leading-none text-[#6C757D] tabular-nums mt-1"></p>
+                    </div>
+                    <span id="user-initial" class="hidden sm:inline-flex size-8 items-center justify-center rounded-full bg-[#0284C7] text-white text-sm font-bold"></span>
+                </div>
+                <button id="logout-btn" class="px-4 py-2 rounded-xl border border-[#6C757D]/40 text-[#212529] text-sm font-semibold hover:bg-[#E9ECEF] transition disabled:opacity-60 disabled:cursor-not-allowed">
+                    Logout
+                </button>
+            </div>
         </div>
     </div>
 </nav>

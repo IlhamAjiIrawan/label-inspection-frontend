@@ -17,6 +17,7 @@ class CheckCapture extends Model
         'reference_id',
         'slot_number',
         'image_path',
+        'image_purged_at',
         'filename_original',
         'filename_stored',
         'resolution_w',
@@ -64,6 +65,7 @@ class CheckCapture extends Model
         'compare_match'          => 'boolean',
         'compare_confidence'     => 'float',
         'compared_at'            => 'datetime',
+        'image_purged_at'        => 'datetime',
         // Gemini Text Compare (2026-10-07): audit aditif.
         'compare_score'          => 'float',
         'critical_diff_count'    => 'integer',

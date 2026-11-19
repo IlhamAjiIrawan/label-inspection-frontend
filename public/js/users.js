@@ -30,6 +30,15 @@
     var modalEdit, formEdit, editUserId, editName, editNik, editNikCounter, editIsActive, editErrorBox, btnSubmitEdit, editRoleContainer, editSelfRoleNotice, editStatusToggleWrapper;
     var modalDelete, deleteUserName, deleteUserNik, deleteErrorBox, btnConfirmDelete;
 
+    // Storage & Retention elements
+    var storagePassCount, storagePassSize, storageFailedCount, storageFailedSize;
+    var storagePendingCount, storagePendingSize, storageReferenceCount, storageReferenceSize;
+    var storageTotalStat, storagePurgedStat, btnRefreshStorage, storageRefreshIcon, btnOpenCleanupModal;
+    var modalCleanup, formCleanup, cleanupPassDays, cleanupFailedDays, cleanupPendingDays;
+    var cleanupDryRun, cleanupFastapi, labelDryRun, cleanupErrorBox;
+    var cleanupResultBox, cleanupResultTitle, cleanupResultBadge, cleanupResultFiles, cleanupResultBytes, cleanupResultBreakdown;
+    var btnSubmitCleanup, btnSubmitCleanupSpinner, btnSubmitCleanupLabel;
+
     function initDom() {
         tableBody = document.getElementById('user-table-body');
         paginationContainer = document.getElementById('pagination-container');
@@ -85,6 +94,41 @@
         deleteUserNik = document.getElementById('delete-user-nik');
         deleteErrorBox = document.getElementById('delete-error-box');
         btnConfirmDelete = document.getElementById('btn-confirm-delete');
+
+        // Storage & Retention elements
+        storagePassCount = document.getElementById('storage-pass-count');
+        storagePassSize = document.getElementById('storage-pass-size');
+        storageFailedCount = document.getElementById('storage-failed-count');
+        storageFailedSize = document.getElementById('storage-failed-size');
+        storagePendingCount = document.getElementById('storage-pending-count');
+        storagePendingSize = document.getElementById('storage-pending-size');
+        storageReferenceCount = document.getElementById('storage-reference-count');
+        storageReferenceSize = document.getElementById('storage-reference-size');
+        storageTotalStat = document.getElementById('storage-total-stat');
+        storagePurgedStat = document.getElementById('storage-purged-stat');
+        btnRefreshStorage = document.getElementById('btn-refresh-storage');
+        storageRefreshIcon = document.getElementById('storage-refresh-icon');
+        btnOpenCleanupModal = document.getElementById('btn-open-cleanup-modal');
+
+        // Storage Cleanup Modal elements
+        modalCleanup = document.getElementById('modal-cleanup-storage');
+        formCleanup = document.getElementById('form-cleanup-storage');
+        cleanupPassDays = document.getElementById('cleanup-pass-days');
+        cleanupFailedDays = document.getElementById('cleanup-failed-days');
+        cleanupPendingDays = document.getElementById('cleanup-pending-days');
+        cleanupDryRun = document.getElementById('cleanup-dry-run');
+        cleanupFastapi = document.getElementById('cleanup-fastapi');
+        labelDryRun = document.getElementById('label-dry-run');
+        cleanupErrorBox = document.getElementById('cleanup-error-box');
+        cleanupResultBox = document.getElementById('cleanup-result-box');
+        cleanupResultTitle = document.getElementById('cleanup-result-title');
+        cleanupResultBadge = document.getElementById('cleanup-result-badge');
+        cleanupResultFiles = document.getElementById('cleanup-result-files');
+        cleanupResultBytes = document.getElementById('cleanup-result-bytes');
+        cleanupResultBreakdown = document.getElementById('cleanup-result-breakdown');
+        btnSubmitCleanup = document.getElementById('btn-submit-cleanup');
+        btnSubmitCleanupSpinner = document.getElementById('btn-submit-cleanup-spinner');
+        btnSubmitCleanupLabel = document.getElementById('btn-submit-cleanup-label');
     }
 
     // --- Toast / Notification Helper ---
@@ -743,6 +787,211 @@
             .replace(/'/g, '&#39;');
     }
 
+    // --- Storage Stats & Cleanup Logic ---
+    function renderStorageSummary(summary) {
+        if (!summary) return;
+
+        if (storagePassCount) storagePassCount.textContent = (summary.check_pass ? summary.check_pass.count.toLocaleString() : '0') + ' file';
+        if (storagePassSize) storagePassSize.textContent = summary.check_pass ? summary.check_pass.formatted : '0 B';
+
+        if (storageFailedCount) storageFailedCount.textContent = (summary.check_failed ? summary.check_failed.count.toLocaleString() : '0') + ' file';
+        if (storageFailedSize) storageFailedSize.textContent = summary.check_failed ? summary.check_failed.formatted : '0 B';
+
+        if (storagePendingCount) storagePendingCount.textContent = (summary.check_pending ? summary.check_pending.count.toLocaleString() : '0') + ' file';
+        if (storagePendingSize) storagePendingSize.textContent = summary.check_pending ? summary.check_pending.formatted : '0 B';
+
+        if (storageReferenceCount) storageReferenceCount.textContent = (summary.reference ? summary.reference.count.toLocaleString() : '0') + ' file';
+        if (storageReferenceSize) storageReferenceSize.textContent = summary.reference ? summary.reference.formatted : '0 B';
+
+        if (storageTotalStat) {
+            var totalFiles = summary.total ? summary.total.count.toLocaleString() : '0';
+            var totalSize = summary.total ? summary.total.formatted : '0 B';
+            storageTotalStat.textContent = totalFiles + ' file (' + totalSize + ')';
+        }
+
+        if (storagePurgedStat) {
+            var purged = summary.purged_captures_count !== undefined ? summary.purged_captures_count.toLocaleString() : '0';
+            storagePurgedStat.textContent = purged + ' record';
+        }
+    }
+
+    function fetchStorageStats() {
+        if (storageRefreshIcon) storageRefreshIcon.classList.add('animate-spin');
+
+        fetch('/api/admin/check-images/stats', {
+            method: 'GET',
+            headers: App.authHeaders()
+        })
+        .then(function (res) {
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return res.json();
+        })
+        .then(function (json) {
+            if (json && json.success && json.data && json.data.summary) {
+                renderStorageSummary(json.data.summary);
+            }
+        })
+        .catch(function (err) {
+            console.error('Gagal mengambil statistik penyimpanan:', err);
+        })
+        .finally(function () {
+            if (storageRefreshIcon) {
+                setTimeout(function () {
+                    storageRefreshIcon.classList.remove('animate-spin');
+                }, 300);
+            }
+        });
+    }
+
+    function updateDryRunUI() {
+        if (!cleanupDryRun || !btnSubmitCleanup || !btnSubmitCleanupLabel) return;
+
+        var isDry = cleanupDryRun.checked;
+        if (isDry) {
+            btnSubmitCleanup.className = 'flex-1 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold transition shadow-sm inline-flex items-center justify-center gap-2';
+            btnSubmitCleanupLabel.textContent = 'Jalankan Simulasi';
+            if (labelDryRun) {
+                labelDryRun.className = 'flex items-start gap-3 p-3 rounded-xl border border-amber-300 bg-amber-50/70 cursor-pointer transition';
+            }
+        } else {
+            btnSubmitCleanup.className = 'flex-1 px-4 py-2.5 rounded-xl bg-[#E04438] hover:bg-red-700 text-white text-sm font-semibold transition shadow-sm inline-flex items-center justify-center gap-2';
+            btnSubmitCleanupLabel.textContent = 'Eksekusi Pembersihan Permanen';
+            if (labelDryRun) {
+                labelDryRun.className = 'flex items-start gap-3 p-3 rounded-xl border border-[#6C757D]/30 bg-white cursor-pointer transition';
+            }
+        }
+    }
+
+    function openCleanupModal() {
+        if (!modalCleanup) return;
+        if (cleanupErrorBox) cleanupErrorBox.classList.add('hidden');
+        if (cleanupResultBox) cleanupResultBox.classList.add('hidden');
+
+        if (cleanupPassDays) cleanupPassDays.value = '30';
+        if (cleanupFailedDays) cleanupFailedDays.value = '90';
+        if (cleanupPendingDays) cleanupPendingDays.value = '1';
+        if (cleanupDryRun) cleanupDryRun.checked = true;
+        if (cleanupFastapi) cleanupFastapi.checked = true;
+
+        updateDryRunUI();
+        modalCleanup.classList.remove('hidden');
+    }
+
+    function closeCleanupModal() {
+        if (modalCleanup) modalCleanup.classList.add('hidden');
+    }
+
+    function handleCleanupSubmit(e) {
+        e.preventDefault();
+        if (!btnSubmitCleanup) return;
+
+        var passDays = parseInt(cleanupPassDays ? cleanupPassDays.value : 30, 10);
+        var failedDays = parseInt(cleanupFailedDays ? cleanupFailedDays.value : 90, 10);
+        var pendingDays = parseInt(cleanupPendingDays ? cleanupPendingDays.value : 1, 10);
+        var isDryRun = cleanupDryRun ? cleanupDryRun.checked : true;
+        var callFastapi = cleanupFastapi ? cleanupFastapi.checked : true;
+
+        if (isNaN(passDays) || passDays < 0) passDays = 30;
+        if (isNaN(failedDays) || failedDays < 0) failedDays = 90;
+        if (isNaN(pendingDays) || pendingDays < 0) pendingDays = 1;
+
+        if (!isDryRun) {
+            var confirmed = window.confirm(
+                'PERINGATAN PEMBERSIHAN PERMANEN:\n\n' +
+                'Apakah Anda yakin ingin MENGHAPUS file gambar fisik hasil check label yang melebihi batas retensi?\n\n' +
+                '• PASS: > ' + passDays + ' hari\n' +
+                '• FAILED: > ' + failedDays + ' hari\n' +
+                '• PENDING: > ' + pendingDays + ' hari\n\n' +
+                'File gambar fisik di disk akan dihapus permanen. Data riwayat inspeksi di database tetap utuh.'
+            );
+            if (!confirmed) return;
+        }
+
+        btnSubmitCleanup.disabled = true;
+        if (btnSubmitCleanupSpinner) btnSubmitCleanupSpinner.classList.remove('hidden');
+        if (cleanupErrorBox) cleanupErrorBox.classList.add('hidden');
+        if (cleanupResultBox) cleanupResultBox.classList.add('hidden');
+
+        fetch('/api/admin/check-images/cleanup', {
+            method: 'POST',
+            headers: App.authHeaders(),
+            body: JSON.stringify({
+                pass_days: passDays,
+                failed_days: failedDays,
+                pending_days: pendingDays,
+                dry_run: isDryRun,
+                call_fastapi: callFastapi
+            })
+        })
+        .then(function (res) {
+            return res.json().then(function (json) {
+                if (!res.ok) {
+                    throw new Error(json.message || 'Gagal menjalankan pembersihan storage.');
+                }
+                return json;
+            });
+        })
+        .then(function (json) {
+            var data = json.data || {};
+            var cleanup = data.cleanup || {};
+
+            // Render result box
+            if (cleanupResultBox) {
+                cleanupResultBox.classList.remove('hidden');
+
+                if (cleanupResultBadge) {
+                    cleanupResultBadge.textContent = isDryRun ? 'SIMULASI (DRY RUN)' : 'EKSEKUSI SELESAI';
+                    cleanupResultBadge.className = isDryRun
+                        ? 'px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-100 text-amber-800'
+                        : 'px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800';
+                }
+
+                if (cleanupResultFiles) {
+                    cleanupResultFiles.textContent = (cleanup.total_deleted || 0).toLocaleString() + ' file';
+                }
+                if (cleanupResultBytes) {
+                    cleanupResultBytes.textContent = cleanup.total_freed_formatted || '0 B';
+                }
+
+                if (cleanupResultBreakdown) {
+                    var passText = '• PASS: ' + ((cleanup.pass && cleanup.pass.total_deleted) || 0) + ' file (' + ((cleanup.pass && cleanup.pass.freed_formatted) || '0 B') + ')';
+                    var failText = '• FAILED: ' + ((cleanup.failed && cleanup.failed.total_deleted) || 0) + ' file (' + ((cleanup.failed && cleanup.failed.freed_formatted) || '0 B') + ')';
+                    var pendText = '• PENDING: ' + ((cleanup.pending && cleanup.pending.total_deleted) || 0) + ' file (' + ((cleanup.pending && cleanup.pending.freed_formatted) || '0 B') + ')';
+                    var fastText = '';
+                    if (cleanup.fastapi) {
+                        fastText = '• FastAPI AI: ' + (cleanup.fastapi.success ? ((cleanup.fastapi.deleted_files || 0) + ' cache file dibersihkan') : 'Dilewati/Offline');
+                    }
+
+                    cleanupResultBreakdown.innerHTML =
+                        '<div>' + passText + '</div>' +
+                        '<div>' + failText + '</div>' +
+                        '<div>' + pendText + '</div>' +
+                        (fastText ? '<div>' + fastText + '</div>' : '');
+                }
+            }
+
+            // Update stats di latar belakang
+            if (data.summary) {
+                renderStorageSummary(data.summary);
+            } else {
+                fetchStorageStats();
+            }
+
+            showToast(json.message || 'Pembersihan storage berhasil.', 'success');
+        })
+        .catch(function (err) {
+            if (cleanupErrorBox) {
+                cleanupErrorBox.textContent = err.message || 'Terjadi kesalahan sistem.';
+                cleanupErrorBox.classList.remove('hidden');
+            }
+            showToast(err.message || 'Gagal membersihkan storage.', 'error');
+        })
+        .finally(function () {
+            btnSubmitCleanup.disabled = false;
+            if (btnSubmitCleanupSpinner) btnSubmitCleanupSpinner.classList.add('hidden');
+        });
+    }
+
     // --- Init ---
     document.addEventListener('DOMContentLoaded', function () {
         if (!window.App) return;
@@ -756,9 +1005,24 @@
         App.fetchCurrentUser().then(function (u) {
             state.currentUser = u;
             fetchUsers(1);
+            fetchStorageStats();
         }).catch(function () {
             // protectPage redirects
         });
+
+        // Storage events
+        if (btnRefreshStorage) {
+            btnRefreshStorage.addEventListener('click', fetchStorageStats);
+        }
+        if (btnOpenCleanupModal) {
+            btnOpenCleanupModal.addEventListener('click', openCleanupModal);
+        }
+        if (cleanupDryRun) {
+            cleanupDryRun.addEventListener('change', updateDryRunUI);
+        }
+        if (formCleanup) {
+            formCleanup.addEventListener('submit', handleCleanupSubmit);
+        }
 
         // Filter events
         if (filterSearch) {
@@ -836,6 +1100,9 @@
         document.querySelectorAll('[data-close-modal="delete"]').forEach(function (btn) {
             btn.addEventListener('click', closeDeleteModal);
         });
+        document.querySelectorAll('[data-close-modal="cleanup"]').forEach(function (btn) {
+            btn.addEventListener('click', closeCleanupModal);
+        });
 
         // Close on ESC
         document.addEventListener('keydown', function (e) {
@@ -843,6 +1110,7 @@
                 closeAddModal();
                 closeEditModal();
                 closeDeleteModal();
+                closeCleanupModal();
             }
         });
     });

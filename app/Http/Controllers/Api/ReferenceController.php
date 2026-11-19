@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Reference;
 use App\Models\ReferenceOcrResult;
+use App\Services\CheckStoragePath;
 use App\Services\FastApiReferenceLibrary;
 use GuzzleHttp\Client;
 use Illuminate\Http\Request;
@@ -120,9 +121,10 @@ class ReferenceController extends Controller
         }
 
         $file = $request->file('image');
-        $timestamp = now()->format('Ymd-His');
-        $safeName = 'ref-' . strtolower($validated['template_id']) . '-' . $timestamp . '-' . \Illuminate\Support\Str::random(6) . '.' . $file->getClientOriginalExtension();
-        $path = $file->storeAs('references', $safeName, 'local');
+        $fileBytes = file_get_contents($file->getRealPath());
+        $ext = CheckStoragePath::sanitizeExtension($file->getClientOriginalExtension());
+        $date = now()->format('Ymd');
+        $path = null;
 
         $reference = null;
         $ocrResult = null;
@@ -140,39 +142,46 @@ class ReferenceController extends Controller
             $side = 'single';
         }
 
-        DB::transaction(function () use ($validated, $path, $request, $lines, $sessionKey, $side, &$reference, &$ocrResult) {
-            // CP-016: cleanup pending stale >5 menit milik user (hemat storage, anti leak) — best effort, jangan gagalkan store
-            try {
-                ReferenceOcrResult::where('user_id', $request->user()->id)
-                    ->whereNull('reference_id')
-                    ->where('original_filename', '!=', $validated['filename'])
-                    ->where('created_at', '<', now()->subMinutes(5))
-                    ->delete();
-            } catch (\Exception $e) {
-                Log::warning('[OCR] cleanup stale before store failed', ['error' => $e->getMessage()]);
-            }
+        try {
+            DB::transaction(function () use ($validated, &$path, $fileBytes, $ext, $date, $request, $lines, $sessionKey, $side, &$reference, &$ocrResult) {
+                // CP-016: cleanup pending stale >5 menit milik user (hemat storage, anti leak) — best effort, jangan gagalkan store
+                try {
+                    ReferenceOcrResult::where('user_id', $request->user()->id)
+                        ->whereNull('reference_id')
+                        ->where('original_filename', '!=', $validated['filename'])
+                        ->where('created_at', '<', now()->subMinutes(5))
+                        ->delete();
+                } catch (\Exception $e) {
+                    Log::warning('[OCR] cleanup stale before store failed', ['error' => $e->getMessage()]);
+                }
 
-            // Nama custom dari popup; fallback template_name agar baris lama/klien lama tetap berlabel.
-            $customName = mb_substr(trim((string) ($validated['name'] ?? '')), 0, 80);
-            if ($customName === '') {
-                $customName = mb_substr(trim((string) $validated['template_name']), 0, 80);
-            }
-            $reference = Reference::create([
-                'user_id'         => $request->user()->id,
-                'template_id'     => $validated['template_id'],
-                'template_name'   => $validated['template_name'],
-                'name'            => $customName,
-                'template_width'  => $validated['template_width'],
-                'template_height' => $validated['template_height'],
-                'image_path'      => $path,
-                'filename'        => $validated['filename'],
-                'session_key'     => $sessionKey,
-                'side'            => $side,
-                'active'          => true,
-                'resolution_w'    => $validated['resolution_w'],
-                'resolution_h'    => $validated['resolution_h'],
-                'filesize'        => $validated['filesize'],
-            ]);
+                // Nama custom dari popup; fallback template_name agar baris lama/klien lama tetap berlabel.
+                $customName = mb_substr(trim((string) ($validated['name'] ?? '')), 0, 80);
+                if ($customName === '') {
+                    $customName = mb_substr(trim((string) $validated['template_name']), 0, 80);
+                }
+                $reference = Reference::create([
+                    'user_id'         => $request->user()->id,
+                    'template_id'     => $validated['template_id'],
+                    'template_name'   => $validated['template_name'],
+                    'name'            => $customName,
+                    'template_width'  => $validated['template_width'],
+                    'template_height' => $validated['template_height'],
+                    'image_path'      => 'pending',
+                    'filename'        => $validated['filename'],
+                    'session_key'     => $sessionKey,
+                    'side'            => $side,
+                    'active'          => true,
+                    'resolution_w'    => $validated['resolution_w'],
+                    'resolution_h'    => $validated['resolution_h'],
+                    'filesize'        => $validated['filesize'],
+                ]);
+
+                // Simpan file ke skema path baru: reference/{YYYYMMDD}/{id_reference}/{filename}
+                $slotNum = ($side === 'back') ? 2 : 1;
+                $path = CheckStoragePath::referenceRelativePath($reference->id, $date, $sessionKey, $side, $slotNum, $ext);
+                Storage::disk('local')->put($path, $fileBytes);
+                $reference->update(['image_path' => $path]);
 
             // Single Source of Truth: baris baru langsung jadi acuan aktif,
             // sesi lain milik user dinonaktifkan dalam transaksi yang SAMA.
@@ -259,6 +268,12 @@ class ReferenceController extends Controller
                 }
             }
         });
+        } catch (\Exception $e) {
+            if ($path && Storage::disk('local')->exists($path)) {
+                try { Storage::disk('local')->delete($path); } catch (\Exception $ex) {}
+            }
+            throw $e;
+        }
 
         $responseData = $reference->toArray();
         if ($ocrResult) {
@@ -381,10 +396,15 @@ class ReferenceController extends Controller
             }
         }
 
-        $ts = now()->format('Ymd-His');
-        $rand = Str::random(6);
-        $pathFront = $request->file('image_front')->storeAs('references', 'ref-' . strtolower($validated['template_id']) . '-' . $ts . '-' . $rand . '-front.' . $request->file('image_front')->getClientOriginalExtension(), 'local');
-        $pathBack = $request->file('image_back')->storeAs('references', 'ref-' . strtolower($validated['template_id']) . '-' . $ts . '-' . $rand . '-back.' . $request->file('image_back')->getClientOriginalExtension(), 'local');
+        $fileFront  = $request->file('image_front');
+        $fileBack   = $request->file('image_back');
+        $frontBytes = file_get_contents($fileFront->getRealPath());
+        $backBytes  = file_get_contents($fileBack->getRealPath());
+        $frontExt   = CheckStoragePath::sanitizeExtension($fileFront->getClientOriginalExtension());
+        $backExt    = CheckStoragePath::sanitizeExtension($fileBack->getClientOriginalExtension());
+        $date       = now()->format('Ymd');
+        $pathFront  = null;
+        $pathBack   = null;
 
         $ids = [];
         $frontId = 0; $backId = 0;
@@ -394,7 +414,7 @@ class ReferenceController extends Controller
             $sessionName = $validated['template_name'];
         }
         try {
-            DB::transaction(function () use ($validated, $uid, $sessionKey, $sessionName, $pathFront, $pathBack, &$ids, &$frontId, &$backId) {
+            DB::transaction(function () use ($validated, $uid, $sessionKey, $sessionName, $date, $frontBytes, $backBytes, $frontExt, $backExt, &$pathFront, &$pathBack, &$ids, &$frontId, &$backId) {
                 try {
                     Reference::where('user_id', $uid)->where('active', true)->lockForUpdate()->get();
                 } catch (\Exception $e) {
@@ -403,7 +423,7 @@ class ReferenceController extends Controller
                     'user_id' => $uid, 'template_id' => $validated['template_id'],
                     'template_name' => $validated['template_name'], 'name' => $sessionName,
                     'template_width' => $validated['template_width'],
-                    'template_height' => $validated['template_height'], 'image_path' => $pathFront,
+                    'template_height' => $validated['template_height'], 'image_path' => 'pending',
                     'filename' => $validated['filename_front'], 'session_key' => $sessionKey, 'side' => 'front',
                     'active' => true, 'resolution_w' => $validated['resolution_w_front'],
                     'resolution_h' => $validated['resolution_h_front'], 'filesize' => $validated['filesize_front'],
@@ -412,11 +432,19 @@ class ReferenceController extends Controller
                     'user_id' => $uid, 'template_id' => $validated['template_id'],
                     'template_name' => $validated['template_name'], 'name' => $sessionName,
                     'template_width' => $validated['template_width'],
-                    'template_height' => $validated['template_height'], 'image_path' => $pathBack,
+                    'template_height' => $validated['template_height'], 'image_path' => 'pending',
                     'filename' => $validated['filename_back'], 'session_key' => $sessionKey, 'side' => 'back',
                     'active' => true, 'resolution_w' => $validated['resolution_w_back'],
                     'resolution_h' => $validated['resolution_h_back'], 'filesize' => $validated['filesize_back'],
                 ]);
+
+                // Simpan file ke skema path baru: reference/{YYYYMMDD}/{id_reference}/{filename}
+                $pathFront = CheckStoragePath::referenceRelativePath($front->id, $date, $sessionKey, 'front', 1, $frontExt);
+                $pathBack  = CheckStoragePath::referenceRelativePath($back->id, $date, $sessionKey, 'back', 2, $backExt);
+                Storage::disk('local')->put($pathFront, $frontBytes);
+                Storage::disk('local')->put($pathBack, $backBytes);
+                $front->update(['image_path' => $pathFront]);
+                $back->update(['image_path' => $pathBack]);
                 // OCR per sisi (best-effort, jangan gagalkan sesi bila OCR gagal).
                 foreach ([[$front, 'front', $validated['filename_front'], $validated['filesize_front']], [$back, 'back', $validated['filename_back'], $validated['filesize_back']]] as [$refRow, $sd, $fn, $fs]) {
                     $ct = $validated['cleaned_text_' . $sd] ?? null;
@@ -444,8 +472,8 @@ class ReferenceController extends Controller
             });
         } catch (\Exception $e) {
             // Cleanup file bila DB gagal agar tak yatim.
-            try { Storage::disk('local')->delete($pathFront); } catch (\Exception $ex) {}
-            try { Storage::disk('local')->delete($pathBack); } catch (\Exception $ex) {}
+            if ($pathFront) { try { Storage::disk('local')->delete($pathFront); } catch (\Exception $ex) {} }
+            if ($pathBack) { try { Storage::disk('local')->delete($pathBack); } catch (\Exception $ex) {} }
             Log::warning('[REF] storeBatch gagal', ['user_id' => $uid, 'error' => $e->getMessage()]);
             return response()->json(['success' => false, 'message' => 'Gagal menyimpan sesi reference'], 500);
         }
@@ -1181,12 +1209,8 @@ class ReferenceController extends Controller
             ], 502);
         }
 
-        // Simpan gambar lokal (selalu .jpg — FastAPI library menyimpan JPEG terkompres)
-        // Random suffix cegah tabrakan bila 2 import pair dalam 1 detik yang sama.
         $timestamp = now()->format('Ymd-His');
-        $safeName = 'ref-' . strtolower($validated['template_id']) . '-' . $timestamp . '-' . Str::random(6) . '-lib.jpg';
-        $storagePath = 'references/' . $safeName;
-        Storage::disk('local')->put($storagePath, $imageBytes);
+        $storagePath = null;
 
         $cleanedText = $detail['cleaned_text'] ?? null;
         $lines = $detail['lines'] ?? null;
@@ -1221,24 +1245,31 @@ class ReferenceController extends Controller
             $importName = $validated['template_name'];
         }
 
-        DB::transaction(function () use ($validated, $storagePath, $filename, $imageBytes, $uid, $fastapiRefId, $detail, $cleanedText, $lines, $cleanedFront, $linesFront, $cleanedBack, $linesBack, $hasBack, $importSession, $importSide, $importName, &$reference, &$ocrResult) {
-            $reference = Reference::create([
-                'user_id'            => $uid,
-                'template_id'        => $validated['template_id'],
-                'template_name'      => $validated['template_name'],
-                'name'               => $importName,
-                'template_width'     => $validated['template_width'],
-                'template_height'    => $validated['template_height'],
-                'image_path'         => $storagePath,
-                'filename'           => $filename,
-                'session_key'        => $importSession,
-                'side'               => $importSide,
-                'fastapi_ref_id'     => $fastapiRefId,
-                'fastapi_ocr_status' => $detail['ocr_status'] ?? 'success',
-                'resolution_w'       => 0,
-                'resolution_h'       => 0,
-                'filesize'           => strlen($imageBytes),
-            ]);
+        try {
+            DB::transaction(function () use ($validated, &$storagePath, $filename, $imageBytes, $uid, $fastapiRefId, $detail, $cleanedText, $lines, $cleanedFront, $linesFront, $cleanedBack, $linesBack, $hasBack, $importSession, $importSide, $importName, &$reference, &$ocrResult) {
+                $reference = Reference::create([
+                    'user_id'            => $uid,
+                    'template_id'        => $validated['template_id'],
+                    'template_name'      => $validated['template_name'],
+                    'name'               => $importName,
+                    'template_width'     => $validated['template_width'],
+                    'template_height'    => $validated['template_height'],
+                    'image_path'         => 'pending',
+                    'filename'           => $filename,
+                    'session_key'        => $importSession,
+                    'side'               => $importSide,
+                    'fastapi_ref_id'     => $fastapiRefId,
+                    'fastapi_ocr_status' => $detail['ocr_status'] ?? 'success',
+                    'resolution_w'       => 0,
+                    'resolution_h'       => 0,
+                    'filesize'           => strlen($imageBytes),
+                ]);
+
+                // Simpan file ke skema path baru: reference/{YYYYMMDD}/{id_reference}/{filename}
+                $slotNumber = ($importSide === 'back') ? 2 : 1;
+                $storagePath = CheckStoragePath::referenceRelativePath($reference->id, now()->format('Ymd'), $importSession, $importSide, $slotNumber, 'jpg');
+                Storage::disk('local')->put($storagePath, $imageBytes);
+                $reference->update(['image_path' => $storagePath]);
 
             $ocrResult = ReferenceOcrResult::create([
                 'reference_id'            => $reference->id,
@@ -1267,6 +1298,12 @@ class ReferenceController extends Controller
                 ],
             ]);
         });
+        } catch (\Exception $e) {
+            if ($storagePath && Storage::disk('local')->exists($storagePath)) {
+                try { Storage::disk('local')->delete($storagePath); } catch (\Exception $ex) {}
+            }
+            throw $e;
+        }
 
         try { Cache::forget("ref:latest:{$uid}"); } catch (\Exception $e) {}
 

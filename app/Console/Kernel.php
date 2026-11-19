@@ -33,6 +33,13 @@ class Kernel extends ConsoleKernel
             ->withoutOverlapping()
             ->onOneServer()
             ->appendOutputTo(storage_path('logs/ref-library-health.log'));
+
+        // Pembersihan otomatis file gambar check label (Pass: 30 hari, Failed: 90 hari, Pending: 1 hari)
+        $schedule->command('check:cleanup-images')
+            ->dailyAt('02:00')
+            ->withoutOverlapping()
+            ->onOneServer()
+            ->appendOutputTo(storage_path('logs/cleanup-images.log'));
     }
 
     /**

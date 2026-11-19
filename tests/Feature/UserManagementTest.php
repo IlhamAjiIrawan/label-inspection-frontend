@@ -22,6 +22,7 @@ class UserManagementTest extends TestCase
             [
                 'name'      => 'Admin QC Test',
                 'username'  => 'admin_test',
+                'email'     => 'admin_test@example.com',
                 'role'      => 'admin',
                 'is_active' => true,
                 'password'  => bcrypt('secret123'),
@@ -36,6 +37,7 @@ class UserManagementTest extends TestCase
             [
                 'name'      => 'Operator QC Test',
                 'username'  => 'operator_test',
+                'email'     => 'operator_test@example.com',
                 'role'      => 'operator',
                 'is_active' => true,
                 'password'  => bcrypt('secret123'),

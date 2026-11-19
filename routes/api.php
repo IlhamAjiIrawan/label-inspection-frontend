@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CheckCaptureController;
 use App\Http\Controllers\Api\CheckSplitOcrController;
 use App\Http\Controllers\Api\CheckCompareCallbackController;
+use App\Http\Controllers\Api\CheckImageCleanupController;
 use App\Http\Controllers\Api\CheckOcrCallbackController;
 use App\Http\Controllers\Api\LabelCaptureController;
 use App\Http\Controllers\Api\OcrCallbackController;
@@ -120,6 +121,10 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::match(['put', 'patch'], '/users/{id}', [UserManagementController::class, 'update'])->middleware('throttle:15,1');
         Route::patch('/users/{id}/toggle-active', [UserManagementController::class, 'toggleActive'])->middleware('throttle:20,1');
         Route::delete('/users/{id}', [UserManagementController::class, 'destroy'])->middleware('throttle:10,1');
+
+        // Storage & Retensi Pembersihan Image Check — Hanya Role Admin QC
+        Route::get('/admin/check-images/stats', [CheckImageCleanupController::class, 'stats'])->middleware('throttle:30,1');
+        Route::post('/admin/check-images/cleanup', [CheckImageCleanupController::class, 'cleanup'])->middleware('throttle:10,1');
     });
 });
 

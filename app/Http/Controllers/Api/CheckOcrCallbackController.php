@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\CheckCapture;
 use App\Models\CheckingSession;
+use App\Services\CheckStoragePath;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -193,6 +194,12 @@ class CheckOcrCallbackController extends Controller
                         $sess->update(['compared_at' => now()]);
                     } catch (\Exception $e) {
                         Log::warning('[CHECK CALLBACK SUMMARY] session touch failed', ['batch' => $sumBatch, 'error' => $e->getMessage()]);
+                    }
+                    $ocrVerdict = (strtoupper($combined) === 'PASS' || strtoupper($sumOverall) === 'PASS') ? 'pass' : 'failed';
+                    try {
+                        CheckStoragePath::moveSessionCapturesToVerdict($sess, $ocrVerdict);
+                    } catch (\Exception $moveEx) {
+                        Log::warning('[CHECK CALLBACK SUMMARY] move captures failed', ['batch' => $sumBatch, 'error' => $moveEx->getMessage()]);
                     }
                     Log::info("[CHECK CALLBACK SUMMARY] session touched", ['batch' => $sumBatch, 'session_id' => $sess->id]);
                 } else {

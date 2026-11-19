@@ -229,6 +229,149 @@
             Setiap karyawan QC login menggunakan <strong class="text-[#212529]">9 digit NIK</strong>. Menolak akun nonaktif dilakukan seketika pada level database &amp; gateway API.
         </p>
     </div>
+
+    <!-- Storage & Retention Management Panel -->
+    <div class="mt-8 bg-[#E9ECEF] rounded-2xl border border-[#6C757D]/30 shadow-sm p-6 md:p-8">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-5 border-b border-[#6C757D]/20">
+            <div>
+                <div class="flex items-center gap-2">
+                    <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-[#0284C7]/15 text-[#0284C7]">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 7v10c0 2 1.5 3 3.5 3h9c2 0 3.5-1 3.5-3V7M4 7c0-2 1.5-3 3.5-3h9c2 0 3.5 1 3.5 3M4 7h16m-16 5c0 2 1.5 3 3.5 3h9c2 0 3.5-1 3.5-3m-16 0h16"/>
+                        </svg>
+                    </span>
+                    <h2 class="text-lg font-bold text-[#212529]">Penyimpanan &amp; Retensi Gambar</h2>
+                </div>
+                <p class="mt-0.5 text-xs text-[#6C757D]">Pantau kapasitas penyimpanan disk dan kelola pembersihan otomatis gambar hasil inspeksi acuan.</p>
+            </div>
+            <div class="flex items-center gap-2.5">
+                <button type="button" id="btn-refresh-storage" title="Segarkan statistik penyimpanan" aria-label="Segarkan statistik penyimpanan"
+                        class="p-2.5 rounded-xl border border-[#6C757D]/30 bg-[#F8F9FA] hover:bg-white text-[#6C757D] hover:text-[#212529] transition flex items-center justify-center shrink-0">
+                    <svg id="storage-refresh-icon" class="w-4 h-4 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+                    </svg>
+                </button>
+                <button type="button" id="btn-open-cleanup-modal"
+                        class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#212529] text-white text-xs font-semibold hover:bg-[#343A40] transition shadow-sm focus:outline-none focus:ring-2 focus:ring-[#212529]">
+                    <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                    </svg>
+                    <span>Pembersihan Manual</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- 4 Storage Category Metric Cards -->
+        <div class="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <!-- 1. Check PASS -->
+            <div class="bg-white rounded-xl border border-[#6C757D]/20 p-4 shadow-sm flex flex-col justify-between">
+                <div>
+                    <div class="flex items-center justify-between">
+                        <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            <span class="size-1.5 rounded-full bg-emerald-500"></span>
+                            Retensi 30 Hari
+                        </span>
+                        <span class="text-xs font-semibold text-[#6C757D]" id="storage-pass-size">-</span>
+                    </div>
+                    <div class="mt-3">
+                        <h3 class="text-xs font-semibold text-[#6C757D] uppercase tracking-wider">Capture PASS</h3>
+                        <p class="text-xl font-bold text-[#212529] tabular-nums mt-0.5" id="storage-pass-count">-</p>
+                    </div>
+                </div>
+                <div class="mt-3 pt-2.5 border-t border-[#6C757D]/10 text-[11px] text-[#6C757D] flex items-center justify-between">
+                    <span>Direktori fisik</span>
+                    <span class="font-mono text-[10px] text-[#212529] bg-[#F8F9FA] px-1.5 py-0.5 rounded">check-pass/</span>
+                </div>
+            </div>
+
+            <!-- 2. Check FAILED -->
+            <div class="bg-white rounded-xl border border-[#6C757D]/20 p-4 shadow-sm flex flex-col justify-between">
+                <div>
+                    <div class="flex items-center justify-between">
+                        <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-rose-50 text-rose-700 border border-rose-200">
+                            <span class="size-1.5 rounded-full bg-rose-500"></span>
+                            Retensi 90 Hari
+                        </span>
+                        <span class="text-xs font-semibold text-[#6C757D]" id="storage-failed-size">-</span>
+                    </div>
+                    <div class="mt-3">
+                        <h3 class="text-xs font-semibold text-[#6C757D] uppercase tracking-wider">Capture FAILED</h3>
+                        <p class="text-xl font-bold text-[#212529] tabular-nums mt-0.5" id="storage-failed-count">-</p>
+                    </div>
+                </div>
+                <div class="mt-3 pt-2.5 border-t border-[#6C757D]/10 text-[11px] text-[#6C757D] flex items-center justify-between">
+                    <span>Direktori fisik</span>
+                    <span class="font-mono text-[10px] text-[#212529] bg-[#F8F9FA] px-1.5 py-0.5 rounded">check-failed/</span>
+                </div>
+            </div>
+
+            <!-- 3. Check PENDING -->
+            <div class="bg-white rounded-xl border border-[#6C757D]/20 p-4 shadow-sm flex flex-col justify-between">
+                <div>
+                    <div class="flex items-center justify-between">
+                        <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-amber-50 text-amber-700 border border-amber-200">
+                            <span class="size-1.5 rounded-full bg-amber-500"></span>
+                            Retensi 1 Hari
+                        </span>
+                        <span class="text-xs font-semibold text-[#6C757D]" id="storage-pending-size">-</span>
+                    </div>
+                    <div class="mt-3">
+                        <h3 class="text-xs font-semibold text-[#6C757D] uppercase tracking-wider">Capture PENDING</h3>
+                        <p class="text-xl font-bold text-[#212529] tabular-nums mt-0.5" id="storage-pending-count">-</p>
+                    </div>
+                </div>
+                <div class="mt-3 pt-2.5 border-t border-[#6C757D]/10 text-[11px] text-[#6C757D] flex items-center justify-between">
+                    <span>Direktori fisik</span>
+                    <span class="font-mono text-[10px] text-[#212529] bg-[#F8F9FA] px-1.5 py-0.5 rounded">check-pending/</span>
+                </div>
+            </div>
+
+            <!-- 4. Reference Library -->
+            <div class="bg-white rounded-xl border border-[#6C757D]/20 p-4 shadow-sm flex flex-col justify-between">
+                <div>
+                    <div class="flex items-center justify-between">
+                        <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-sky-50 text-[#0284C7] border border-sky-200">
+                            <span class="size-1.5 rounded-full bg-[#0284C7]"></span>
+                            Permanen (Ground Truth)
+                        </span>
+                        <span class="text-xs font-semibold text-[#6C757D]" id="storage-reference-size">-</span>
+                    </div>
+                    <div class="mt-3">
+                        <h3 class="text-xs font-semibold text-[#6C757D] uppercase tracking-wider">Reference Image</h3>
+                        <p class="text-xl font-bold text-[#212529] tabular-nums mt-0.5" id="storage-reference-count">-</p>
+                    </div>
+                </div>
+                <div class="mt-3 pt-2.5 border-t border-[#6C757D]/10 text-[11px] text-[#6C757D] flex items-center justify-between">
+                    <span>Direktori fisik</span>
+                    <span class="font-mono text-[10px] text-[#212529] bg-[#F8F9FA] px-1.5 py-0.5 rounded">reference/</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Informational Banner / Summary strip -->
+        <div class="mt-4 p-4 rounded-xl bg-white border border-[#6C757D]/20 flex flex-col md:flex-row md:items-center md:justify-between gap-3 text-xs text-[#6C757D]">
+            <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
+                <div class="flex items-center gap-1.5">
+                    <span class="size-2 rounded-full bg-[#0284C7]"></span>
+                    <span>Total Fisik: <strong class="text-[#212529]" id="storage-total-stat">- file (-)</strong></span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                    <span class="size-2 rounded-full bg-emerald-500"></span>
+                    <span>File Telah Dibersihkan: <strong class="text-[#212529]" id="storage-purged-stat">- record</strong></span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                    <span class="size-2 rounded-full bg-slate-400"></span>
+                    <span>Database Log: <strong class="text-emerald-700 font-semibold">Tersimpan Permanen</strong></span>
+                </div>
+            </div>
+            <div class="text-[11px] text-[#6C757D] flex items-center gap-1.5">
+                <svg class="w-3.5 h-3.5 text-[#0284C7]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                </svg>
+                <span>Jadwal Pembersihan: <strong>02:00 WIB Setiap Hari</strong></span>
+            </div>
+        </div>
+    </div>
 </main>
 
 <!-- ================= MODAL TAMBAH USER ================= -->
@@ -432,6 +575,147 @@
                 Ya, Hapus
             </button>
         </div>
+    </div>
+</div>
+
+<!-- ================= MODAL CLEANUP STORAGE ================= -->
+<div id="modal-cleanup-storage" class="hidden fixed inset-0 z-[100] flex items-center justify-center p-4">
+    <div class="absolute inset-0 bg-[#212529]/50 backdrop-blur-[2px]" data-close-modal="cleanup"></div>
+    <div role="dialog" aria-modal="true" aria-labelledby="cleanup-modal-title"
+         class="relative w-full max-w-lg bg-[#F8F9FA] rounded-2xl border border-[#6C757D]/20 shadow-xl p-6 max-h-[90vh] overflow-y-auto">
+        <div class="flex items-center justify-between pb-3 border-b border-[#6C757D]/20">
+            <div>
+                <h3 id="cleanup-modal-title" class="text-base font-bold text-[#212529]">Pembersihan Penyimpanan Gambar</h3>
+                <p class="text-xs text-[#6C757D]">Hapus file fisik capture hasil inspeksi label yang melewati batas umur.</p>
+            </div>
+            <button type="button" data-close-modal="cleanup" class="text-[#6C757D] hover:text-[#212529] text-xl font-bold p-1 leading-none">&times;</button>
+        </div>
+
+        <form id="form-cleanup-storage" class="mt-4 space-y-4">
+            <!-- Info Notice -->
+            <div class="p-3.5 rounded-xl bg-sky-50 border border-sky-200 text-sky-950 text-xs flex items-start gap-2.5">
+                <svg class="w-4 h-4 text-[#0284C7] shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                </svg>
+                <div class="leading-relaxed">
+                    <strong>Integritas Database Terjamin:</strong> File gambar fisik akan dibersihkan dari disk untuk membebaskan ruang simpan. Riwayat inspeksi, similarity, teks OCR, dan log audit tetap tersimpan di database MySQL.
+                </div>
+            </div>
+
+            <div id="cleanup-error-box" class="hidden p-3 rounded-xl bg-[#E04438]/10 border border-[#E04438]/30 text-[#E04438] text-xs font-medium"></div>
+
+            <!-- Parameters -->
+            <div class="space-y-3">
+                <!-- Pass Days -->
+                <div>
+                    <label for="cleanup-pass-days" class="block text-xs font-semibold text-[#212529] mb-1">
+                        Umur Capture PASS (Hari) *
+                    </label>
+                    <div class="relative">
+                        <input type="number" id="cleanup-pass-days" min="0" max="3650" value="30" required
+                               class="w-full px-4 py-2.5 text-sm rounded-xl bg-white border border-[#6C757D]/30 text-[#212529] focus:outline-none focus:ring-2 focus:ring-[#0284C7] transition" />
+                        <span class="absolute inset-y-0 right-3 flex items-center text-xs text-[#6C757D]">Hari</span>
+                    </div>
+                    <p class="mt-1 text-[11px] text-[#6C757D]">Standar: <strong>30 hari</strong>. Capture PASS lebih tua dari ini akan dibersihkan.</p>
+                </div>
+
+                <!-- Failed Days -->
+                <div>
+                    <label for="cleanup-failed-days" class="block text-xs font-semibold text-[#212529] mb-1">
+                        Umur Capture FAILED (Hari) *
+                    </label>
+                    <div class="relative">
+                        <input type="number" id="cleanup-failed-days" min="0" max="3650" value="90" required
+                               class="w-full px-4 py-2.5 text-sm rounded-xl bg-white border border-[#6C757D]/30 text-[#212529] focus:outline-none focus:ring-2 focus:ring-[#0284C7] transition" />
+                        <span class="absolute inset-y-0 right-3 flex items-center text-xs text-[#6C757D]">Hari</span>
+                    </div>
+                    <p class="mt-1 text-[11px] text-[#6C757D]">Standar: <strong>90 hari</strong>. Disimpan lebih lama untuk investigasi defect.</p>
+                </div>
+
+                <!-- Pending Days -->
+                <div>
+                    <label for="cleanup-pending-days" class="block text-xs font-semibold text-[#212529] mb-1">
+                        Umur Capture PENDING (Hari) *
+                    </label>
+                    <div class="relative">
+                        <input type="number" id="cleanup-pending-days" min="0" max="3650" value="1" required
+                               class="w-full px-4 py-2.5 text-sm rounded-xl bg-white border border-[#6C757D]/30 text-[#212529] focus:outline-none focus:ring-2 focus:ring-[#0284C7] transition" />
+                        <span class="absolute inset-y-0 right-3 flex items-center text-xs text-[#6C757D]">Hari</span>
+                    </div>
+                    <p class="mt-1 text-[11px] text-[#6C757D]">Standar: <strong>1 hari</strong>. File sementara tanpa penyelesaian vonis.</p>
+                </div>
+            </div>
+
+            <!-- Reference Protection Notice -->
+            <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
+                <svg class="w-4 h-4 text-amber-600 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+                </svg>
+                <span>Direktori <code class="bg-amber-100/70 px-1 py-0.5 rounded font-mono text-[11px]">reference/</code> dilindungi &amp; <strong>TIDAK AKAN</strong> pernah dihapus.</span>
+            </div>
+
+            <!-- Toggles: Dry Run & FastAPI -->
+            <div class="pt-2 border-t border-[#6C757D]/20 space-y-2.5">
+                <label id="label-dry-run" class="flex items-start gap-3 p-3 rounded-xl border border-amber-300 bg-amber-50/70 cursor-pointer transition">
+                    <input type="checkbox" id="cleanup-dry-run" checked
+                           class="mt-0.5 rounded text-amber-600 focus:ring-amber-500 size-4" />
+                    <div>
+                        <span class="text-xs font-bold text-[#212529] block">Simulasi Saja (Dry Run)</span>
+                        <span class="text-[11px] text-[#6C757D] block leading-tight">
+                            Hanya menghitung kandidat file dan ukuran tanpa menghapus file sebenarnya dari server.
+                        </span>
+                    </div>
+                </label>
+
+                <label class="flex items-start gap-3 p-3 rounded-xl border border-[#6C757D]/20 bg-white cursor-pointer transition hover:border-[#6C757D]/40">
+                    <input type="checkbox" id="cleanup-fastapi" checked
+                           class="mt-0.5 rounded text-[#0284C7] focus:ring-[#0284C7] size-4" />
+                    <div>
+                        <span class="text-xs font-bold text-[#212529] block">Sinkronkan Pembersihan ke Backend FastAPI (AI)</span>
+                        <span class="text-[11px] text-[#6C757D] block leading-tight">
+                            Bersihkan juga cache capture lokal di service AI Python jika tersedia.
+                        </span>
+                    </div>
+                </label>
+            </div>
+
+            <!-- Execution Result Box -->
+            <div id="cleanup-result-box" class="hidden p-4 rounded-xl bg-white border border-[#6C757D]/30 space-y-2.5">
+                <div class="flex items-center justify-between">
+                    <span id="cleanup-result-title" class="text-xs font-bold text-[#212529]">Ringkasan Eksekusi</span>
+                    <span id="cleanup-result-badge" class="px-2 py-0.5 rounded text-[10px] font-bold uppercase"></span>
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-xs pt-1">
+                    <div class="p-2.5 rounded-lg bg-[#F8F9FA] border border-[#6C757D]/10">
+                        <span class="text-[10px] text-[#6C757D] uppercase font-bold block">Total File Dihapus</span>
+                        <span id="cleanup-result-files" class="text-base font-bold text-[#212529] tabular-nums">-</span>
+                    </div>
+                    <div class="p-2.5 rounded-lg bg-[#F8F9FA] border border-[#6C757D]/10">
+                        <span class="text-[10px] text-[#6C757D] uppercase font-bold block">Kapasitas Dibebaskan</span>
+                        <span id="cleanup-result-bytes" class="text-base font-bold text-emerald-600 tabular-nums">-</span>
+                    </div>
+                </div>
+                <div id="cleanup-result-breakdown" class="text-[11px] text-[#6C757D] pt-1 space-y-1"></div>
+            </div>
+
+            <!-- Modal Action Buttons -->
+            <div class="pt-3 flex items-center gap-2 border-t border-[#6C757D]/20">
+                <button type="button" data-close-modal="cleanup"
+                        class="flex-1 px-4 py-2.5 rounded-xl border border-[#6C757D]/40 text-[#212529] text-sm font-semibold hover:bg-[#E9ECEF] transition">
+                    Tutup
+                </button>
+                <button type="submit" id="btn-submit-cleanup"
+                        class="flex-1 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold transition shadow-sm inline-flex items-center justify-center gap-2">
+                    <span id="btn-submit-cleanup-spinner" class="hidden">
+                        <svg class="w-4 h-4 animate-spin text-white" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+                        </svg>
+                    </span>
+                    <span id="btn-submit-cleanup-label">Jalankan Simulasi</span>
+                </button>
+            </div>
+        </form>
     </div>
 </div>
 @endsection

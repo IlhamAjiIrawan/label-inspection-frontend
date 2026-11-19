@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\CheckCapture;
 use App\Models\CheckingSession;
+use App\Services\CheckStoragePath;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -217,6 +218,11 @@ class CheckCompareCallbackController extends Controller
                         ],
                         'compared_at' => $now,
                     ]);
+                    try {
+                        CheckStoragePath::moveSessionCapturesToVerdict($session, 'failed');
+                    } catch (\Exception $moveEx) {
+                        Log::warning('[COMPARE CALLBACK] move captures failed', ['batch' => $batch, 'error' => $moveEx->getMessage()]);
+                    }
                     Log::info("[COMPARE CALLBACK] DB session marked failed", ['batch' => $batch, 'session_id' => $session->id]);
                 } else {
                     foreach ($results as $r) {
@@ -269,6 +275,12 @@ class CheckCompareCallbackController extends Controller
                         $batchCache[(int) $r['slot']] = !empty($r['is_match']);
                     }
                     Cache::put('check:compare:match:' . $batch, $batchCache, 300);
+                    $verdict = ($compareStatus === 'match') ? 'pass' : 'failed';
+                    try {
+                        CheckStoragePath::moveSessionCapturesToVerdict($session, $verdict);
+                    } catch (\Exception $moveEx) {
+                        Log::warning('[COMPARE CALLBACK] move captures failed', ['batch' => $batch, 'error' => $moveEx->getMessage()]);
+                    }
                     Log::info("[COMPARE CALLBACK] DB updated compare_status={$compareStatus}", ['batch' => $batch, 'session_id' => $session->id]);
                 }
             } else {

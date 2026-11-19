@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\CheckCapture;
 use App\Models\CheckingSession;
 use App\Models\Reference;
+use App\Services\CheckStoragePath;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -126,9 +127,10 @@ class CheckCaptureController extends Controller
 
         $session = null;
         $captures = [];
+        $writtenPaths = [];
 
         try {
-            DB::transaction(function () use ($request, $reference, $batchCode, $images, $filenames, $slots, $indices, &$session, &$captures, $imageCount) {
+            DB::transaction(function () use ($request, $reference, $batchCode, $images, $filenames, $slots, $indices, &$session, &$captures, &$writtenPaths, $imageCount) {
                 $session = CheckingSession::create([
                     'user_id'         => $request->user()->id,
                     'reference_id'    => $reference->id,
@@ -156,20 +158,12 @@ class CheckCaptureController extends Controller
                         $filenameOriginal = 'check-' . strtolower($reference->template_id) . '-' . now()->format('Ymd-His') . '-slot' . $slotNumber . '.' . $ext;
                     }
                     // Sanitize extension & ensure safe
-                    $ext = strtolower($file->getClientOriginalExtension());
-                    if (!in_array($ext, ['png', 'jpg', 'jpeg'], true)) {
-                        // Fallback from mime
-                        $mime = $file->getMimeType();
-                        if ($mime === 'image/jpeg') $ext = 'jpg';
-                        elseif ($mime === 'image/png') $ext = 'png';
-                        else $ext = 'png';
-                    }
-                    if ($ext === 'jpeg') $ext = 'jpg';
+                    $ext = CheckStoragePath::sanitizeExtension($file->getClientOriginalExtension());
 
-                    // Server stored name unique
-                    $storedName = 'check-' . $request->user()->id . '-' . $session->id . '-slot' . $slotNumber . '-' . Str::random(6) . '.' . $ext;
-                    $dir = 'check-captures/' . $request->user()->id . '/' . $session->id;
-                    $path = $dir . '/' . $storedName;
+                    // Server stored path & name: check-captures/check-pending/{YYYYMMDD}/{user-id}/{filename}
+                    $date = now()->format('Ymd');
+                    $path = CheckStoragePath::checkPendingRelativePath($request->user()->id, $reference->id, $session->id, $slotNumber, $ext, $date);
+                    $storedName = basename($path);
 
                     // Read file contents safely
                     $contents = file_get_contents($file->getRealPath());
@@ -213,6 +207,7 @@ class CheckCaptureController extends Controller
                     if (!$stored) {
                         throw new \RuntimeException('Failed to store image for slot ' . $slotNumber);
                     }
+                    $writtenPaths[] = $path;
 
                     // Verify stored
                     if (!Storage::disk('local')->exists($path)) {
@@ -247,13 +242,12 @@ class CheckCaptureController extends Controller
                 'error'      => $e->getMessage(),
             ]);
 
-            // Cleanup any stored files if transaction partially wrote before exception (outside transaction files remain)
-            if ($session && $session->id) {
+            // Cleanup any stored files if transaction partially wrote before exception
+            foreach ($writtenPaths as $wp) {
                 try {
-                    $dir = 'check-captures/' . $request->user()->id . '/' . $session->id;
-                    Storage::disk('local')->deleteDirectory($dir);
+                    Storage::disk('local')->delete($wp);
                 } catch (\Exception $cleanupEx) {
-                    Log::warning('[CHECK] cleanup failed', ['error' => $cleanupEx->getMessage()]);
+                    Log::warning('[CHECK] cleanup failed', ['error' => $cleanupEx->getMessage(), 'path' => $wp]);
                 }
             }
 
@@ -736,6 +730,17 @@ class CheckCaptureController extends Controller
         $fail = collect($pairsOut)->where('verdict','FAIL')->count();
         $skip = collect($pairsOut)->where('verdict','SKIP')->count();
         $err  = collect($pairsOut)->where('verdict','ERROR')->count();
+
+        // Pindahkan file capture ke folder verdict (pass/failed)
+        $sessionVerdict = ($fail === 0 && $err === 0 && $pass > 0) ? 'PASS' : 'FAIL';
+        try {
+            CheckStoragePath::moveSessionCapturesToVerdict($session, $sessionVerdict);
+        } catch (\Exception $e) {
+            Log::warning('[CHECK] moveSessionCapturesToVerdict in compareSimilarity failed', [
+                'session_id' => $session->id,
+                'error'      => $e->getMessage(),
+            ]);
+        }
 
         Log::info('[CHECK] compare-similarity stub', [
             'session_id' => $session->id,

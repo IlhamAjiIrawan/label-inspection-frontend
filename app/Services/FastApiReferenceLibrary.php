@@ -58,9 +58,10 @@ class FastApiReferenceLibrary
      * @param  string  $templateId    Kode template (S/M/L/XL/TL atau bebas)
      * @param  string  $userId        Opsional audit (dipetakan ke user_ref FastAPI, tanpa query tambahan)
      * @param  string  $side          Sisi label: 'front' | 'back' | '' (kosong = default front di FastAPI)
+     * @param  array   $ocrData       Prefilled OCR data ['cleaned_text' => ..., 'lines' => ..., 'engine' => ...]
      * @return array|null  ['ref_id'=>..., 'duplicate'=>bool, 'ocr_status'=>...] atau null jika gagal
      */
-    public function pushReference(string $absolutePath, string $name, string $templateId = '', string $userId = '', string $side = ''): ?array
+    public function pushReference(string $absolutePath, string $name, string $templateId = '', string $userId = '', string $side = '', array $ocrData = []): ?array
     {
         try {
             if (!is_file($absolutePath) || !is_readable($absolutePath)) {
@@ -89,6 +90,15 @@ class FastApiReferenceLibrary
             }
             if (trim($userId) !== '') {
                 $multipart[] = ['name' => 'user_id', 'contents' => mb_substr(trim($userId), 0, 64)];
+            }
+            if (!empty($ocrData['cleaned_text'])) {
+                $multipart[] = ['name' => 'cleaned_text', 'contents' => (string) $ocrData['cleaned_text']];
+                if (!empty($ocrData['lines'])) {
+                    $multipart[] = ['name' => 'lines_json', 'contents' => is_string($ocrData['lines']) ? $ocrData['lines'] : json_encode($ocrData['lines'], JSON_UNESCAPED_UNICODE)];
+                }
+                if (!empty($ocrData['engine'])) {
+                    $multipart[] = ['name' => 'engine', 'contents' => (string) $ocrData['engine']];
+                }
             }
             $response = $this->client->post($this->baseUrl, [
                 'headers'   => $this->getHeaders(),

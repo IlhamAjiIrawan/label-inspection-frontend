@@ -76,6 +76,15 @@ class RouteServiceProvider extends ServiceProvider
             return Limit::perMinute(120)->by(optional($request->user())->id ?: $request->ip() . '|split-status');
         });
 
+        // FIX 429 Reference OCR (2026-11-20): pecah ember throttle numerik ocr/preview & ocr/{filename}
+        RateLimiter::for('ocr-preview', function (Request $request) {
+            return Limit::perMinute(60)->by(optional($request->user())->id ?: $request->ip() . '|ocr-preview');
+        });
+
+        RateLimiter::for('ocr-status', function (Request $request) {
+            return Limit::perMinute(180)->by(optional($request->user())->id ?: $request->ip() . '|ocr-status');
+        });
+
         RateLimiter::for('sessions-show', function (Request $request) {
             // 60/menit: poller browser checkPollOcrBrowserLog tiap 2s = 30/menit + margin refresh manual.
             return Limit::perMinute(60)->by(optional($request->user())->id ?: $request->ip() . '|sessions-show');

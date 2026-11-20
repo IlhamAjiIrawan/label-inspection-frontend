@@ -94,7 +94,7 @@
     var ocrPollTimer = null;
     var ocrLoadingTimer = null;
     var ocrStartTime = null;
-    var OCR_POLL_INTERVAL_MS = 3000;
+    var OCR_POLL_INTERVAL_MS = 1800;
     // FIX timeout Label 1/2 (2026-10-06): OCR nyata 60-90s, 14x3s=42s selalu kalah.
     // Baru 40x3s=120s. Habis 120s tampilkan "masih processing, klik Cek Lagi", bukan failed.
     var OCR_POLL_MAX_ATTEMPTS = 40;
@@ -2674,7 +2674,7 @@
             if (els2.mini.meta) els2.mini.meta.textContent = 'Label 2 · ' + slot2.w + ' × ' + slot2.h + ' px' + (slot2.is_fallback ? ' (Auto)' : ' (OpenCV)');
 
             dualSetStageInfo('front');
-            dualShowMiniFeedback('Label terdeteksi! Memproses OCR Label 1...', false);
+            dualShowMiniFeedback('Label terdeteksi! Memproses OCR Label 1 & 2...', false);
             if (dualNextToBackEl) dualNextToBackEl.disabled = true;
 
             if (dualResultCardEl) dualResultCardEl.classList.add('hidden');
@@ -2707,20 +2707,14 @@
             if (bEls2.res.img) bEls2.res.img.src = cap2.url;
             if (bEls2.mini.meta) bEls2.mini.meta.textContent = 'Label 2 · ' + slot2.w + ' × ' + slot2.h + ' px' + (slot2.is_fallback ? ' (Auto)' : ' (OpenCV)');
 
-            dualShowBackMiniFeedback('Label terdeteksi! Memproses OCR Label 1...', false);
+            dualShowBackMiniFeedback('Label terdeteksi! Memproses OCR Label 1 & 2...', false);
         }
 
-        // Jalankan OCR sequential: Label 1 dulu, lalu Label 2
-        sendSplitOcr(side, 1, function () {
-            var still1 = splitGetCap(side, 1);
-            if (!still1) {
-                if (captureBtn) captureBtn.disabled = false;
-                return;
-            }
-            if (side === 'front') dualShowMiniFeedback('Label 1 selesai — OCR Label 2...', false);
-            else dualShowBackMiniFeedback('Label 1 selesai — OCR Label 2...', false);
-
-            sendSplitOcr(side, 2, function () {
+        // Jalankan OCR Label 1 dan Label 2 secara paralel
+        var completedSlots = 0;
+        function onSlotOcrFinished() {
+            completedSlots++;
+            if (completedSlots >= 2) {
                 if (captureBtn) captureBtn.disabled = false;
                 if (side === 'front') {
                     dualShowMiniFeedback('FRONT selesai! Tekan "Lanjut ke Capture 2 (Back)".', false);
@@ -2729,8 +2723,11 @@
                     dualShowBackMiniFeedback('BACK selesai! Tekan "Simpan 2 Label".', false);
                 }
                 dualUpdateSaveState();
-            });
-        });
+            }
+        }
+
+        sendSplitOcr(side, 1, onSlotOcrFinished);
+        sendSplitOcr(side, 2, onSlotOcrFinished);
     }
 
     function dualCaptureForSide(side) {

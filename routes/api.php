@@ -72,7 +72,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Auto OCR preview — dipanggil otomatis setelah Capture (tanpa simpan DB)
     Route::post('/ocr/preview', [TestSignalController::class, 'preview'])
-        ->middleware('throttle:30,1');
+        ->middleware('throttle:ocr-preview');
 
     // CP-016: Retake cleanup — hapus pending OCR + file untuk filename lama (single flight, anti stale)
     Route::post('/ocr/retake-cleanup', [TestSignalController::class, 'retakeCleanup'])
@@ -96,9 +96,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/test', [TestSignalController::class, 'send']);
     // Fallback PULL — cek OCR via DB atau external (hybrid webhook fallback)
     Route::get('/test/ocr-status', [TestSignalController::class, 'ocrStatus'])
-        ->middleware('throttle:30,1');
+        ->middleware('throttle:ocr-status');
     Route::get('/ocr/{filename}', [TestSignalController::class, 'show'])
-        ->middleware('throttle:30,1');
+        ->middleware('throttle:ocr-status');
 
     Route::get('/captures', [LabelCaptureController::class, 'index']);
     Route::post('/captures/fetch', [LabelCaptureController::class, 'fetch']);

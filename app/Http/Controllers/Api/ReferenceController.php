@@ -299,9 +299,13 @@ class ReferenceController extends Controller
         // memicu process_ocr_background → raw teks di-PUSH ke /api/ocr/callback
         // + bisa di-poll GET /api/test/ocr/{filename}. Best effort —
         // tidak pernah menggagalkan 201 walau FastAPI mati/timeout.
-        $fastapi = $this->forwardReferenceImageToFastApi($path, $validated);
-        if ($fastapi) {
-            $responseData['fastapi'] = $fastapi;
+        // OPTIMASI: Lewati forward jika OCR sudah diperoleh saat preview (cegah triple-OCR).
+        $hasOcr = !empty($validated['cleaned_text']);
+        if (!$hasOcr) {
+            $fastapi = $this->forwardReferenceImageToFastApi($path, $validated);
+            if ($fastapi) {
+                $responseData['fastapi'] = $fastapi;
+            }
         }
 
         // Jalur A — push ke Reference Library permanen FastAPI (2026-09-15):
@@ -320,7 +324,15 @@ class ReferenceController extends Controller
             // FIX_REFERENCE_OCR_ACUAN_PER_LABEL (2026-10-07) L1: teruskan sisi
             // ('single'/legacy = '' agar FastAPI pakai default front).
             $pushSide = in_array($side, ['front', 'back'], true) ? $side : '';
-            $pushed = $library->pushReference($absolute, $libraryName, $validated['template_id'], (string) $request->user()->id, $pushSide);
+            $ocrData = [];
+            if ($hasOcr) {
+                $ocrData = [
+                    'cleaned_text' => $validated['cleaned_text'],
+                    'engine'       => $validated['engine'] ?? 'rapidocr',
+                    'lines'        => $lines,
+                ];
+            }
+            $pushed = $library->pushReference($absolute, $libraryName, $validated['template_id'], (string) $request->user()->id, $pushSide, $ocrData);
             if ($pushed && !empty($pushed['ref_id'])) {
                 $this->bumpLibraryVersion(); // item baru harus langsung muncul di daftar
                 $reference->update([
@@ -488,7 +500,15 @@ class ReferenceController extends Controller
             foreach (['front' => $pathFront, 'back' => $pathBack] as $pushSide => $p) {
                 try {
                     $absolute = Storage::disk('local')->path($p);
-                    $pushed = $library->pushReference($absolute, $sessionName, $validated['template_id'], (string) $uid, $pushSide);
+                    $ocrSide = [];
+                    $ct = $validated['cleaned_text_' . $pushSide] ?? null;
+                    if (!empty($ct)) {
+                        $ocrSide = [
+                            'cleaned_text' => $ct,
+                            'engine'       => $validated['engine'] ?? 'rapidocr',
+                        ];
+                    }
+                    $pushed = $library->pushReference($absolute, $sessionName, $validated['template_id'], (string) $uid, $pushSide, $ocrSide);
                     if ($pushed && !empty($pushed['ref_id'])) { $this->bumpLibraryVersion(); }
                 } catch (\Exception $e) {}
             }

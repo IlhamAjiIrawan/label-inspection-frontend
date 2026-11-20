@@ -1552,7 +1552,7 @@ class ReferenceController extends Controller
             $localsQuery->where('user_id', $uid);
         }
         $locals = $localsQuery->get();
-        if ($locals->isEmpty()) {
+        if ($locals->isEmpty() && !$request->user()->isAdmin()) {
             return response()->json([
                 'success' => false,
                 'message' => 'Tidak bisa dihapus — item Reference tidak ditemukan.',
@@ -1592,19 +1592,54 @@ class ReferenceController extends Controller
             ], 409);
         }
 
-        // 1. FastAPI dulu — gagal berarti daftar tak berubah, aman untuk retry.
+        // 1. FastAPI dulu — hapus dari library FastAPI / fallback SQLite jika offline
         $library = new FastApiReferenceLibrary();
         $remote = $library->deleteReference($refId);
-        if ($remote === null) {
+        $remoteGone = false;
+
+        if ($remote !== null) {
+            $remoteGone = ($remote['http_code'] >= 200 && $remote['http_code'] < 300) || $remote['http_code'] === 404;
+        }
+
+        // Fallback SQLite lokal jika FastAPI offline / tidak merespon
+        if (!$remoteGone) {
+            $sqlitePath = base_path('../label-inspection-backend/uploads/references/references.db');
+            if (file_exists($sqlitePath)) {
+                try {
+                    $pdo = new \PDO('sqlite:' . $sqlitePath);
+                    $stmt = $pdo->prepare('SELECT stored_filename, thumb_filename FROM refs WHERE ref_id = :ref_id');
+                    $stmt->execute([':ref_id' => $refId]);
+                    $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+                    if ($row) {
+                        $dir = dirname($sqlitePath);
+                        if (!empty($row['stored_filename']) && file_exists($dir . DIRECTORY_SEPARATOR . $row['stored_filename'])) {
+                            @unlink($dir . DIRECTORY_SEPARATOR . $row['stored_filename']);
+                        }
+                        if (!empty($row['thumb_filename']) && file_exists($dir . DIRECTORY_SEPARATOR . $row['thumb_filename'])) {
+                            @unlink($dir . DIRECTORY_SEPARATOR . $row['thumb_filename']);
+                        }
+                        $delStmt = $pdo->prepare('DELETE FROM refs WHERE ref_id = :ref_id');
+                        $delStmt->execute([':ref_id' => $refId]);
+                        $remoteGone = true;
+                    } elseif ($remote !== null && $remote['http_code'] === 404) {
+                        $remoteGone = true;
+                    }
+                } catch (\Exception $e) {
+                    Log::warning('[REF-LIB] SQLite fallback delete failed: ' . $e->getMessage());
+                }
+            }
+        }
+
+        if (!$remoteGone && $remote === null) {
             return response()->json([
                 'success' => false,
-                'message' => 'Library global tidak merespon. Coba lagi (data lokal tidak diubah).',
+                'message' => 'Library global tidak merespon dan file acuan tidak ditemukan.',
                 'error'   => 'library_unavailable',
             ], 502);
         }
-        $remoteGone = ($remote['http_code'] >= 200 && $remote['http_code'] < 300) || $remote['http_code'] === 404;
+
         if (!$remoteGone) {
-            Log::warning('[REF-LIB] delete ditolak FastAPI', ['ref_id' => $refId, 'http_code' => $remote['http_code']]);
+            Log::warning('[REF-LIB] delete ditolak FastAPI', ['ref_id' => $refId, 'http_code' => $remote['http_code'] ?? 'none']);
             return response()->json([
                 'success' => false,
                 'message' => 'Library global menolak penghapusan. Coba lagi nanti.',

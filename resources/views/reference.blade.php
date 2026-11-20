@@ -50,9 +50,6 @@
                 <h1 class="text-2xl md:text-3xl font-bold text-[#212529]">Reference</h1>
                 <p class="mt-1 text-sm text-[#6C757D]">Manage the reference labels (original/valid labels) as the comparison standard.</p>
             </div>
-            <span id="step-indicator" class="self-start md:self-auto px-3 py-1 rounded-full bg-[#E9ECEF] border border-[#6C757D]/30 text-xs font-medium text-[#6C757D]">
-                Start
-            </span>
         </div>
 
         {{-- ===================== MENU: Choose vs Create New (Layout Only) ===================== --}}

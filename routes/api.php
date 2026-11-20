@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\CheckSplitOcrController;
 use App\Http\Controllers\Api\CheckCompareCallbackController;
 use App\Http\Controllers\Api\CheckImageCleanupController;
 use App\Http\Controllers\Api\CheckOcrCallbackController;
+use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\LabelCaptureController;
 use App\Http\Controllers\Api\OcrCallbackController;
 use App\Http\Controllers\Api\ReferenceController;
@@ -31,6 +32,7 @@ Route::middleware(['throttle:login'])->group(function () {
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
+    Route::get('/dashboard/stats', [DashboardController::class, 'stats'])->middleware('throttle:60,1');
     Route::get('/user', function (Request $request) {
         $user = $request->user();
         if (!$user->is_active) {

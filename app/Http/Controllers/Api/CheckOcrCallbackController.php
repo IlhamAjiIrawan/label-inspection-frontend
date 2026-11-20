@@ -190,12 +190,31 @@ class CheckOcrCallbackController extends Controller
                     // Catat ringkasan tanpa merusak kolom visual-compare:
                     // simpan di notes HANYA bila kosong, update utama via cache.
                     // compared_at diisi agar polling tahu batch selesai.
+                    // Vonis batch dihitung dari jumlah slot (combined_overall berisi
+                    // 'PASS_ALL' dst., bukan 'PASS' persis — itu penyebab vonis salah).
+                    $passCount = (int) ($sumCompare['combined_pass_count'] ?? 0);
+                    $failCount = (int) ($sumCompare['combined_fail_count'] ?? 0);
+                    $skipCount = (int) ($sumCompare['combined_skip_count'] ?? 0);
+                    $totalCount = $passCount + $failCount + $skipCount;
+                    $allPass = ($failCount === 0 && $passCount > 0)
+                        || strtoupper((string) $combined) === 'PASS_ALL'
+                        || strtoupper((string) $combined) === 'PASS';
+                    $ocrVerdict = $allPass ? 'pass' : 'failed';
+                    $sessionCompareStatus = $allPass ? 'match' : (($passCount === 0) ? 'mismatch' : 'partial');
                     try {
-                        $sess->update(['compared_at' => now()]);
+                        $sess->update([
+                            'compared_at'     => now(),
+                            'compare_status'  => $sessionCompareStatus,
+                            'compare_summary' => [
+                                'match'    => $passCount,
+                                'mismatch' => $failCount,
+                                'total'    => $totalCount,
+                                'source'   => 'ocr_similarity',
+                            ],
+                        ]);
                     } catch (\Exception $e) {
                         Log::warning('[CHECK CALLBACK SUMMARY] session touch failed', ['batch' => $sumBatch, 'error' => $e->getMessage()]);
                     }
-                    $ocrVerdict = (strtoupper($combined) === 'PASS' || strtoupper($sumOverall) === 'PASS') ? 'pass' : 'failed';
                     try {
                         CheckStoragePath::moveSessionCapturesToVerdict($sess, $ocrVerdict);
                     } catch (\Exception $moveEx) {

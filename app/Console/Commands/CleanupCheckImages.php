@@ -16,6 +16,8 @@ class CleanupCheckImages extends Command
                             {--pass-days=30 : Batas retensi hari untuk check PASS (default: 30 hari)}
                             {--failed-days=90 : Batas retensi hari untuk check FAILED (default: 90 hari)}
                             {--pending-days=1 : Batas retensi hari untuk capture pending menggantung (default: 1 hari)}
+                            {--fastapi-days=7 : Batas retensi hari untuk batch dan file OCR di backend FastAPI (default: 7 hari)}
+                            {--force : Izinkan retensi 0 hari (bersihkan semua data yang cocok)}
                             {--dry-run : Simulasi pembersihan tanpa menghapus file atau mengubah database}
                             {--skip-fastapi : Jangan panggil endpoint cleanup di backend FastAPI}';
 
@@ -35,10 +37,17 @@ class CleanupCheckImages extends Command
     public function handle(CheckImageCleanupService $cleanupService)
     {
         $dryRun = (bool) $this->option('dry-run');
+        $force = (bool) $this->option('force');
         $passDays = (int) $this->option('pass-days');
         $failedDays = (int) $this->option('failed-days');
         $pendingDays = (int) $this->option('pending-days');
+        $fastApiDays = (int) ($this->option('fastapi-days') ?: 7);
         $callFastApi = !$this->option('skip-fastapi');
+
+        if (($passDays < 1 || $failedDays < 1 || $pendingDays < 1) && !$force) {
+            $this->error('Batas retensi hari harus minimal 1 hari. Gunakan opsi --force jika ingin membersihkan data 0 hari.');
+            return 1;
+        }
 
         $this->info('======================================================');
         $this->info('        PEMBERSIHAN FILE IMAGE HASIL CHECK LABEL      ');
@@ -48,15 +57,19 @@ class CleanupCheckImages extends Command
         } else {
             $this->info('MODE: LIVE (File kadaluarsa akan dihapus secara permanen)');
         }
-        $this->line(sprintf('Kebijakan Retensi: PASS >= %d hari | FAILED >= %d hari | PENDING >= %d hari', $passDays, $failedDays, $pendingDays));
+        $this->line(sprintf('Kebijakan Retensi: PASS >= %d hari | FAILED >= %d hari | PENDING >= %d hari | FASTAPI >= %d hari%s', $passDays, $failedDays, $pendingDays, $fastApiDays, $force ? ' [FORCE ACTIVE]' : ''));
         $this->line('');
 
         $res = $cleanupService->runAll([
             'pass_days'    => $passDays,
             'failed_days'  => $failedDays,
             'pending_days' => $pendingDays,
+            'fastapi_days' => $fastApiDays,
+            'force'        => $force,
             'dry_run'      => $dryRun,
             'call_fastapi' => $callFastApi,
+            'triggered_by' => 'system_cron',
+            'record_log'   => true,
         ]);
 
         $this->line('Hasil Pembersihan per Kategori:');

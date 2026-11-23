@@ -34,6 +34,7 @@
     var storagePassCount, storagePassSize, storageFailedCount, storageFailedSize;
     var storagePendingCount, storagePendingSize, storageReferenceCount, storageReferenceSize;
     var storageTotalStat, storagePurgedStat, btnRefreshStorage, storageRefreshIcon, btnOpenCleanupModal;
+    var diskCapacityWidget, diskAlertBadge, diskCapacityDetails, diskCapacityBar, cleanupLogsTableBody;
     var modalCleanup, formCleanup, cleanupPassDays, cleanupFailedDays, cleanupPendingDays;
     var cleanupDryRun, cleanupFastapi, labelDryRun, cleanupErrorBox;
     var cleanupResultBox, cleanupResultTitle, cleanupResultBadge, cleanupResultFiles, cleanupResultBytes, cleanupResultBreakdown;
@@ -109,6 +110,13 @@
         btnRefreshStorage = document.getElementById('btn-refresh-storage');
         storageRefreshIcon = document.getElementById('storage-refresh-icon');
         btnOpenCleanupModal = document.getElementById('btn-open-cleanup-modal');
+
+        // Disk Capacity & Logs elements (Fase I)
+        diskCapacityWidget = document.getElementById('disk-capacity-widget');
+        diskAlertBadge = document.getElementById('disk-alert-badge');
+        diskCapacityDetails = document.getElementById('disk-capacity-details');
+        diskCapacityBar = document.getElementById('disk-capacity-bar');
+        cleanupLogsTableBody = document.getElementById('cleanup-logs-table-body');
 
         // Storage Cleanup Modal elements
         modalCleanup = document.getElementById('modal-cleanup-storage');
@@ -788,7 +796,7 @@
     }
 
     // --- Storage Stats & Cleanup Logic ---
-    function renderStorageSummary(summary) {
+    function renderStorageSummary(summary, logs) {
         if (!summary) return;
 
         if (storagePassCount) storagePassCount.textContent = (summary.check_pass ? summary.check_pass.count.toLocaleString() : '0') + ' file';
@@ -813,6 +821,69 @@
             var purged = summary.purged_captures_count !== undefined ? summary.purged_captures_count.toLocaleString() : '0';
             storagePurgedStat.textContent = purged + ' record';
         }
+
+        // Render disk capacity widget (Fase I3)
+        if (summary.disk_capacity && diskCapacityWidget) {
+            diskCapacityWidget.classList.remove('hidden');
+            var cap = summary.disk_capacity;
+            var pct = cap.used_percent || 0;
+
+            if (diskCapacityDetails) {
+                diskCapacityDetails.textContent = cap.used_formatted + ' terpakai dari ' + cap.total_formatted + ' (' + pct + '% terpakai, ' + cap.free_formatted + ' bebas)';
+            }
+
+            if (diskCapacityBar) {
+                diskCapacityBar.style.width = Math.min(100, Math.max(0, pct)) + '%';
+                if (pct >= 90) {
+                    diskCapacityBar.className = 'h-2.5 rounded-full bg-rose-500 transition-all duration-500';
+                } else if (pct >= 80) {
+                    diskCapacityBar.className = 'h-2.5 rounded-full bg-amber-500 transition-all duration-500';
+                } else {
+                    diskCapacityBar.className = 'h-2.5 rounded-full bg-emerald-500 transition-all duration-500';
+                }
+            }
+
+            if (diskAlertBadge) {
+                if (pct >= 90) {
+                    diskAlertBadge.textContent = 'Kritis (>90%)';
+                    diskAlertBadge.className = 'px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-rose-50 text-rose-700 border border-rose-200';
+                } else if (pct >= 80) {
+                    diskAlertBadge.textContent = 'Peringatan (>80%)';
+                    diskAlertBadge.className = 'px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-50 text-amber-700 border border-amber-200';
+                } else {
+                    diskAlertBadge.textContent = 'Normal';
+                    diskAlertBadge.className = 'px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200';
+                }
+            }
+        }
+
+        // Render Riwayat Pembersihan (Fase I2)
+        if (cleanupLogsTableBody && Array.isArray(logs)) {
+            if (logs.length === 0) {
+                cleanupLogsTableBody.innerHTML = '<tr><td colspan="8" class="py-4 text-center text-[#6C757D]">Belum ada riwayat pembersihan yang tercatat.</td></tr>';
+            } else {
+                var html = '';
+                logs.forEach(function (log) {
+                    var dateStr = log.created_at ? new Date(log.created_at).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) : '-';
+                    var modeBadge = log.dry_run
+                        ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-50 text-amber-700 border border-amber-200">Simulasi</span>'
+                        : '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">Live</span>';
+                    var triggerName = log.triggered_by === 'system_cron' ? 'Otomatis (Cron)' : (log.triggered_by || 'Admin');
+
+                    html += '<tr class="hover:bg-[#F8F9FA] transition">' +
+                        '<td class="py-2.5 px-4 font-mono text-[11px] text-[#212529]">' + escapeHtml(dateStr) + '</td>' +
+                        '<td class="py-2.5 px-4 text-[#212529] font-medium">' + escapeHtml(triggerName) + '</td>' +
+                        '<td class="py-2.5 px-4">' + modeBadge + '</td>' +
+                        '<td class="py-2.5 px-4 text-center tabular-nums text-emerald-700 font-semibold">' + (log.pass_deleted || 0).toLocaleString() + '</td>' +
+                        '<td class="py-2.5 px-4 text-center tabular-nums text-rose-700 font-semibold">' + (log.failed_deleted || 0).toLocaleString() + '</td>' +
+                        '<td class="py-2.5 px-4 text-center tabular-nums text-amber-700 font-semibold">' + (log.pending_deleted || 0).toLocaleString() + '</td>' +
+                        '<td class="py-2.5 px-4 text-right tabular-nums font-bold text-[#212529]">' + (log.total_deleted || 0).toLocaleString() + ' file</td>' +
+                        '<td class="py-2.5 px-4 text-right tabular-nums text-sky-700 font-semibold">' + escapeHtml(log.freed_formatted || '0 B') + '</td>' +
+                        '</tr>';
+                });
+                cleanupLogsTableBody.innerHTML = html;
+            }
+        }
     }
 
     function fetchStorageStats() {
@@ -828,7 +899,7 @@
         })
         .then(function (json) {
             if (json && json.success && json.data && json.data.summary) {
-                renderStorageSummary(json.data.summary);
+                renderStorageSummary(json.data.summary, json.data.recent_logs);
             }
         })
         .catch(function (err) {
@@ -972,7 +1043,7 @@
 
             // Update stats di latar belakang
             if (data.summary) {
-                renderStorageSummary(data.summary);
+                renderStorageSummary(data.summary, data.recent_logs);
             } else {
                 fetchStorageStats();
             }

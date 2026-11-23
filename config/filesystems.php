@@ -17,6 +17,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Disk Khusus Captures & Reference Image
+    |--------------------------------------------------------------------------
+    |
+    | Menentukan disk mana yang digunakan untuk menyimpan check-captures dan
+    | reference. Secara default bernilai 'captures' (atau fallback ke 'local')
+    | yang mengarah ke storage_path('app') atau CAPTURES_DISK_ROOT.
+    |
+    */
+    'captures_disk' => env('CAPTURES_DISK', 'captures'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Filesystem Disks
     |--------------------------------------------------------------------------
     |
@@ -33,6 +45,11 @@ return [
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app'),
+        ],
+
+        'captures' => [
+            'driver' => 'local',
+            'root'   => env('CAPTURES_DISK_ROOT', storage_path('app')),
         ],
 
         'label_capture' => [

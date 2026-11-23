@@ -37,7 +37,7 @@ class MigrateStorageLayout extends Command
     {
         $dryRun = (bool) $this->option('dry-run');
         $deleteOrphans = (bool) $this->option('delete-orphans');
-        $disk = Storage::disk('local');
+        $disk = Storage::disk(config('filesystems.captures_disk', 'captures'));
 
         $this->info('======================================================');
         $this->info('       MIGRASI LAYOUT PENYIMPANAN IMAGE (CHECK & REF) ');

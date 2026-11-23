@@ -91,6 +91,7 @@ class CheckImageCleanupControllerTest extends TestCase
                         'purged_captures_count',
                         'active_captures_count',
                     ],
+                    'recent_logs',
                     'policies' => [
                         'pass_days',
                         'failed_days',
@@ -133,6 +134,10 @@ class CheckImageCleanupControllerTest extends TestCase
             ]);
 
         $this->assertStringContainsString('[SIMULASI]', $response->json('message'));
+        $this->assertDatabaseHas('storage_cleanup_logs', [
+            'dry_run' => true,
+            'status'  => 'simulated',
+        ]);
     }
 
     public function test_admin_can_trigger_live_cleanup()
@@ -194,5 +199,36 @@ class CheckImageCleanupControllerTest extends TestCase
         $this->assertNotNull($refreshed);
         $this->assertNull($refreshed->image_path);
         $this->assertNotNull($refreshed->image_purged_at);
+
+        // Verify log created in storage_cleanup_logs
+        $this->assertDatabaseHas('storage_cleanup_logs', [
+            'dry_run' => false,
+            'status'  => 'success',
+        ]);
+    }
+
+    public function test_cleanup_validation_rejects_zero_days_without_force()
+    {
+        $response = $this->actingAs($this->admin, 'sanctum')
+            ->postJson('/api/admin/check-images/cleanup', [
+                'pass_days' => 0,
+            ]);
+
+        $response->assertStatus(422)
+            ->assertJsonValidationErrors(['pass_days']);
+    }
+
+    public function test_cleanup_validation_accepts_zero_days_with_force()
+    {
+        $response = $this->actingAs($this->admin, 'sanctum')
+            ->postJson('/api/admin/check-images/cleanup', [
+                'pass_days'    => 0,
+                'force'        => true,
+                'dry_run'      => true,
+                'call_fastapi' => false,
+            ]);
+
+        $response->assertStatus(200)
+            ->assertJsonPath('success', true);
     }
 }

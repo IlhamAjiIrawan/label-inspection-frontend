@@ -187,7 +187,12 @@ class CheckImageCleanupTest extends TestCase
             'filesize'          => 21,
             'status'            => 'pending',
         ]);
-        \Illuminate\Support\Facades\DB::table('check_captures')->where('id', $cap->id)->update(['created_at' => now()->subDays(3)]);
+        \Illuminate\Support\Facades\DB::table('check_captures')
+            ->where('id', $cap->id)
+            ->update([
+                'created_at' => now()->subDays(3),
+                'updated_at' => now()->subDays(3),
+            ]);
 
         $result = $this->service->cleanupPendingCaptures(1, false);
 
@@ -223,11 +228,12 @@ class CheckImageCleanupTest extends TestCase
             'created_at'      => now()->subDays(300),
         ]);
 
-        // Jalankan cleanup semua kategori dengan threshold 0 hari (bersihkan semuanya)
+        // Jalankan cleanup semua kategori dengan threshold 0 hari (bersihkan semuanya dengan opsi force: true)
         $this->service->runAll([
             'pass_days'    => 0,
             'failed_days'  => 0,
             'pending_days' => 0,
+            'force'        => true,
             'dry_run'      => false,
             'call_fastapi' => false,
         ]);
@@ -250,5 +256,191 @@ class CheckImageCleanupTest extends TestCase
             '--dry-run'      => true,
             '--skip-fastapi' => true,
         ])->assertExitCode(0);
+    }
+
+    public function test_cleanup_processes_multiple_chunks_and_bulk_updates()
+    {
+        $disk = Storage::disk('local');
+        $oldDate = now()->subDays(40)->format('Ymd');
+
+        $session = CheckingSession::create([
+            'user_id'         => $this->user->id,
+            'batch_code'      => 'BATCH-CHUNK-TEST',
+            'template_id'     => 'TL',
+            'template_name'   => 'Template TL',
+            'template_width'  => 100,
+            'template_height' => 100,
+            'total_slots'     => 7,
+            'status'          => 'success',
+        ]);
+
+        $createdCapIds = [];
+        $filePaths = [];
+
+        for ($i = 1; $i <= 7; $i++) {
+            $path = "check-captures/check-pass/{$oldDate}/{$this->user->id}/chunk-slot-{$i}.jpg";
+            $disk->put($path, "content-slot-{$i}");
+            $filePaths[] = $path;
+
+            $cap = CheckCapture::create([
+                'checking_session_id' => $session->id,
+                'user_id'           => $this->user->id,
+                'slot_number'       => $i,
+                'image_path'        => $path,
+                'filename_original' => "chunk_{$i}.jpg",
+                'filename_stored'   => "chunk-slot-{$i}.jpg",
+                'resolution_w'      => 100,
+                'resolution_h'      => 100,
+                'filesize'          => 20 + $i,
+                'status'            => 'processed',
+                'compare_match'     => true,
+            ]);
+            \Illuminate\Support\Facades\DB::table('check_captures')->where('id', $cap->id)->update(['created_at' => now()->subDays(40)]);
+            $createdCapIds[] = $cap->id;
+        }
+
+        // Subclass untuk mengekspos purgeCaptures dengan chunkSize kecil (3) -> 3 chunks: [3, 3, 1]
+        $subService = new class extends CheckImageCleanupService {
+            public function purgeWithSmallChunk($query, $category, $cutoff, $dryRun, $chunkSize = 3) {
+                return $this->purgeCaptures($query, $category, $cutoff, $dryRun, $chunkSize);
+            }
+        };
+
+        $cutoff = now()->subDays(30);
+        $query = CheckCapture::whereIn('id', $createdCapIds)->whereNull('image_purged_at');
+
+        $result = $subService->purgeWithSmallChunk($query, 'check-pass', $cutoff, false, 3);
+
+        $this->assertEquals(7, $result['deleted_records']);
+
+        // Verifikasi semua file fisik terhapus
+        foreach ($filePaths as $fp) {
+            $this->assertFalse($disk->exists($fp), "File {$fp} should be deleted.");
+        }
+
+        // Verifikasi bulk update berhasil untuk seluruh record
+        $purgedCount = CheckCapture::whereIn('id', $createdCapIds)
+            ->whereNotNull('image_purged_at')
+            ->whereNull('image_path')
+            ->count();
+
+        $this->assertEquals(7, $purgedCount, 'Semua 7 capture harus telah berstatus purged via bulk update.');
+    }
+
+    public function test_cleanup_query_uses_purged_created_index()
+    {
+        $cutoff = now()->subDays(30);
+        $explain = \Illuminate\Support\Facades\DB::select(
+            'EXPLAIN SELECT id FROM check_captures WHERE image_purged_at IS NULL AND created_at <= ?',
+            [$cutoff]
+        );
+
+        $this->assertNotEmpty($explain);
+        $usedKey = $explain[0]->key ?? null;
+        $possibleKeys = $explain[0]->possible_keys ?? '';
+
+        // Pastikan index komposit check_captures_purged_created_idx ada di possible_keys atau key terpilih
+        $this->assertTrue(
+            $usedKey === 'check_captures_purged_created_idx' || strpos($possibleKeys, 'check_captures_purged_created_idx') !== false,
+            "Query cleanup harus memanfaatkan index check_captures_purged_created_idx. Used: {$usedKey}, Possible: {$possibleKeys}"
+        );
+    }
+
+    public function test_cleanup_pending_guards_against_active_updated_session()
+    {
+        $disk = Storage::disk('local');
+        $oldDate = now()->subDays(3)->format('Ymd');
+
+        $session = CheckingSession::create([
+            'user_id'         => $this->user->id,
+            'batch_code'      => 'BATCH-ACTIVE-PEND',
+            'template_id'     => 'TL',
+            'template_name'   => 'Template TL',
+            'template_width'  => 100,
+            'template_height' => 100,
+            'total_slots'     => 1,
+            'status'          => 'pending',
+        ]);
+
+        $activePendingPath = "check-captures/check-pending/{$oldDate}/{$this->user->id}/test-active-pending.jpg";
+        $disk->put($activePendingPath, 'active-pending-content');
+
+        $cap = CheckCapture::create([
+            'checking_session_id' => $session->id,
+            'user_id'           => $this->user->id,
+            'slot_number'       => 1,
+            'image_path'        => $activePendingPath,
+            'filename_original' => 'active_pending.jpg',
+            'filename_stored'   => 'test-active-pending.jpg',
+            'resolution_w'      => 100,
+            'resolution_h'      => 100,
+            'filesize'          => 20,
+            'status'            => 'pending',
+        ]);
+
+        // Dibuat 3 hari lalu, tapi baru di-update 5 menit yang lalu (masih aktif)
+        \Illuminate\Support\Facades\DB::table('check_captures')
+            ->where('id', $cap->id)
+            ->update([
+                'created_at' => now()->subDays(3),
+                'updated_at' => now()->subMinutes(5),
+            ]);
+
+        // Jalankan cleanup pending 1 hari
+        $result = $this->service->cleanupPendingCaptures(1, false);
+
+        // Capture aktif TIDAK boleh terhapus
+        $cap->refresh();
+        $this->assertNull($cap->image_purged_at, 'Capture pending yang baru saja di-update tidak boleh terhapus.');
+        $this->assertEquals($activePendingPath, $cap->image_path);
+        $this->assertTrue($disk->exists($activePendingPath));
+
+        // Cleanup test
+        $disk->delete($activePendingPath);
+    }
+
+    public function test_cleanup_enforces_minimum_days_unless_force()
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->service->cleanupPassCaptures(0, false, false);
+    }
+
+    public function test_cleanup_allows_zero_days_with_force()
+    {
+        $result = $this->service->cleanupPassCaptures(0, true, true);
+        $this->assertIsArray($result);
+        $this->assertEquals(0, $result['threshold_days']);
+    }
+
+    public function test_cleanup_never_deletes_protected_base_category_folders()
+    {
+        $disk = Storage::disk('local');
+        $basePass = 'check-captures/check-pass';
+        $baseFailed = 'check-captures/check-failed';
+        $basePending = 'check-captures/check-pending';
+
+        if (!$disk->exists($basePass)) {
+            $disk->makeDirectory($basePass);
+        }
+        if (!$disk->exists($baseFailed)) {
+            $disk->makeDirectory($baseFailed);
+        }
+        if (!$disk->exists($basePending)) {
+            $disk->makeDirectory($basePending);
+        }
+
+        // Jalankan cleanup retensi
+        $this->service->runAll([
+            'pass_days'    => 1,
+            'failed_days'  => 1,
+            'pending_days' => 1,
+            'dry_run'      => false,
+            'call_fastapi' => false,
+        ]);
+
+        // Folder kategori dasar harus tetap ada
+        $this->assertTrue($disk->exists($basePass), 'Base folder check-pass must not be deleted.');
+        $this->assertTrue($disk->exists($baseFailed), 'Base folder check-failed must not be deleted.');
+        $this->assertTrue($disk->exists($basePending), 'Base folder check-pending must not be deleted.');
     }
 }

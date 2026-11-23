@@ -172,16 +172,17 @@ class CheckStoragePath
      *
      * @param CheckCapture $capture
      * @param string|bool $verdict
-     * @param string $disk
+     * @param string|null $disk Nama disk filesystem (default null = ambil dari config captures_disk)
      * @return string|null Path baru, atau path lama jika tidak ada perubahan
      */
-    public static function moveCaptureToVerdict(CheckCapture $capture, $verdict, string $disk = 'local'): ?string
+    public static function moveCaptureToVerdict(CheckCapture $capture, $verdict, ?string $disk = null): ?string
     {
         $currentPath = $capture->image_path;
         if (empty($currentPath)) {
             return null;
         }
 
+        $diskName = $disk ?: config('filesystems.captures_disk', 'captures');
         $normVerdict = self::normalizeVerdict($verdict);
         $targetFolder = "check-{$normVerdict}";
 
@@ -218,7 +219,7 @@ class CheckStoragePath
             return $currentPath;
         }
 
-        $storage = Storage::disk($disk);
+        $storage = Storage::disk($diskName);
         if ($storage->exists($currentPath)) {
             try {
                 // Pastikan target directory ada
@@ -258,11 +259,12 @@ class CheckStoragePath
      *
      * @param CheckingSession $session
      * @param string|bool $verdict
-     * @param string $disk
+     * @param string|null $disk
      * @return array List perubahan path per capture
      */
-    public static function moveSessionCapturesToVerdict(CheckingSession $session, $verdict, string $disk = 'local'): array
+    public static function moveSessionCapturesToVerdict(CheckingSession $session, $verdict, ?string $disk = null): array
     {
+        $diskName = $disk ?: config('filesystems.captures_disk', 'captures');
         $results = [];
         $captures = $session->captures;
         if (!$captures || $captures->isEmpty()) {
@@ -271,7 +273,7 @@ class CheckStoragePath
 
         foreach ($captures as $capture) {
             $oldPath = $capture->image_path;
-            $newPath = self::moveCaptureToVerdict($capture, $verdict, $disk);
+            $newPath = self::moveCaptureToVerdict($capture, $verdict, $diskName);
             $results[] = [
                 'capture_id' => $capture->id,
                 'slot'       => $capture->slot_number,

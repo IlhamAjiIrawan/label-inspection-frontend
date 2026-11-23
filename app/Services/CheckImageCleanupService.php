@@ -13,9 +13,10 @@ class CheckImageCleanupService
 {
     protected $disk;
 
-    public function __construct()
+    public function __construct(?string $disk = null)
     {
-        $this->disk = Storage::disk('local');
+        $targetDisk = $disk ?: config('filesystems.captures_disk', 'captures');
+        $this->disk = Storage::disk($targetDisk);
     }
 
     /**
@@ -36,16 +37,27 @@ class CheckImageCleanupService
     /**
      * Bersihkan capture PASS yang lebih tua dari $days (default: 30 hari).
      */
-    public function cleanupPassCaptures(int $days = 30, bool $dryRun = false): array
+    public function cleanupPassCaptures(int $days = 30, bool $dryRun = false, bool $force = false): array
     {
+        if ($days < 1 && !$force) {
+            throw new \InvalidArgumentException('Retensi PASS harus minimal 1 hari. Gunakan opsi force untuk mengabaikan.');
+        }
+
         $cutoff = now()->subDays(max(0, $days));
 
         $query = CheckCapture::where('created_at', '<=', $cutoff)
             ->whereNull('image_purged_at')
             ->where(function ($q) {
+                // Kriteria utama: path berada di folder check-pass
                 $q->where('image_path', 'like', 'check-captures/check-pass/%')
-                  ->orWhere('compare_match', true)
-                  ->orWhere('compare_verdict', 'PASS');
+                  // Fallback hanya untuk capture legacy yang belum termigrasi
+                  ->orWhere(function ($legacy) {
+                      $legacy->where('image_path', 'not like', 'check-captures/check-%')
+                             ->where(function ($v) {
+                                 $v->where('compare_match', true)
+                                   ->orWhere('compare_verdict', 'PASS');
+                             });
+                  });
             });
 
         $res = $this->purgeCaptures($query, 'check-pass', $cutoff, $dryRun);
@@ -58,16 +70,27 @@ class CheckImageCleanupService
     /**
      * Bersihkan capture FAILED yang lebih tua dari $days (default: 90 hari).
      */
-    public function cleanupFailedCaptures(int $days = 90, bool $dryRun = false): array
+    public function cleanupFailedCaptures(int $days = 90, bool $dryRun = false, bool $force = false): array
     {
+        if ($days < 1 && !$force) {
+            throw new \InvalidArgumentException('Retensi FAILED harus minimal 1 hari. Gunakan opsi force untuk mengabaikan.');
+        }
+
         $cutoff = now()->subDays(max(0, $days));
 
         $query = CheckCapture::where('created_at', '<=', $cutoff)
             ->whereNull('image_purged_at')
             ->where(function ($q) {
+                // Kriteria utama: path berada di folder check-failed
                 $q->where('image_path', 'like', 'check-captures/check-failed/%')
-                  ->orWhere('compare_match', false)
-                  ->orWhere('compare_verdict', 'FAIL');
+                  // Fallback hanya untuk capture legacy yang belum termigrasi
+                  ->orWhere(function ($legacy) {
+                      $legacy->where('image_path', 'not like', 'check-captures/check-%')
+                             ->where(function ($v) {
+                                 $v->where('compare_match', false)
+                                   ->orWhere('compare_verdict', 'FAIL');
+                             });
+                  });
             });
 
         $res = $this->purgeCaptures($query, 'check-failed', $cutoff, $dryRun);
@@ -79,16 +102,27 @@ class CheckImageCleanupService
 
     /**
      * Bersihkan capture PENDING yang menggantung lebih tua dari $days (default: 1 hari).
+     * Dilengkapi guard created_at DAN updated_at <= cutoff agar sesi aktif tidak terhapus.
      */
-    public function cleanupPendingCaptures(int $days = 1, bool $dryRun = false): array
+    public function cleanupPendingCaptures(int $days = 1, bool $dryRun = false, bool $force = false): array
     {
+        if ($days < 1 && !$force) {
+            throw new \InvalidArgumentException('Retensi PENDING harus minimal 1 hari. Gunakan opsi force untuk mengabaikan.');
+        }
+
         $cutoff = now()->subDays(max(0, $days));
 
         $query = CheckCapture::where('created_at', '<=', $cutoff)
+            ->where('updated_at', '<=', $cutoff)
             ->whereNull('image_purged_at')
             ->where(function ($q) {
+                // Kriteria utama: path berada di folder check-pending
                 $q->where('image_path', 'like', 'check-captures/check-pending/%')
-                  ->orWhere('status', 'pending');
+                  // Fallback hanya untuk capture legacy yang belum termigrasi
+                  ->orWhere(function ($legacy) {
+                      $legacy->where('image_path', 'not like', 'check-captures/check-%')
+                             ->where('status', 'pending');
+                  });
             });
 
         $res = $this->purgeCaptures($query, 'check-pending', $cutoff, $dryRun);
@@ -99,71 +133,102 @@ class CheckImageCleanupService
     }
 
     /**
-     * Helper internal untuk memproses query capture dan menghapus file fisiknya.
+     * Helper internal untuk memproses query capture dan menghapus file fisiknya secara efisien
+     * menggunakan chunkById (default: 500 records per batch) dan bulk DB update.
      */
-    protected function purgeCaptures($query, string $category, Carbon $cutoff, bool $dryRun): array
+    protected function purgeCaptures($query, string $category, Carbon $cutoff, bool $dryRun, int $chunkSize = 500): array
     {
         $deletedCount = 0;
         $freedBytes = 0;
-        $captures = $query->get();
-
         $touchedDirs = [];
 
-        foreach ($captures as $cap) {
-            $path = $cap->image_path;
+        $query->chunkById($chunkSize, function ($captures) use (&$deletedCount, &$freedBytes, &$touchedDirs, $dryRun) {
+            $purgedIds = [];
 
-            if ($path && $this->disk->exists($path)) {
-                $size = 0;
-                try {
-                    $size = (int) $this->disk->size($path);
-                } catch (\Exception $e) {
-                    $size = (int) $cap->filesize;
-                }
+            foreach ($captures as $cap) {
+                $path = $cap->image_path;
 
-                if (!$dryRun) {
+                if ($path && $this->disk->exists($path)) {
+                    $size = 0;
                     try {
-                        $this->disk->delete($path);
-                        $cap->update([
-                            'image_purged_at' => now(),
-                            'image_path'      => null,
-                        ]);
-                        $touchedDirs[] = dirname($path);
+                        $size = (int) $this->disk->size($path);
                     } catch (\Exception $e) {
-                        Log::error("[CLEANUP] Gagal hapus capture #{$cap->id}", ['path' => $path, 'error' => $e->getMessage()]);
-                        continue;
+                        $size = (int) $cap->filesize;
                     }
-                }
 
-                $deletedCount++;
-                $freedBytes += $size;
-            } elseif ($path) {
-                // File fisik sudah tidak ada, tandai image_purged_at jika belum
-                if (!$dryRun) {
-                    $cap->update([
+                    if (!$dryRun) {
+                        try {
+                            $this->disk->delete($path);
+                            $purgedIds[] = $cap->id;
+                            $touchedDirs[] = dirname($path);
+                        } catch (\Exception $e) {
+                            Log::error("[CLEANUP] Gagal hapus capture #{$cap->id}", ['path' => $path, 'error' => $e->getMessage()]);
+                            continue;
+                        }
+                    }
+
+                    $deletedCount++;
+                    $freedBytes += $size;
+                } elseif ($path) {
+                    // File fisik sudah tidak ada, tandai image_purged_at jika belum
+                    if (!$dryRun) {
+                        $purgedIds[] = $cap->id;
+                    }
+                    $deletedCount++;
+                }
+            }
+
+            // Bulk update untuk chunk ini (1 query per batch alih-alih 500 query individual)
+            if (!$dryRun && !empty($purgedIds)) {
+                try {
+                    CheckCapture::whereIn('id', $purgedIds)->update([
                         'image_purged_at' => now(),
                         'image_path'      => null,
                     ]);
+                } catch (\Exception $e) {
+                    Log::error('[CLEANUP] Gagal bulk update status purged', [
+                        'count' => count($purgedIds),
+                        'error' => $e->getMessage(),
+                    ]);
                 }
-                $deletedCount++;
             }
-        }
+        });
 
         // Hapus folder tanggal/user yang sudah kosong jika real run
         $dirsCleaned = 0;
+        $protectedBases = [
+            'check-captures',
+            'check-captures/check-pass',
+            'check-captures/check-failed',
+            'check-captures/check-pending',
+            'reference',
+            'public',
+            '.',
+            '',
+        ];
+
         if (!$dryRun && !empty($touchedDirs)) {
             $uniqueDirs = array_unique($touchedDirs);
             foreach ($uniqueDirs as $dir) {
-                if ($this->disk->exists($dir)) {
-                    $files = $this->disk->allFiles($dir);
+                $normDir = trim(str_replace('\\', '/', $dir), '/');
+                if (in_array($normDir, $protectedBases, true)) {
+                    continue;
+                }
+
+                if ($this->disk->exists($normDir)) {
+                    $files = $this->disk->allFiles($normDir);
                     if (empty($files)) {
                         try {
-                            $this->disk->deleteDirectory($dir);
+                            $this->disk->deleteDirectory($normDir);
                             $dirsCleaned++;
+
                             // Cek parent (folder tanggal)
-                            $parent = dirname($dir);
-                            if ($this->disk->exists($parent) && empty($this->disk->allFiles($parent)) && empty($this->disk->directories($parent))) {
-                                $this->disk->deleteDirectory($parent);
-                                $dirsCleaned++;
+                            $parent = trim(str_replace('\\', '/', dirname($normDir)), '/');
+                            if (!in_array($parent, $protectedBases, true) && $this->disk->exists($parent)) {
+                                if (empty($this->disk->allFiles($parent)) && empty($this->disk->directories($parent))) {
+                                    $this->disk->deleteDirectory($parent);
+                                    $dirsCleaned++;
+                                }
                             }
                         } catch (\Exception $e) {}
                     }
@@ -184,6 +249,12 @@ class CheckImageCleanupService
                 if (preg_match('/^\d{8}$/', $dirDate) && $dirDate <= $cutoffDateStr) {
                     $files = $this->disk->allFiles($dDir);
                     foreach ($files as $f) {
+                        $normPath = str_replace('\\', '/', $f);
+                        // Lindungi file yang masih aktif terdaftar di database
+                        if (CheckCapture::where('image_path', $normPath)->whereNull('image_purged_at')->exists()) {
+                            continue;
+                        }
+
                         $fsize = 0;
                         try { $fsize = (int) $this->disk->size($f); } catch (\Exception $e) {}
 
@@ -198,8 +269,11 @@ class CheckImageCleanupService
 
                     if (!$dryRun) {
                         try {
-                            $this->disk->deleteDirectory($dDir);
-                            $dirsCleaned++;
+                            $normDDir = trim(str_replace('\\', '/', $dDir), '/');
+                            if (!in_array($normDDir, $protectedBases, true) && empty($this->disk->allFiles($normDDir))) {
+                                $this->disk->deleteDirectory($normDDir);
+                                $dirsCleaned++;
+                            }
                         } catch (\Exception $e) {}
                     }
                 }
@@ -223,8 +297,9 @@ class CheckImageCleanupService
 
     /**
      * Panggil FastAPI DELETE /api/check/cleanup untuk membersihkan folder batch di backend.
+     * Default retensi: 7 hari.
      */
-    public function cleanupFastApi(int $days = 30, bool $dryRun = false): array
+    public function cleanupFastApi(int $days = 7, bool $dryRun = false): array
     {
         $configuredUrl = config('services.check_cleanup.url')
             ?: config('services.check_ocr.cleanup_url');
@@ -287,18 +362,20 @@ class CheckImageCleanupService
     public function runAll(array $options = []): array
     {
         $dryRun = (bool) ($options['dry_run'] ?? false);
+        $force = (bool) ($options['force'] ?? false);
         $passDays = (int) ($options['pass_days'] ?? 30);
         $failedDays = (int) ($options['failed_days'] ?? 90);
         $pendingDays = (int) ($options['pending_days'] ?? 1);
+        $fastApiDays = (int) ($options['fastapi_days'] ?? 7);
         $callFastApi = (bool) ($options['call_fastapi'] ?? true);
 
-        $passRes = $this->cleanupPassCaptures($passDays, $dryRun);
-        $failedRes = $this->cleanupFailedCaptures($failedDays, $dryRun);
-        $pendingRes = $this->cleanupPendingCaptures($pendingDays, $dryRun);
+        $passRes = $this->cleanupPassCaptures($passDays, $dryRun, $force);
+        $failedRes = $this->cleanupFailedCaptures($failedDays, $dryRun, $force);
+        $pendingRes = $this->cleanupPendingCaptures($pendingDays, $dryRun, $force);
 
         $fastApiRes = null;
         if ($callFastApi) {
-            $fastApiRes = $this->cleanupFastApi($passDays, $dryRun);
+            $fastApiRes = $this->cleanupFastApi($fastApiDays, $dryRun);
         }
 
         $totalDeleted = $passRes['total_deleted'] + $failedRes['total_deleted'] + $pendingRes['total_deleted'];
@@ -321,6 +398,28 @@ class CheckImageCleanupService
             'total_deleted' => $totalDeleted,
             'freed_bytes'   => $totalBytes,
         ]);
+
+        $recordLog = array_key_exists('record_log', $options) ? (bool) $options['record_log'] : true;
+        if ($recordLog) {
+            try {
+                \App\Models\StorageCleanupLog::create([
+                    'triggered_by'    => $options['triggered_by'] ?? 'system_cron',
+                    'category'        => 'all',
+                    'pass_deleted'    => $passRes['total_deleted'] ?? 0,
+                    'failed_deleted'  => $failedRes['total_deleted'] ?? 0,
+                    'pending_deleted' => $pendingRes['total_deleted'] ?? 0,
+                    'total_deleted'   => $totalDeleted,
+                    'freed_bytes'     => $totalBytes,
+                    'freed_formatted' => self::formatBytes($totalBytes),
+                    'dry_run'         => $dryRun,
+                    'status'          => $dryRun ? 'simulated' : 'success',
+                    'message'         => ($dryRun ? '[SIMULASI] ' : '') . "Dibersihkan {$totalDeleted} file (" . self::formatBytes($totalBytes) . ')',
+                    'details'         => $result,
+                ]);
+            } catch (\Exception $e) {
+                Log::warning('[CLEANUP LOG] Gagal mencatat log pembersihan: ' . $e->getMessage());
+            }
+        }
 
         return $result;
     }
@@ -370,6 +469,26 @@ class CheckImageCleanupService
 
         $summary['purged_captures_count'] = CheckCapture::whereNotNull('image_purged_at')->count();
         $summary['active_captures_count'] = CheckCapture::whereNull('image_purged_at')->whereNotNull('image_path')->count();
+
+        // Kapasitas disk fisik (Fase I3)
+        $diskName = config('filesystems.captures_disk', 'captures');
+        $diskRoot = config("filesystems.disks.{$diskName}.root") ?: storage_path('app');
+        $totalDisk = @disk_total_space($diskRoot);
+        $freeDisk = @disk_free_space($diskRoot);
+        if ($totalDisk !== false && $freeDisk !== false && $totalDisk > 0) {
+            $usedDisk = $totalDisk - $freeDisk;
+            $usedPercent = round(($usedDisk / $totalDisk) * 100, 1);
+            $summary['disk_capacity'] = [
+                'total_bytes'      => (int) $totalDisk,
+                'free_bytes'       => (int) $freeDisk,
+                'used_bytes'       => (int) $usedDisk,
+                'used_percent'     => $usedPercent,
+                'total_formatted'  => self::formatBytes((int) $totalDisk),
+                'free_formatted'   => self::formatBytes((int) $freeDisk),
+                'used_formatted'   => self::formatBytes((int) $usedDisk),
+                'alert_level'      => $usedPercent >= 90 ? 'critical' : ($usedPercent >= 80 ? 'warning' : 'normal'),
+            ];
+        }
 
         return $summary;
     }

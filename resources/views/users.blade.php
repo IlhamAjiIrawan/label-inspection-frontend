@@ -261,6 +261,25 @@
             </div>
         </div>
 
+        <!-- Disk Capacity Bar & Warning Indicator Widget (Fase I3) -->
+        <div id="disk-capacity-widget" class="mt-4 p-4 rounded-xl bg-white border border-[#6C757D]/20 shadow-sm hidden">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-2">
+                <div class="flex items-center gap-2">
+                    <span class="text-xs font-bold text-[#212529] uppercase tracking-wider">Kapasitas Disk Server</span>
+                    <span id="disk-alert-badge" class="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        Normal
+                    </span>
+                </div>
+                <div class="text-xs text-[#6C757D]" id="disk-capacity-details">
+                    Memuat status disk...
+                </div>
+            </div>
+            <!-- Progress Bar -->
+            <div class="w-full bg-[#E9ECEF] rounded-full h-2.5 overflow-hidden mt-1">
+                <div id="disk-capacity-bar" class="h-2.5 rounded-full bg-emerald-500 transition-all duration-500" style="width: 0%"></div>
+            </div>
+        </div>
+
         <!-- 4 Storage Category Metric Cards -->
         <div class="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <!-- 1. Check PASS -->
@@ -369,6 +388,40 @@
                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z"/>
                 </svg>
                 <span>Jadwal Pembersihan: <strong>02:00 WIB Setiap Hari</strong></span>
+            </div>
+        </div>
+
+        <!-- Riwayat Pembersihan Terakhir Table (Fase I2) -->
+        <div class="mt-4 bg-white rounded-xl border border-[#6C757D]/20 shadow-sm overflow-hidden">
+            <div class="px-5 py-3.5 border-b border-[#6C757D]/15 flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <svg class="w-4 h-4 text-[#0284C7]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                    </svg>
+                    <h3 class="text-xs font-bold text-[#212529] uppercase tracking-wider">Riwayat Pembersihan Terakhir</h3>
+                </div>
+                <span class="text-[11px] text-[#6C757D]">5 Transaksi Terakhir</span>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse text-xs">
+                    <thead>
+                        <tr class="bg-[#F8F9FA] border-b border-[#6C757D]/15 text-[#6C757D] font-semibold">
+                            <th class="py-2.5 px-4">Waktu</th>
+                            <th class="py-2.5 px-4">Pemicu</th>
+                            <th class="py-2.5 px-4">Mode</th>
+                            <th class="py-2.5 px-4 text-center">PASS</th>
+                            <th class="py-2.5 px-4 text-center">FAILED</th>
+                            <th class="py-2.5 px-4 text-center">PENDING</th>
+                            <th class="py-2.5 px-4 text-right">Total File</th>
+                            <th class="py-2.5 px-4 text-right">Storage Bebas</th>
+                        </tr>
+                    </thead>
+                    <tbody id="cleanup-logs-table-body" class="divide-y divide-[#6C757D]/10 text-[#212529]">
+                        <tr>
+                            <td colspan="8" class="py-4 text-center text-[#6C757D]">Belum ada riwayat pembersihan yang tercatat.</td>
+                        </tr>
+                    </tbody>
+                </table>
             </div>
         </div>
     </div>

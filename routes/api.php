@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\AiModelSettingController;
 use App\Http\Controllers\Api\CheckCaptureController;
 use App\Http\Controllers\Api\CheckSplitOcrController;
 use App\Http\Controllers\Api\CheckCompareCallbackController;
@@ -115,6 +116,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/check/sessions/{session}/compare-similarity', [CheckCaptureController::class, 'compareSimilarity'])->middleware('throttle:10,1');
     // Visual Compare Mode — hasil compare per batch untuk polling browser/web (sementara)
     Route::get('/check/sessions/{session}/compare-result', [CheckCompareCallbackController::class, 'show'])->middleware('throttle:30,1');
+
+    // Pengaturan Multi-Model OCR & Similarity Dinamis (Dashboard)
+    Route::get('/settings/ai-models', [AiModelSettingController::class, 'index'])->middleware('throttle:60,1');
+    Route::post('/settings/ai-models', [AiModelSettingController::class, 'update'])->middleware('throttle:20,1');
 
     // Manajemen User — Hanya Role Admin QC
     Route::middleware('admin')->group(function () {

@@ -6,6 +6,13 @@
     var statTodayTotal, statTodayPass, statTodayFail, statTodayRate, statTotalRefs;
     var mainNavGrid, userMgmtCard, recentTableBody;
 
+    // AI Model Selector Elements
+    var activeModelBadge, activeModelText;
+    var aiModelForm, selectOcrProfile, selectCompareProfile;
+    var ocrProfileDesc, compareProfileDesc;
+    var btnApplyModel, btnApplyText, btnApplySpinner, modelStatusAlert;
+    var currentAiCapabilities = null;
+
     function initDom() {
         todayDateEl = document.getElementById('today-date');
         btnRefreshDash = document.getElementById('btn-refresh-dash');
@@ -28,6 +35,19 @@
         mainNavGrid = document.getElementById('main-nav-grid');
         userMgmtCard = document.getElementById('user-mgmt-card');
         recentTableBody = document.getElementById('recent-table-body');
+
+        // AI Model Elements
+        activeModelBadge = document.getElementById('active-model-badge');
+        activeModelText = document.getElementById('active-model-text');
+        aiModelForm = document.getElementById('ai-model-form');
+        selectOcrProfile = document.getElementById('select-ocr-profile');
+        selectCompareProfile = document.getElementById('select-compare-profile');
+        ocrProfileDesc = document.getElementById('ocr-profile-desc');
+        compareProfileDesc = document.getElementById('compare-profile-desc');
+        btnApplyModel = document.getElementById('btn-apply-model');
+        btnApplyText = document.getElementById('btn-apply-text');
+        btnApplySpinner = document.getElementById('btn-apply-spinner');
+        modelStatusAlert = document.getElementById('model-status-alert');
     }
 
     function formatIndonesianDate() {
@@ -168,6 +188,175 @@
         });
     }
 
+    function renderAiModelSettings(data) {
+        if (!data) return;
+        currentAiCapabilities = data;
+        var activeCfg = data.active_config || {};
+        var ocrProfiles = data.ocr_profiles || [];
+        var compProfiles = data.compare_profiles || [];
+
+        // 1. Update Active Model Badge
+        var activeOcrName = 'RapidOCR';
+        var activeCompName = 'RapidFuzz';
+        ocrProfiles.forEach(function (p) {
+            if (p.profile === activeCfg.ocr_profile) activeOcrName = p.name;
+        });
+        compProfiles.forEach(function (p) {
+            if (p.profile === activeCfg.compare_profile) activeCompName = p.name;
+        });
+
+        if (activeModelText) {
+            activeModelText.textContent = activeOcrName + ' • ' + activeCompName;
+        }
+
+        // 2. Populate OCR Profiles
+        if (selectOcrProfile) {
+            selectOcrProfile.innerHTML = '';
+            ocrProfiles.forEach(function (p) {
+                var opt = document.createElement('option');
+                opt.value = p.profile;
+                var label = p.name + ' [' + p.speed + ']';
+                if (!p.is_installed) {
+                    label += ' — (Belum terpasang)';
+                    opt.disabled = true;
+                }
+                opt.textContent = label;
+                if (p.profile === activeCfg.ocr_profile) {
+                    opt.selected = true;
+                }
+                selectOcrProfile.appendChild(opt);
+            });
+            updateOcrDesc();
+        }
+
+        // 3. Populate Compare Profiles
+        if (selectCompareProfile) {
+            selectCompareProfile.innerHTML = '';
+            compProfiles.forEach(function (p) {
+                var opt = document.createElement('option');
+                opt.value = p.profile;
+                var label = p.name;
+                if (!p.is_installed) {
+                    label += ' — (Belum siap / ' + (p.unavailable_reason || 'nonaktif') + ')';
+                    opt.disabled = true;
+                }
+                opt.textContent = label;
+                if (p.profile === activeCfg.compare_profile) {
+                    opt.selected = true;
+                }
+                selectCompareProfile.appendChild(opt);
+            });
+            updateCompareDesc();
+        }
+    }
+
+    function updateOcrDesc() {
+        if (!selectOcrProfile || !ocrProfileDesc || !currentAiCapabilities) return;
+        var val = selectOcrProfile.value;
+        var profiles = currentAiCapabilities.ocr_profiles || [];
+        for (var i = 0; i < profiles.length; i++) {
+            if (profiles[i].profile === val) {
+                var txt = profiles[i].description;
+                if (!profiles[i].is_installed) {
+                    txt += ' (Status: ' + (profiles[i].unavailable_reason || 'Belum terpasang') + ')';
+                }
+                ocrProfileDesc.textContent = txt;
+                return;
+            }
+        }
+        ocrProfileDesc.textContent = '-';
+    }
+
+    function updateCompareDesc() {
+        if (!selectCompareProfile || !compareProfileDesc || !currentAiCapabilities) return;
+        var val = selectCompareProfile.value;
+        var profiles = currentAiCapabilities.compare_profiles || [];
+        for (var i = 0; i < profiles.length; i++) {
+            if (profiles[i].profile === val) {
+                var txt = profiles[i].description;
+                if (!profiles[i].is_installed) {
+                    txt += ' (Status: ' + (profiles[i].unavailable_reason || 'Belum siap') + ')';
+                }
+                compareProfileDesc.textContent = txt;
+                return;
+            }
+        }
+        compareProfileDesc.textContent = '-';
+    }
+
+    function fetchAiModelSettings() {
+        fetch('/api/settings/ai-models', {
+            method: 'GET',
+            headers: App.authHeaders()
+        })
+        .then(function (res) {
+            return res.json();
+        })
+        .then(function (json) {
+            if (json && json.success && json.data) {
+                renderAiModelSettings(json.data);
+            }
+        })
+        .catch(function (err) {
+            console.error('Gagal memuat konfigurasi model AI:', err);
+        });
+    }
+
+    function applyAiModelSettings(e) {
+        if (e) e.preventDefault();
+        if (!selectOcrProfile || !selectCompareProfile) return;
+
+        var ocrVal = selectOcrProfile.value;
+        var compVal = selectCompareProfile.value;
+
+        if (btnApplyModel) btnApplyModel.disabled = true;
+        if (btnApplyText) btnApplyText.textContent = 'Menyimpan...';
+        if (btnApplySpinner) btnApplySpinner.classList.remove('hidden');
+        if (modelStatusAlert) modelStatusAlert.classList.add('hidden');
+
+        fetch('/api/settings/ai-models', {
+            method: 'POST',
+            headers: App.authHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({
+                ocr_profile: ocrVal,
+                compare_profile: compVal
+            })
+        })
+        .then(function (res) {
+            return res.json().then(function (data) {
+                return { status: res.status, ok: res.ok, data: data };
+            });
+        })
+        .then(function (res) {
+            if (modelStatusAlert) {
+                modelStatusAlert.classList.remove('hidden');
+                if (res.ok && res.data.success) {
+                    modelStatusAlert.className = 'text-xs px-3.5 py-2.5 rounded-lg border bg-emerald-50 text-emerald-800 border-emerald-200';
+                    modelStatusAlert.textContent = 'Berhasil! ' + (res.data.message || 'Model AI berhasil diubah secara instan tanpa restart.');
+                    fetchAiModelSettings();
+                    setTimeout(function () {
+                        if (modelStatusAlert) modelStatusAlert.classList.add('hidden');
+                    }, 4000);
+                } else {
+                    modelStatusAlert.className = 'text-xs px-3.5 py-2.5 rounded-lg border bg-rose-50 text-rose-800 border-rose-200';
+                    modelStatusAlert.textContent = 'Gagal: ' + (res.data.message || 'Tidak dapat memperbarui model.');
+                }
+            }
+        })
+        .catch(function (err) {
+            if (modelStatusAlert) {
+                modelStatusAlert.classList.remove('hidden');
+                modelStatusAlert.className = 'text-xs px-3.5 py-2.5 rounded-lg border bg-rose-50 text-rose-800 border-rose-200';
+                modelStatusAlert.textContent = 'Kesalahan jaringan atau server offline: ' + err.message;
+            }
+        })
+        .finally(function () {
+            if (btnApplyModel) btnApplyModel.disabled = false;
+            if (btnApplyText) btnApplyText.textContent = 'Terapkan';
+            if (btnApplySpinner) btnApplySpinner.classList.add('hidden');
+        });
+    }
+
     function escapeHtml(str) {
         if (!str) return '';
         return String(str)
@@ -189,15 +378,31 @@
             todayDateEl.textContent = formatIndonesianDate();
         }
 
-        // Fetch current user & dashboard stats
+        // Fetch current user, dashboard stats, and AI model settings
         App.fetchCurrentUser().then(function () {
             fetchDashboardStats();
+            fetchAiModelSettings();
         }).catch(function () {
             // protectPage handles redirect
         });
 
         if (btnRefreshDash) {
-            btnRefreshDash.addEventListener('click', fetchDashboardStats);
+            btnRefreshDash.addEventListener('click', function () {
+                fetchDashboardStats();
+                fetchAiModelSettings();
+            });
+        }
+
+        if (selectOcrProfile) {
+            selectOcrProfile.addEventListener('change', updateOcrDesc);
+        }
+
+        if (selectCompareProfile) {
+            selectCompareProfile.addEventListener('change', updateCompareDesc);
+        }
+
+        if (aiModelForm) {
+            aiModelForm.addEventListener('submit', applyAiModelSettings);
         }
     });
 })();

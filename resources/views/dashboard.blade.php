@@ -118,6 +118,68 @@
         </div>
     </div>
 
+    <!-- AI Model Engine & Multi-Model Selector (Zero-Restart Dynamic Switching) -->
+    <div id="ai-model-card" class="bg-white rounded-xl border border-[#6C757D]/25 p-5 sm:p-6 shadow-sm space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-[#6C757D]/15">
+            <div class="flex items-center gap-2.5">
+                <div class="size-8 rounded-lg bg-sky-50 text-[#0284C7] flex items-center justify-center shrink-0 border border-sky-200">
+                    <svg class="size-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path>
+                    </svg>
+                </div>
+                <div>
+                    <h2 class="text-sm sm:text-base font-bold text-[#212529]">Konfigurasi Mesin AI &amp; Multi-Model OCR</h2>
+                    <p class="text-xs text-[#6C757D]">Ganti model OCR dan similarity secara dinamis tanpa perlu edit .env atau restart server.</p>
+                </div>
+            </div>
+            <!-- Active Model Badge -->
+            <div class="flex items-center gap-2 self-start sm:self-center">
+                <span id="active-model-badge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    <span class="size-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                    <span id="active-model-text">Memuat model...</span>
+                </span>
+            </div>
+        </div>
+
+        <form id="ai-model-form" class="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+            <!-- OCR Profile -->
+            <div class="md:col-span-6 space-y-1.5">
+                <label for="select-ocr-profile" class="block text-xs font-semibold text-[#212529]">
+                    Model OCR (Ekstraksi Teks Label)
+                </label>
+                <select id="select-ocr-profile" class="w-full text-xs rounded-lg border border-[#6C757D]/30 bg-white px-3 py-2.5 text-[#212529] focus:outline-none focus:ring-2 focus:ring-[#0284C7] focus:border-transparent transition">
+                    <option value="" disabled selected>Memuat pilihan OCR...</option>
+                </select>
+                <p id="ocr-profile-desc" class="text-[11px] text-[#6C757D] leading-tight">-</p>
+            </div>
+
+            <!-- Similarity Profile -->
+            <div class="md:col-span-4 space-y-1.5">
+                <label for="select-compare-profile" class="block text-xs font-semibold text-[#212529]">
+                    Mesin Pencocokan (Similarity)
+                </label>
+                <select id="select-compare-profile" class="w-full text-xs rounded-lg border border-[#6C757D]/30 bg-white px-3 py-2.5 text-[#212529] focus:outline-none focus:ring-2 focus:ring-[#0284C7] focus:border-transparent transition">
+                    <option value="" disabled selected>Memuat pilihan Similarity...</option>
+                </select>
+                <p id="compare-profile-desc" class="text-[11px] text-[#6C757D] leading-tight">-</p>
+            </div>
+
+            <!-- Apply Button -->
+            <div class="md:col-span-2">
+                <button type="submit" id="btn-apply-model" class="w-full px-4 py-2.5 rounded-lg bg-[#0284C7] text-white text-xs font-semibold hover:bg-[#0369A1] transition shadow-sm flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed">
+                    <span id="btn-apply-text">Terapkan</span>
+                    <svg id="btn-apply-spinner" class="hidden size-3.5 animate-spin text-white" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+                    </svg>
+                </button>
+            </div>
+        </form>
+
+        <!-- Status Toast / Alert -->
+        <div id="model-status-alert" class="hidden text-xs px-3.5 py-2.5 rounded-lg border transition"></div>
+    </div>
+
     <!-- Shift Performance Counters (Integrated Ribbon) -->
     <div class="bg-white border border-[#6C757D]/25 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-[#6C757D]/15 grid grid-cols-2 sm:grid-cols-4 shadow-sm">
         <div class="p-4 sm:p-5">

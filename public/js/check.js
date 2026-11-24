@@ -1958,8 +1958,9 @@
         } else {
             checkStagePill(s1, 'active'); checkStagePill(s2, 'idle'); checkStagePill(s3, 'idle');
         }
-        if (s1) s1.textContent = frontDone ? '1 \u00b7 Front (Depan) done' : '1 \u00b7 Front (Depan)';
-        if (s2) s2.textContent = backDone ? '2 \u00b7 Back (Belakang) done' : '2 \u00b7 Back (Belakang)';
+        if (s1) s1.textContent = frontDone ? '1 \u00b7 Front done' : '1 \u00b7 Front';
+        if (s2) s2.textContent = backDone ? '2 \u00b7 Back done' : '2 \u00b7 Back';
+        if (s3) s3.textContent = (checkScanStage === 'result') ? '3 \u00b7 Review & Process' : '3 \u00b7 Review & Process';
     }
 
     // ===== Set Rotation helpers — tiru Reference rotateCanvas90CW/renderBaseAtDeg (Canvas 2D bawaan) =====
@@ -2085,20 +2086,22 @@
             checkSetRotateDeg(side, nextDeg);
             // Rotate ulang membuat split basi: buang 2 split sisi itu (wajib Crop ulang)
             try { checkClearSplitSide(side); } catch (e) {}
-            // Update preview: FRONT = img Sesi 1 + canvas hasil; BACK = img Sesi 2 + canvas hasil.
+            // Update preview: FRONT = img Sesi 1 + img Result; BACK = img Sesi 2 + img Result.
             if (side === 'front') {
                 var s1Img = document.getElementById('check-session1-img');
                 if (s1Img) s1Img.src = cap.url;
+                var resFrontImg = document.getElementById('check-result-front-img');
+                if (resFrontImg) resFrontImg.src = cap.url;
                 var frontCanvas = document.getElementById('check-result-front-canvas');
                 if (frontCanvas && checkFrontCapture) {
                     var rc = document.getElementById('check-dual-result-card');
                     checkDrawCaptureToCanvas(frontCanvas, checkFrontCapture, rc);
                 }
             } else {
-                // Sesi 2 img WAJIB diupdate (preview BACK yang terlihat) — sebelumnya hanya canvas
-                // hasil (hidden saat Sesi 2 tampil) yang digambar ulang sehingga rotate tak terlihat.
                 var s2Img = document.getElementById('check-session2-img');
                 if (s2Img) s2Img.src = cap.url;
+                var resBackImg = document.getElementById('check-result-back-img');
+                if (resBackImg) resBackImg.src = cap.url;
                 var backCanvas = document.getElementById('check-result-back-canvas');
                 if (backCanvas && checkBackCapture) {
                     var rc2 = document.getElementById('check-dual-result-card');
@@ -2106,6 +2109,7 @@
                 }
             }
             checkUpdateRotateUI();
+            try { checkUpdateProcessAllState(); } catch (e) {}
             checkFeedback('Rotasi ' + checkDegLabel(nextDeg) + ' — lanjutkan bila sudah pas.', false);
             console.log('[CHECK] rotate', side, checkDegLabel(nextDeg));
             checkSetRotateBusyFlag(side, false);
@@ -2182,7 +2186,10 @@
     }
 
     function checkGetSplitBusy(side) { return side === 'back' ? checkSplitBusyBack : checkSplitBusyFront; }
-    function checkSetSplitBusy(side, b) { if (side === 'back') checkSplitBusyBack = !!b; else checkSplitBusyFront = !!b; }
+    function checkSetSplitBusy(side, b) {
+        if (side === 'back') checkSplitBusyBack = !!b; else checkSplitBusyFront = !!b;
+        try { checkUpdateProcessAllState(); } catch (e) {}
+    }
 
     // Buang 2 split sisi itu (revoke URL) + sembunyikan panel + reset badge/meta/img.
     function checkClearSplitSide(side) {
@@ -2410,6 +2417,8 @@
 
                 if (cap) {
                     cap.annotatedUrl = data.annotated_preview || null;
+                    var resImg = document.getElementById(side === 'back' ? 'check-result-back-img' : 'check-result-front-img');
+                    if (resImg && cap.annotatedUrl) resImg.src = cap.annotatedUrl;
                 }
 
                 var f1 = checkSplitFilename(cap.filename_original, side === 'back' ? 'back' : 'front', 1);
@@ -3442,6 +3451,15 @@
         if (processHelp) processHelp.classList.remove('hidden');
         var processFeedback = document.getElementById('check-dual-process-feedback');
         if (processFeedback) processFeedback.textContent = '';
+        // Set master image previews di kolom Front & Back
+        var frontImg = document.getElementById('check-result-front-img');
+        if (frontImg && checkFrontCapture) {
+            frontImg.src = checkFrontCapture.annotatedUrl || checkFrontCapture.url;
+        }
+        var backImg = document.getElementById('check-result-back-img');
+        if (backImg && checkBackCapture) {
+            backImg.src = checkBackCapture.annotatedUrl || checkBackCapture.url;
+        }
         // Redraw guide (will show result state)
         checkDrawGuide();
         // Update top-right badge + stepper tahapan sesi
@@ -3456,6 +3474,7 @@
         try { checkSetCropUI('back', !!checkBackCapture); } catch (e) {}
         try { if (checkGetSplit('front', 1) && checkGetSplit('front', 2)) checkRenderSplitSide('front'); } catch (e) {}
         try { if (checkGetSplit('back', 1) && checkGetSplit('back', 2)) checkRenderSplitSide('back'); } catch (e) {}
+        try { checkUpdateProcessAllState(); } catch (e) {}
         // AUTO-DIRECT #3 effortless (2026-10-09): Capture Result tampil → auto Process.
         try {
             checkAutoFired.toProcess = false; checkAutoClear('toProcess');
@@ -3530,33 +3549,50 @@
             var capData = { blob: blob, url: url, slot: 1, filename_original: filenameOriginal, w: sw, h: sh, size: blob.size };
 
             if (checkScanStage === 1) {
-                // Sesi 1: Capture Front → tampil preview Sesi 1 (kamera mati, UI saja)
+                // Sesi 1: Capture Front
                 if (checkFrontCapture && checkFrontCapture.url) {
                     try { URL.revokeObjectURL(checkFrontCapture.url); } catch (e) {}
                 }
                 checkFrontCapture = capData;
-                // BACK lama tidak valid lagi bila ada (aturan pasangan)
-                if (checkBackCapture && checkBackCapture.url) {
-                    try { URL.revokeObjectURL(checkBackCapture.url); } catch (e) {}
-                }
-                checkBackCapture = null;
-                checkBaseBack = null; checkDegBack = 0; checkBusyBack = false;
-                // Capture baru = split basi: buang split kedua sisi
                 try { checkClearSplitSide('front'); } catch (e) {}
-                try { checkClearSplitSide('back'); } catch (e) {}
                 try { checkUpdateRotateUI(); } catch (e) {}
-                checkDualShowSession1();
-                checkFeedback('Sisi Depan tersimpan sementara. Lanjut ke Capture 2 (Back).', false);
+
+                // Bila checkBackCapture sudah ada (mis. setelah Retake Depan saja)
+                if (checkBackCapture && checkBackCapture.blob) {
+                    try {
+                        if (checkStream) {
+                            checkStream.getTracks().forEach(function (t) { t.stop(); });
+                            checkStream = null;
+                        }
+                        if (checkEl.video) checkEl.video.srcObject = null;
+                        if (checkEl.cameraCard) checkEl.cameraCard.classList.add('hidden');
+                    } catch (e) {}
+                    checkDualShowResult();
+                    checkFeedback('Sisi Depan ter-update. Periksa review dan rotasi.', false);
+                } else {
+                    // Kamera tetap menyala untuk Sisi Belakang (Back)
+                    checkDualEnterStage2();
+                    checkFeedback('Sisi Depan ditangkap! Sekarang posisikan Sisi Belakang (Back) dan klik Capture.', false);
+                }
             } else if (checkScanStage === 2) {
-                // Stage 2: Capture Back → tampil preview Sesi 2 (cermin Sesi 1, bukan langsung hasil)
+                // Stage 2: Capture Back → langsung masuk ke layar Review
                 if (checkBackCapture && checkBackCapture.url) {
                     try { URL.revokeObjectURL(checkBackCapture.url); } catch (e) {}
                 }
                 checkBackCapture = capData;
-                // Capture Back baru = split BACK basi
                 try { checkClearSplitSide('back'); } catch (e) {}
-                checkDualShowSession2();
-                checkFeedback('Sisi Belakang tersimpan sementara. Atur rotasi → Simpan.', false);
+                try { checkUpdateRotateUI(); } catch (e) {}
+
+                try {
+                    if (checkStream) {
+                        checkStream.getTracks().forEach(function (t) { t.stop(); });
+                        checkStream = null;
+                    }
+                    if (checkEl.video) checkEl.video.srcObject = null;
+                    if (checkEl.cameraCard) checkEl.cameraCard.classList.add('hidden');
+                } catch (e) {}
+                checkDualShowResult();
+                checkFeedback('Kedua sisi berhasil ditangkap. Periksa orientasi, putar bila perlu, lalu tekan Proses Semua.', false);
             }
         }, 'image/png');
     }
@@ -3565,55 +3601,108 @@
         // AUTO-DIRECT effortless (2026-10-09): Retake membatalkan semua auto pending + buka flag lagi.
         try { checkAutoClearAll(); } catch (e) {}
         try { checkAutoResetFlagsFor(side); } catch (e) {}
-        if (side === 'front') { try { checkAutoResetFlagsFor('back'); } catch (e) {} }
         if (side === 'front') {
-            // Retake Front: buang FRONT dan BACK (aturan pasangan), kembali ke Sesi 1
+            // Retake Front: bersihkan FRONT saja (BACK dipertahankan!)
             if (checkFrontCapture && checkFrontCapture.url) {
                 try { URL.revokeObjectURL(checkFrontCapture.url); } catch (e) {}
             }
             checkFrontCapture = null;
-            if (checkBackCapture && checkBackCapture.url) {
-                try { URL.revokeObjectURL(checkBackCapture.url); } catch (e) {}
-            }
-            checkBackCapture = null;
-            // Buang base + derajat rotate kedua sisi
             checkBaseFront = null; checkDegFront = 0; checkBusyFront = false;
-            checkBaseBack = null; checkDegBack = 0; checkBusyBack = false;
-            // Buang split kedua sisi (aturan pasangan)
             try { checkClearSplitSide('front'); } catch (e) {}
-            try { checkClearSplitSide('back'); } catch (e) {}
-            // Reset OCR split kedua sisi + sesi baru berikutnya (pasangan dibuang semua).
             try { checkSplitOcrResetSide('front'); } catch (e) {}
-            try { checkSplitOcrResetSide('back'); } catch (e) {}
             try { checkOcrLoaderHide('front'); } catch (e) {}
-            try { checkOcrLoaderHide('back'); } catch (e) {}
-            checkSplitSessionCode = null;
             try { checkUpdateRotateUI(); } catch (e) {}
             var session1Card = document.getElementById('check-session1-card');
             if (session1Card) session1Card.classList.add('hidden');
             var session2CardRt = document.getElementById('check-session2-card');
             if (session2CardRt) session2CardRt.classList.add('hidden');
+            var resultCard = document.getElementById('check-dual-result-card');
+            if (resultCard) resultCard.classList.add('hidden');
+            var resultActions = document.getElementById('check-dual-result-actions');
+            if (resultActions) resultActions.classList.add('hidden');
+            if (checkEl.cameraCard) checkEl.cameraCard.classList.remove('hidden');
             checkDualEnterStage1();
-            // Restart camera for retake
             checkStartCamera();
-            checkFeedback('Retake Sisi Depan. Posisikan ulang label.', false);
+            checkFeedback('Retake Sisi Depan. Posisikan label depan lalu Capture.', false);
         } else if (side === 'back') {
-            // Retake Back: clear back, go back to Stage 2 (keep Front)
+            // Retake Back: bersihkan BACK saja (FRONT dipertahankan!)
             if (checkBackCapture && checkBackCapture.url) {
                 try { URL.revokeObjectURL(checkBackCapture.url); } catch (e) {}
             }
             checkBackCapture = null;
-            // Buang base + derajat BACK saja (FRONT utuh)
             checkBaseBack = null; checkDegBack = 0; checkBusyBack = false;
-            // Buang split BACK saja (FRONT utuh — sesi dipertahankan)
             try { checkClearSplitSide('back'); } catch (e) {}
             try { checkSplitOcrResetSide('back'); } catch (e) {}
             try { checkOcrLoaderHide('back'); } catch (e) {}
             try { checkUpdateRotateUI(); } catch (e) {}
+            var session1Card2 = document.getElementById('check-session1-card');
+            if (session1Card2) session1Card2.classList.add('hidden');
+            var session2CardRt2 = document.getElementById('check-session2-card');
+            if (session2CardRt2) session2CardRt2.classList.add('hidden');
+            var resultCard2 = document.getElementById('check-dual-result-card');
+            if (resultCard2) resultCard2.classList.add('hidden');
+            var resultActions2 = document.getElementById('check-dual-result-actions');
+            if (resultActions2) resultActions2.classList.add('hidden');
+            if (checkEl.cameraCard) checkEl.cameraCard.classList.remove('hidden');
             checkDualEnterStage2();
-            // Restart camera for retake
             checkStartCamera();
-            checkFeedback('Retake Sisi Belakang. Posisikan ulang label.', false);
+            checkFeedback('Retake Sisi Belakang. Posisikan label belakang lalu Capture.', false);
+        }
+        try { checkUpdateProcessAllState(); } catch (e) {}
+    }
+
+    function checkProcessAll() {
+        if (checkGetSplitBusy('front') || checkGetSplitBusy('back')) return;
+        if (!checkFrontCapture || !checkBackCapture) {
+            var pFb = document.getElementById('check-process-all-feedback');
+            if (pFb) {
+                pFb.textContent = 'Capture sisi depan dan belakang belum lengkap.';
+                pFb.className = 'text-xs font-semibold text-[#E04438]';
+            }
+            return;
+        }
+        // Pastikan session code seragam dibuat bersama di awal
+        checkSplitEnsureSession();
+
+        var btnEl = document.getElementById('check-process-all-btn');
+        if (btnEl) btnEl.disabled = true;
+        var pFb = document.getElementById('check-process-all-feedback');
+        if (pFb) {
+            pFb.textContent = 'Memproses Deteksi & OCR (Front & Back)...';
+            pFb.className = 'text-xs font-semibold text-sky-600';
+        }
+
+        checkCropSide('front');
+        setTimeout(function () {
+            checkCropSide('back');
+        }, 350);
+    }
+
+    function checkUpdateProcessAllState() {
+        var busy = checkGetSplitBusy('front') || checkGetSplitBusy('back');
+        var btnEl = document.getElementById('check-process-all-btn');
+        if (btnEl) {
+            btnEl.disabled = busy || !checkFrontCapture || !checkBackCapture;
+        }
+        var txtEl = document.getElementById('check-process-all-text');
+        if (txtEl) {
+            if (busy) txtEl.textContent = 'Sedang Memproses...';
+            else txtEl.textContent = 'Proses Semua (Deteksi & OCR)';
+        }
+        var fbEl = document.getElementById('check-process-all-feedback');
+        if (fbEl) {
+            var allDone = !!(checkGetSplit('front', 1) && checkGetSplit('front', 2) &&
+                             checkGetSplit('back', 1) && checkGetSplit('back', 2));
+            if (busy) {
+                fbEl.textContent = 'Sedang mendeteksi region & OCR...';
+                fbEl.className = 'text-xs font-semibold text-sky-600';
+            } else if (allDone) {
+                fbEl.textContent = 'Deteksi selesai! Klik Process di bawah untuk compare.';
+                fbEl.className = 'text-xs font-semibold text-emerald-600';
+            } else if (checkFrontCapture && checkBackCapture) {
+                fbEl.textContent = 'Periksa rotasi jika miring, lalu klik Proses Semua.';
+                fbEl.className = 'text-xs font-medium text-[#6C757D]';
+            }
         }
     }
 
@@ -4258,6 +4347,12 @@
         if (session2RetakeBtn) session2RetakeBtn.addEventListener('click', function() { checkDualRetake('back'); });
         var gotoResultBtn = document.getElementById('check-goto-result-btn');
         if (gotoResultBtn) gotoResultBtn.addEventListener('click', function(e) { e.preventDefault(); checkDualGoToResult(); });
+        // Toolbar: Proses Semua (Front & Back)
+        var pAllBtn = document.getElementById('check-process-all-btn');
+        if (pAllBtn) pAllBtn.addEventListener('click', function(e) {
+            e.preventDefault();
+            checkProcessAll();
+        });
         // Process 2 sisi — kirim 4 split lalu auto-Process (D1+D3).
         if (checkEl.proceedCheckBtn) checkEl.proceedCheckBtn.addEventListener('click', function(e) {
             e.preventDefault();

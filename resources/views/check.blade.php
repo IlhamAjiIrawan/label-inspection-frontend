@@ -133,11 +133,11 @@
         {{-- Information section tahapan sesi — mirror Reference dual-stepper, tampil saat Start Scanning Label --}}
         <div id="check-stage-stepper-wrap" class="hidden max-w-5xl mx-auto mt-8">
             <div id="check-stage-stepper" class="flex flex-wrap items-center gap-2 text-xs font-semibold">
-                <span id="check-stage-step-1" class="px-3 py-1.5 rounded-full border bg-[#0284C7] text-white border-[#0284C7]">1 · Front (Depan)</span>
+                <span id="check-stage-step-1" class="px-3 py-1.5 rounded-full border bg-[#0284C7] text-white border-[#0284C7]">1 · Front</span>
                 <span aria-hidden="true" class="text-[#6C757D]/50">—</span>
-                <span id="check-stage-step-2" class="px-3 py-1.5 rounded-full border bg-[#E9ECEF] text-[#6C757D] border-[#6C757D]/30">2 · Back (Belakang)</span>
+                <span id="check-stage-step-2" class="px-3 py-1.5 rounded-full border bg-[#E9ECEF] text-[#6C757D] border-[#6C757D]/30">2 · Back</span>
                 <span aria-hidden="true" class="text-[#6C757D]/50">—</span>
-                <span id="check-stage-step-3" class="px-3 py-1.5 rounded-full border bg-[#E9ECEF] text-[#6C757D] border-[#6C757D]/30">Process</span>
+                <span id="check-stage-step-3" class="px-3 py-1.5 rounded-full border bg-[#E9ECEF] text-[#6C757D] border-[#6C757D]/30">3 · Review &amp; Process</span>
             </div>
         </div>
 
@@ -235,10 +235,10 @@
                                class="flex-1 sm:flex-none sm:w-56 accent-sky-600 cursor-pointer" />
                         <span id="check-guide-size-value" class="text-xs font-semibold text-[#6C757D] w-10">100%</span>
                     </div>
-                    <div class="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center gap-2.5">
-                        <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-amber-500 text-white text-xs font-bold shrink-0">!</span>
-                        <div class="text-xs text-amber-900 leading-relaxed">
-                            <strong class="font-semibold">Mode Kamera Bebas (Tanpa Canvas Guide Box):</strong> Metode pembatasan canvas browser telah dinonaktifkan sementara. Kamera menangkap gambar utuh resolusi tinggi (*Full Frame*) untuk menguji efektivitas deteksi region otomatis (Pilihan C).
+                    <div class="mt-3 p-3 rounded-xl bg-sky-50 border border-sky-200 flex items-center gap-2.5">
+                        <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-sky-600 text-white text-xs font-bold shrink-0">i</span>
+                        <div class="text-xs text-sky-950 leading-relaxed">
+                            <strong class="font-semibold">Alur Capture Cepat:</strong> Ambil foto sisi depan (Front) lalu langsung ambil foto sisi belakang (Back). Pemeriksaan rotasi dan deteksi otomatis dilakukan bersamaan di layar Review sebelum Compare/Process.
                         </div>
                     </div>
 
@@ -535,21 +535,65 @@
                             </div>
                 </div>
 
-                {{-- Preview gabungan Sesi 1+2 — FRONT + BACK (mirror Reference dual-result-card, UI saja) --}}
+                {{-- Preview gabungan Sesi 1+2 — FRONT + BACK (Review 2 sisi & auto crop) --}}
                 <div id="check-dual-result-card" class="hidden mt-6">
                     <div class="flex items-center gap-2 flex-wrap">
                         <svg class="w-5 h-5 text-emerald-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
                         </svg>
-                        <h3 class="text-base font-bold text-[#212529]">Capture Result (2 sisi)</h3>
+                        <h3 class="text-base font-bold text-[#212529]">Review &amp; Capture Result (2 sisi)</h3>
                         <span class="ml-auto text-xs font-medium text-[#6C757D]">Front + Back — 1 set Check</span>
                     </div>
 
+                    {{-- Toolbar: Proses Semua (Depan & Belakang) --}}
+                    <div class="mt-4 p-4 rounded-2xl bg-white border border-[#6C757D]/20 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+                        <div class="flex flex-col gap-0.5">
+                            <span class="text-xs font-bold text-[#212529] uppercase tracking-wide">Review &amp; Deteksi Label</span>
+                            <span class="text-xs text-[#6C757D]">Periksa orientasi kedua sisi. Putar bila miring, lalu tekan <strong>Proses Semua</strong>.</span>
+                        </div>
+                        <div class="flex items-center gap-3 flex-wrap">
+                            <span id="check-process-all-feedback" class="text-xs font-medium text-[#6C757D]"></span>
+                            <button id="check-process-all-btn" type="button"
+                                    class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-600 text-white text-sm font-semibold transition shadow-sm hover:bg-sky-700 disabled:opacity-50 disabled:cursor-not-allowed">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/>
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                                </svg>
+                                <span id="check-process-all-text">Proses Semua (Deteksi &amp; OCR)</span>
+                            </button>
+                        </div>
+                    </div>
+
                     <div class="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        {{-- Kolom FRONT --}}
                         <div class="bg-[#F8F9FA] rounded-2xl border border-[#6C757D]/20 p-3 flex flex-col gap-2">
                             <div class="flex items-center gap-2">
                                 <span class="px-2.5 py-0.5 rounded-full text-xs font-bold border bg-[#0284C7] text-white border-[#0284C7]">FRONT</span>
-                                <span id="check-result-front-badge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold border bg-white text-[#212529] border-emerald-300">success</span>
+                                <span id="check-result-front-badge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold border bg-white text-[#212529] border-emerald-300">ready</span>
+                            </div>
+                            <div class="bg-[#212529] rounded-xl overflow-hidden flex items-center justify-center min-h-[10rem] p-2">
+                                <img id="check-result-front-img" alt="Hasil capture sisi depan" class="w-full max-h-[32vh] sm:max-h-[40vh] object-contain" />
+                            </div>
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <button id="check-result-front-rotate-left" type="button"
+                                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#6C757D]/40 text-[#212529] text-xs font-semibold transition hover:bg-white focus:outline-none focus:ring-2 focus:ring-[#0284C7] disabled:opacity-50 disabled:cursor-not-allowed">
+                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h5M4 9a8 8 0 0114-3"/>
+                                    </svg>
+                                    Rotate Kiri
+                                </button>
+                                <button id="check-result-front-rotate-right" type="button"
+                                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#6C757D]/40 text-[#212529] text-xs font-semibold transition hover:bg-white focus:outline-none focus:ring-2 focus:ring-[#0284C7] disabled:opacity-50 disabled:cursor-not-allowed">
+                                    Rotate Kanan
+                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M20 4v5h-5M20 9a8 8 0 00-14-3"/>
+                                    </svg>
+                                </button>
+                                <span id="check-result-front-rotate-deg" class="text-xs font-semibold text-[#6C757D] w-10">0°</span>
+                                <button id="check-result-front-crop" type="button"
+                                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-sky-600 text-sky-600 bg-sky-50 text-xs font-semibold transition hover:bg-sky-100 focus:outline-none focus:ring-2 focus:ring-[#0284C7] disabled:opacity-50 disabled:cursor-not-allowed">
+                                    Proses Front
+                                </button>
                             </div>
                             <div id="check-result-front-split" class="mt-2">
                                 <div class="grid grid-cols-2 gap-2">
@@ -579,21 +623,54 @@
                                     </div>
                                 </div>
                             </div>
-                            <button id="check-retake-front" type="button"
-                                    class="hidden self-start inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#6C757D]/40 text-[#212529] text-sm font-semibold transition hover:bg-[#E9ECEF] focus:outline-none focus:ring-2 focus:ring-[#0284C7]">
-                                Retake Depan
-                            </button>
+                            <div class="flex items-center gap-2 flex-wrap mt-2">
+                                <button id="check-retake-front" type="button"
+                                        class="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#6C757D]/40 text-[#212529] text-sm font-semibold transition hover:bg-[#E9ECEF] focus:outline-none focus:ring-2 focus:ring-[#0284C7]">
+                                    Retake Depan
+                                </button>
+                            </div>
                         </div>
+
+                        {{-- Kolom BACK --}}
                         <div class="bg-[#F8F9FA] rounded-2xl border border-[#6C757D]/20 p-3 flex flex-col gap-2">
                             <div class="flex items-center gap-2">
                                 <span class="px-2.5 py-0.5 rounded-full text-xs font-bold border bg-[#0284C7] text-white border-[#0284C7]">BACK</span>
-                                <span id="check-result-back-badge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold border bg-white text-[#212529] border-emerald-300">success</span>
+                                <span id="check-result-back-badge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold border bg-white text-[#212529] border-emerald-300">ready</span>
+                            </div>
+                            <div class="bg-[#212529] rounded-xl overflow-hidden flex items-center justify-center min-h-[10rem] p-2">
+                                <img id="check-result-back-img" alt="Hasil capture sisi belakang" class="w-full max-h-[32vh] sm:max-h-[40vh] object-contain" />
+                            </div>
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <button id="check-result-back-rotate-left" type="button"
+                                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#6C757D]/40 text-[#212529] text-xs font-semibold transition hover:bg-white focus:outline-none focus:ring-2 focus:ring-[#0284C7] disabled:opacity-50 disabled:cursor-not-allowed">
+                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h5M4 9a8 8 0 0114-3"/>
+                                    </svg>
+                                    Rotate Kiri
+                                </button>
+                                <button id="check-result-back-rotate-right" type="button"
+                                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#6C757D]/40 text-[#212529] text-xs font-semibold transition hover:bg-white focus:outline-none focus:ring-2 focus:ring-[#0284C7] disabled:opacity-50 disabled:cursor-not-allowed">
+                                    Rotate Kanan
+                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M20 4v5h-5M20 9a8 8 0 00-14-3"/>
+                                    </svg>
+                                </button>
+                                <span id="check-result-back-rotate-deg" class="text-xs font-semibold text-[#6C757D] w-10">0°</span>
+                                <button id="check-result-back-crop" type="button"
+                                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-sky-600 text-sky-600 bg-sky-50 text-xs font-semibold transition hover:bg-sky-100 focus:outline-none focus:ring-2 focus:ring-[#0284C7] disabled:opacity-50 disabled:cursor-not-allowed">
+                                    Proses Back
+                                </button>
                             </div>
                             <div id="check-result-back-split" class="mt-2">
                                 <div class="grid grid-cols-2 gap-2">
                                     <div class="flex flex-col gap-2">
                                         <div class="relative bg-[#212529] rounded-xl overflow-hidden flex items-center justify-center min-h-[7rem] p-2">
                                             <img id="check-result-back-split-img-1" alt="Hasil crop Label 1 sisi belakang" class="h-28 sm:h-32 w-auto max-w-full mx-auto object-contain" />
+                                            <span id="check-result-back-split-check-1" class="hidden absolute top-2 right-2 inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-500 border border-white">
+                                                <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                                                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"></path>
+                                                </svg>
+                                            </span>
                                         </div>
                                         <p id="check-result-back-split-meta-1" class="text-xs text-[#6C757D] break-all">-</p>
                                         <pre id="check-result-back-split-text-1" class="bg-white border border-[#6C757D]/20 rounded-lg p-3 text-sm text-[#212529] whitespace-pre-wrap break-words min-h-[5rem] max-h-40 overflow-auto">-</pre>
@@ -601,16 +678,23 @@
                                     <div class="flex flex-col gap-2">
                                         <div class="relative bg-[#212529] rounded-xl overflow-hidden flex items-center justify-center min-h-[7rem] p-2">
                                             <img id="check-result-back-split-img-2" alt="Hasil crop Label 2 sisi belakang" class="h-28 sm:h-32 w-auto max-w-full mx-auto object-contain" />
+                                            <span id="check-result-back-split-check-2" class="hidden absolute top-2 right-2 inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-500 border border-white">
+                                                <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                                                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"></path>
+                                                </svg>
+                                            </span>
                                         </div>
                                         <p id="check-result-back-split-meta-2" class="text-xs text-[#6C757D] break-all">-</p>
                                         <pre id="check-result-back-split-text-2" class="bg-white border border-[#6C757D]/20 rounded-lg p-3 text-sm text-[#212529] whitespace-pre-wrap break-words min-h-[5rem] max-h-40 overflow-auto">-</pre>
                                     </div>
                                 </div>
                             </div>
-                            <button id="check-retake-back" type="button"
-                                    class="hidden self-start inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#6C757D]/40 text-[#212529] text-sm font-semibold transition hover:bg-[#E9ECEF] focus:outline-none focus:ring-2 focus:ring-[#0284C7]">
-                                Retake Belakang
-                            </button>
+                            <div class="flex items-center gap-2 flex-wrap mt-2">
+                                <button id="check-retake-back" type="button"
+                                        class="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#6C757D]/40 text-[#212529] text-sm font-semibold transition hover:bg-[#E9ECEF] focus:outline-none focus:ring-2 focus:ring-[#0284C7]">
+                                    Retake Belakang
+                                </button>
+                            </div>
                         </div>
                     </div>
 

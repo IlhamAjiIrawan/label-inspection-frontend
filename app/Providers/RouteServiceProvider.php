@@ -69,7 +69,17 @@ class RouteServiceProvider extends ServiceProvider
         // sehingga polling split-ocr-status (40/menit) menghabiskan kuota
         // split-preview. Named limiter di bawah memberi key per-route.
         RateLimiter::for('split-preview', function (Request $request) {
-            return Limit::perMinute(30)->by(optional($request->user())->id ?: $request->ip() . '|split-preview');
+            return Limit::perMinute(60)->by(optional($request->user())->id ?: $request->ip() . '|split-preview');
+        });
+
+        // Deteksi region OpenCV Front + Back (Tahap 3): 60/menit per-user, terpisah dari ember throttle global
+        RateLimiter::for('detect-regions', function (Request $request) {
+            return Limit::perMinute(60)->by(optional($request->user())->id ?: $request->ip() . '|detect-regions');
+        });
+
+        // Polling hasil compare batch similarity (Tahap 3): 60/menit terpisah
+        RateLimiter::for('compare-result', function (Request $request) {
+            return Limit::perMinute(60)->by(optional($request->user())->id ?: $request->ip() . '|compare-result');
         });
 
         RateLimiter::for('split-status', function (Request $request) {

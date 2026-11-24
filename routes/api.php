@@ -61,7 +61,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/references-library', [ReferenceController::class, 'library'])->middleware('throttle:30,1');
     Route::get('/references-library/health', [ReferenceController::class, 'libraryHealth'])->middleware('throttle:30,1');
     Route::post('/references/import', [ReferenceController::class, 'importFromLibrary'])->middleware('throttle:15,1');
-    Route::post('/references/detect-regions', [ReferenceController::class, 'detectRegions'])->middleware('throttle:30,1');
+    Route::post('/references/detect-regions', [ReferenceController::class, 'detectRegions'])->middleware('throttle:detect-regions');
     Route::post('/references/batch', [ReferenceController::class, 'storeBatch'])->middleware('throttle:10,1');
     Route::post('/references/activate', [ReferenceController::class, 'activate'])->middleware('throttle:15,1');
     Route::delete('/references-library/{ref_id}', [ReferenceController::class, 'destroyLibrary'])->middleware('throttle:15,1');
@@ -82,7 +82,7 @@ Route::middleware('auth:sanctum')->group(function () {
     // Checking split OCR per Label (Label 1 & Label 2 per sisi) — single flow FastAPI.
     // Opsi C (Snap & Auto-Detect OpenCV): deteksi & pelurusan wilayah label
     Route::post('/check/detect-regions', [ReferenceController::class, 'detectRegions'])
-        ->middleware('throttle:30,1');
+        ->middleware('throttle:detect-regions');
     // FIX 429 (2026-10-08): named limiter per-route agar polling status
     // tidak memakan kuota preview. Definisi di RouteServiceProvider.
     Route::post('/check/split-preview', [CheckSplitOcrController::class, 'preview'])
@@ -115,7 +115,7 @@ Route::middleware('auth:sanctum')->group(function () {
     // Compare similarity Front-vs-Front & Back-vs-Back (4 pairs) — Phase 1 stub (auth:sanctum)
     Route::post('/check/sessions/{session}/compare-similarity', [CheckCaptureController::class, 'compareSimilarity'])->middleware('throttle:10,1');
     // Visual Compare Mode — hasil compare per batch untuk polling browser/web (sementara)
-    Route::get('/check/sessions/{session}/compare-result', [CheckCompareCallbackController::class, 'show'])->middleware('throttle:30,1');
+    Route::get('/check/sessions/{session}/compare-result', [CheckCompareCallbackController::class, 'show'])->middleware('throttle:compare-result');
 
     // Pengaturan Multi-Model OCR & Similarity Dinamis (Dashboard)
     Route::get('/settings/ai-models', [AiModelSettingController::class, 'index'])->middleware('throttle:60,1');

@@ -33,6 +33,9 @@ class CheckCaptureController extends Controller
             'images.*'          => 'required|image|mimes:png,jpg,jpeg|max:5120',
             'reference_id'      => 'required|integer|exists:references,id',
             'batch_code'        => 'nullable|string|max:40|regex:/^[A-Za-z0-9\-_]+$/',
+            'set_code'          => 'nullable|string|max:64|regex:/^[A-Za-z0-9\-_]+$/',
+            'sheet_no'          => 'nullable|integer|min:1|max:' . CheckingSession::MAX_SHEETS,
+            'sheet_count'       => 'nullable|integer|min:1|max:' . CheckingSession::MAX_SHEETS,
             'filenames'         => 'nullable|array|between:1,5',
             'filenames.*'       => 'nullable|string|max:255',
             'slot_numbers'      => 'nullable|array|between:1,5',
@@ -57,6 +60,23 @@ class CheckCaptureController extends Controller
                 'success' => false,
                 'message' => 'Reference tidak ditemukan',
             ], 404);
+        }
+
+        $sheetNo = (int) ($validated['sheet_no'] ?? ($reference->sheet_no ?? 1));
+        $sheetCount = (int) ($validated['sheet_count'] ?? ($reference->sheet_count ?? 1));
+        if ($sheetNo > $sheetCount) {
+            return response()->json([
+                'success' => false,
+                'message' => 'sheet_no tidak boleh lebih besar dari sheet_count',
+                'errors'  => ['sheet_no' => ['sheet_no must be <= sheet_count.']],
+            ], 422);
+        }
+        $setCode = isset($validated['set_code']) ? substr(trim((string) $validated['set_code']), 0, 64) : null;
+        if ($setCode === '') {
+            $setCode = null;
+        }
+        if ($setCode === null && $sheetCount > 1) {
+            $setCode = 'CHKSET-' . now()->format('Ymd-His') . '-' . Str::random(4);
         }
 
         // Idempotency: batch_code unique scoped user — if exists return existing (duplicate)
@@ -130,11 +150,14 @@ class CheckCaptureController extends Controller
         $writtenPaths = [];
 
         try {
-            DB::transaction(function () use ($request, $reference, $batchCode, $images, $filenames, $slots, $indices, &$session, &$captures, &$writtenPaths, $imageCount) {
+            DB::transaction(function () use ($request, $reference, $batchCode, $setCode, $sheetNo, $sheetCount, $images, $filenames, $slots, $indices, &$session, &$captures, &$writtenPaths, $imageCount) {
                 $session = CheckingSession::create([
                     'user_id'         => $request->user()->id,
                     'reference_id'    => $reference->id,
                     'batch_code'      => $batchCode,
+                    'set_code'        => $setCode,
+                    'sheet_no'        => $sheetNo,
+                    'sheet_count'     => $sheetCount,
                     'template_id'     => $reference->template_id,
                     'template_name'   => $reference->template_name,
                     'template_width'  => $reference->template_width,
@@ -756,6 +779,150 @@ class CheckCaptureController extends Controller
             'pairs'         => $pairsOut,
             'elapsed_ms'    => 120,
             'summary'       => ['total'=>count($pairsOut),'pass'=>$pass,'fail'=>$fail,'skip'=>$skip,'error'=>$err],
+        ], 200);
+    }
+
+    /**
+     * Agregasi status & verdict 1 set pemeriksaan multi-lembar.
+     * GET /api/check/sets/{set_code}
+     * Jika 1 lembar memiliki >1 sesi (retake), sesi terbaru per sheet_no yang dipakai.
+     */
+    public function showSet(Request $request, string $setCode)
+    {
+        $code = substr(trim($setCode), 0, 64);
+        if ($code === '' || !preg_match('/^[A-Za-z0-9\-_]+$/', $code)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Set code tidak valid',
+            ], 422);
+        }
+
+        $sessions = CheckingSession::with(['captures' => function ($q) {
+            $q->orderBy('slot_number');
+        }, 'reference'])
+            ->where('user_id', $request->user()->id)
+            ->forSet($code)
+            ->orderBy('id')
+            ->get();
+
+        if ($sessions->isEmpty()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Set pemeriksaan tidak ditemukan',
+            ], 404);
+        }
+
+        // Ambil sesi terbaru per sheet_no (mendukung retake ulang pada lembar tertentu).
+        $latestBySheet = [];
+        $declaredSheetCount = 1;
+        foreach ($sessions as $s) {
+            $sNo = max(1, (int) ($s->sheet_no ?? 1));
+            $declaredSheetCount = max($declaredSheetCount, (int) ($s->sheet_count ?? 1), $sNo);
+            $latestBySheet[$sNo] = $s;
+        }
+        ksort($latestBySheet);
+
+        $sheets = [];
+        $completedSheets = 0;
+        $passedSheets = 0;
+        $failedSheets = 0;
+        $hasAnyFail = false;
+
+        foreach ($latestBySheet as $sNo => $s) {
+            $passedSlots = 0;
+            $failedSlots = 0;
+            $pendingSlots = 0;
+            $skippedSlots = 0;
+            $capturesOut = [];
+
+            foreach ($s->captures as $cap) {
+                $slotVerdict = null;
+                $cv = strtoupper(trim((string) ($cap->compare_verdict ?? '')));
+                if (in_array($cv, ['PASS', 'FAIL', 'SKIP'], true)) {
+                    $slotVerdict = $cv;
+                } elseif ($cap->compare_match !== null) {
+                    $slotVerdict = $cap->compare_match ? 'PASS' : 'FAIL';
+                } else {
+                    $sim = Cache::get('check:ocr:result:' . $s->batch_code . ':' . $cap->slot_number);
+                    if (is_array($sim)) {
+                        $sv = strtoupper(trim((string) ($sim['similarity']['verdict'] ?? '')));
+                        if (in_array($sv, ['PASS', 'FAIL', 'SKIP'], true)) {
+                            $slotVerdict = $sv;
+                        } elseif (isset($sim['is_match'])) {
+                            $slotVerdict = $sim['is_match'] ? 'PASS' : 'FAIL';
+                        }
+                    }
+                }
+
+                if ($slotVerdict === 'PASS') {
+                    $passedSlots++;
+                } elseif ($slotVerdict === 'FAIL') {
+                    $failedSlots++;
+                } elseif ($slotVerdict === 'SKIP') {
+                    $skippedSlots++;
+                } else {
+                    $pendingSlots++;
+                }
+
+                $capturesOut[] = [
+                    'id'          => $cap->id,
+                    'slot_number' => (int) $cap->slot_number,
+                    'status'      => $cap->status,
+                    'verdict'     => $slotVerdict ?? 'PENDING',
+                    'compare_score' => $cap->compare_score,
+                ];
+            }
+
+            $totalSlots = count($capturesOut);
+            $sheetVerdict = 'PENDING';
+            if ($failedSlots > 0) {
+                $sheetVerdict = 'FAIL';
+                $hasAnyFail = true;
+                if ($pendingSlots === 0) {
+                    $completedSheets++;
+                    $failedSheets++;
+                }
+            } elseif ($totalSlots > 0 && $pendingSlots === 0) {
+                $sheetVerdict = 'PASS';
+                $completedSheets++;
+                $passedSheets++;
+            }
+
+            $sheets[] = [
+                'sheet_no'      => $sNo,
+                'session_id'    => $s->id,
+                'batch_code'    => $s->batch_code,
+                'reference_id'  => $s->reference_id,
+                'verdict'       => $sheetVerdict,
+                'total_slots'   => $totalSlots,
+                'passed_slots'  => $passedSlots,
+                'failed_slots'  => $failedSlots,
+                'skipped_slots' => $skippedSlots,
+                'pending_slots' => $pendingSlots,
+                'captures'      => $capturesOut,
+            ];
+        }
+
+        $setStatus = ($completedSheets >= $declaredSheetCount) ? 'completed' : 'in_progress';
+        $setVerdict = 'PENDING';
+        if ($setStatus === 'completed') {
+            $setVerdict = ($failedSheets > 0) ? 'FAIL' : 'PASS';
+        }
+
+        return response()->json([
+            'success' => true,
+            'data'    => [
+                'set_code'         => $code,
+                'sheet_count'      => $declaredSheetCount,
+                'captured_sheets'  => count($sheets),
+                'completed_sheets' => $completedSheets,
+                'passed_sheets'    => $passedSheets,
+                'failed_sheets'    => $failedSheets,
+                'has_any_fail'     => $hasAnyFail,
+                'set_status'       => $setStatus,
+                'set_verdict'      => $setVerdict,
+                'sheets'           => $sheets,
+            ],
         ], 200);
     }
 }

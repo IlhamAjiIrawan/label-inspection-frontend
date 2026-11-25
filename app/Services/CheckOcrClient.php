@@ -109,6 +109,9 @@ class CheckOcrClient
 
         $payload = [
             'batch_code'   => $session->batch_code,
+            'set_code'     => $session->set_code,
+            'sheet_no'     => (int) ($session->sheet_no ?? 1),
+            'sheet_count'  => (int) ($session->sheet_count ?? 1),
             'session_id'   => $session->id,
             'reference_id' => $session->reference_id,
             'template_id'  => (string) $session->template_id,
@@ -310,12 +313,14 @@ class CheckOcrClient
             // Lanjut ke sibling lookup.
         }
 
-        // 2. Saudara 1 sesi: isi sisi yang masih kosong.
+        // 2. Saudara 1 sesi (sheet yang sama): isi sisi yang masih kosong.
         try {
             $sk = trim((string) ($ref->session_key ?? ''));
+            $refSheetNo = (int) ($ref->sheet_no ?? 1);
             if ($sk !== '') {
                 $siblings = \App\Models\Reference::where('user_id', $session->user_id)
                     ->where('session_key', $sk)
+                    ->where('sheet_no', $refSheetNo)
                     ->where('id', '!=', $ref->id)
                     ->with('ocrResult')
                     ->get();
@@ -412,11 +417,13 @@ class CheckOcrClient
                 return null;
             }
             $sk = trim((string) ($ref->session_key ?? ''));
+            $refSheetNo = (int) ($ref->sheet_no ?? 1);
             if ($sk === '') {
                 return null;
             }
             $siblings = \App\Models\Reference::where('user_id', $session->user_id)
                 ->where('session_key', $sk)
+                ->where('sheet_no', $refSheetNo)
                 ->orderBy('id')
                 ->with('ocrResult')
                 ->get();

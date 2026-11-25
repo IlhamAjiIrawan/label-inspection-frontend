@@ -68,6 +68,7 @@
             {{-- Dropdown panel (hidden default, absolute) — gambar acuan hasil capture Reference (FRONT + BACK) --}}
             <div id="check-notif-dropdown" class="hidden absolute left-0 right-0 top-full mt-2 bg-[#F8F9FA] border border-[#6C757D]/20 rounded-xl shadow-lg p-4 z-20">
                 <p class="text-xs font-medium text-[#6C757D]">Gambar Acuan <span class="text-[#6C757D]/70">· hasil capture menu Reference</span></p>
+                <div id="check-notif-sheet-tabs" class="hidden mt-2 flex flex-wrap items-center gap-1.5"></div>
                 <div id="check-notif-dual-grid" class="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <figure id="check-notif-fig-front" class="min-w-0">
                         <span id="check-notif-badge-front" class="hidden mb-2 inline-block px-2 py-0.5 rounded-full text-[11px] font-bold border bg-[#0284C7] text-white border-[#0284C7]">FRONT</span>
@@ -128,6 +129,22 @@
                 </div>
                 <a id="check-notif-ganti" href="/reference" class="mt-3 inline-flex text-xs font-semibold text-sky-600 hover:underline">Ganti Reference →</a>
             </div>
+        </div>
+
+        {{-- Multi-sheet progress bar (hidden untuk template 1 lembar lama) --}}
+        <div id="check-sheet-stepper-wrap" class="hidden max-w-5xl mx-auto mt-6 bg-[#E9ECEF] border border-[#6C757D]/30 rounded-2xl px-4 py-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                    <span id="check-sheet-progress-label" class="text-xs font-bold text-[#212529]">Lembar 1 dari 2</span>
+                    <span id="check-set-code-badge" class="hidden px-2.5 py-0.5 rounded-full bg-white border border-[#6C757D]/25 text-[11px] font-semibold text-[#6C757D]">-</span>
+                </div>
+                <button id="check-sheet-reset-set-btn" type="button"
+                        class="px-3 py-1 rounded-xl border border-[#6C757D]/40 bg-white text-[#212529] text-xs font-semibold hover:bg-[#F8F9FA] transition cursor-pointer">
+                    Set Baru
+                </button>
+            </div>
+            <div id="check-sheet-stepper" class="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs font-semibold"></div>
+            <p id="check-sheet-recovery-note" class="hidden mt-2 text-[11px] font-medium text-sky-800 bg-sky-50 border border-sky-200 rounded-lg px-2.5 py-1.5"></p>
         </div>
 
         {{-- Information section tahapan sesi — mirror Reference dual-stepper, tampil saat Start Scanning Label --}}
@@ -878,6 +895,52 @@
                 </button>
             </div>
             <p class="mt-2 text-center text-[11px] text-[#6C757D]">Process → Memeriksa 4 label (Front 1·2 + Back 1·2) terhadap acuan referensi.</p>
+
+            {{-- Navigasi multi-lembar setelah proses lembar selesai (hidden untuk template 1 lembar) --}}
+            <div id="check-sheet-actions" class="hidden mt-5 pt-4 border-t border-[#6C757D]/20 flex flex-col gap-3">
+                <div id="check-sheet-verdict-note" class="hidden rounded-xl border px-3.5 py-2.5 text-xs font-medium"></div>
+                <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 flex-wrap">
+                    <button id="check-sheet-retake-btn" type="button"
+                            class="px-4 py-2.5 rounded-xl border border-[#6C757D]/40 bg-white text-[#212529] text-sm font-semibold hover:bg-[#E9ECEF] transition cursor-pointer">
+                        Retake Lembar Ini
+                    </button>
+                    <button id="check-next-sheet-btn" type="button" disabled
+                            class="hidden px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold shadow-sm hover:bg-emerald-700 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">
+                        <span id="check-next-sheet-text">Lanjut ke Lembar 2 →</span>
+                    </button>
+                    <button id="check-show-summary-btn" type="button"
+                            class="hidden sm:ml-auto px-5 py-2.5 rounded-xl bg-[#0284C7] text-white text-sm font-semibold shadow-sm hover:bg-[#0369A1] transition cursor-pointer">
+                        Lihat Ringkasan Set →
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        {{-- Ringkasan Verdict Set Multi-Lembar (hidden untuk template 1 lembar) --}}
+        <div id="check-set-summary-card" class="hidden max-w-5xl mx-auto mt-8 bg-[#F8F9FA] border border-[#6C757D]/20 rounded-2xl shadow-sm p-6 md:p-8">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                    <div class="flex items-center gap-2.5 flex-wrap">
+                        <h2 class="text-lg font-bold text-[#212529]">Ringkasan Hasil Set</h2>
+                        <span id="check-set-summary-badge" class="px-3 py-1 rounded-full text-xs font-bold border bg-[#E9ECEF] text-[#6C757D] border-[#6C757D]/30">PENDING</span>
+                    </div>
+                    <p id="check-set-summary-stats" class="mt-1 text-sm text-[#6C757D]">-</p>
+                </div>
+                <span id="check-set-summary-code" class="px-3 py-1 rounded-full bg-white border border-[#6C757D]/25 text-xs font-semibold text-[#6C757D] self-start sm:self-center">-</span>
+            </div>
+
+            <div id="check-set-summary-list" class="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+
+            <div class="mt-6 pt-4 border-t border-[#6C757D]/20 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                <button id="check-new-set-btn" type="button"
+                        class="px-5 py-2.5 rounded-xl bg-[#0284C7] text-white text-sm font-semibold shadow-sm hover:bg-[#0369A1] transition cursor-pointer">
+                    Periksa Baju Baru (Set Baru)
+                </button>
+                <a href="/reference"
+                   class="px-4 py-2.5 rounded-xl border border-[#6C757D]/40 bg-white text-[#212529] text-sm font-semibold text-center hover:bg-[#E9ECEF] transition">
+                    Ganti Reference
+                </a>
+            </div>
         </div>
 
         {{-- Process overlay — popup blur saat Process → auto-direct ke Process Result --}}

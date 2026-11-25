@@ -9,6 +9,8 @@ class Reference extends Model
 {
     use HasFactory;
 
+    public const MAX_SHEETS = 4;
+
     protected $table = 'references';
 
     /**
@@ -26,7 +28,10 @@ class Reference extends Model
         'image_path',
         'filename',
         'session_key',
+        'template_set_key',
         'side',
+        'sheet_no',
+        'sheet_count',
         'fastapi_ref_id',
         'fastapi_ocr_status',
         'fastapi_thumb_url',
@@ -42,8 +47,32 @@ class Reference extends Model
      * @var array<string, string>
      */
     protected $casts = [
-        'active' => 'boolean',
+        'active'      => 'boolean',
+        'sheet_no'    => 'integer',
+        'sheet_count' => 'integer',
     ];
+
+    /**
+     * Key pengelompokan set multi-lembar; fallback ke session_key untuk template 1 lembar lama.
+     */
+    public function effectiveSetKey(): string
+    {
+        return (string) ($this->template_set_key ?: $this->session_key ?: '');
+    }
+
+    /**
+     * Scope query untuk semua baris dalam satu set template (multi-lembar maupun 1 lembar lama).
+     */
+    public function scopeForSet($query, string $setKey)
+    {
+        return $query->where(function ($q) use ($setKey) {
+            $q->where('template_set_key', $setKey)
+              ->orWhere(function ($q2) use ($setKey) {
+                  $q2->whereNull('template_set_key')
+                     ->where('session_key', $setKey);
+              });
+        });
+    }
 
     /**
      * Get the user that owns the reference.

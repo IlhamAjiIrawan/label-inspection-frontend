@@ -381,6 +381,7 @@ class OcrCallbackController extends Controller
             'original_filename'   => 'nullable|string|max:255',
             'check_session_id'    => 'nullable|string|max:64',
             'check_session_code'  => 'nullable|string|max:64',
+            'sheet_no'            => 'nullable|integer|min:1|max:' . \App\Models\CheckingSession::MAX_SHEETS,
             'label_slot'          => 'nullable|integer|min:1|max:4',
             'reference_id'        => 'nullable|string|max:32',
             'cleaned_text'        => 'nullable|string',
@@ -440,10 +441,12 @@ class OcrCallbackController extends Controller
 
         // Cocokkan baris preview (dibuat saat split-preview, user-scoped).
         $row = $existing;
+        $sheetNo = isset($validated['sheet_no']) ? (int) $validated['sheet_no'] : 1;
         if (!$row && $sessionCode && $globalSlot) {
             $side = $globalSlot <= 2 ? 'front' : 'back';
             $slot = $globalSlot <= 2 ? $globalSlot : $globalSlot - 2;
             $row = \App\Models\CheckOcrResult::where('check_session_code', $sessionCode)
+                ->where('sheet_no', $sheetNo)
                 ->where('side', $side)
                 ->where('label_slot', $slot)
                 ->latest('id')

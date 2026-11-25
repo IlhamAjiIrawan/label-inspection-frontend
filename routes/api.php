@@ -53,23 +53,23 @@ Route::middleware('auth:sanctum')->group(function () {
         ]);
     });
 
-    Route::get('/references', [ReferenceController::class, 'index'])->middleware('throttle:30,1');
-    Route::get('/references/latest', [ReferenceController::class, 'latest'])->middleware('throttle:30,1');
-    Route::get('/references/session/{session_key}', [ReferenceController::class, 'session'])->middleware('throttle:30,1');
-    Route::delete('/references/session/{session_key}', [ReferenceController::class, 'destroySession'])->middleware('throttle:15,1');
+    Route::get('/references', [ReferenceController::class, 'index'])->middleware('throttle:references-read');
+    Route::get('/references/latest', [ReferenceController::class, 'latest'])->middleware('throttle:references-read');
+    Route::get('/references/session/{session_key}', [ReferenceController::class, 'session'])->middleware('throttle:references-read');
+    Route::delete('/references/session/{session_key}', [ReferenceController::class, 'destroySession'])->middleware('throttle:references-write');
     // Library Global FastAPI — WAJIB sebelum /references/{reference} agar tidak tertangkap sebagai {reference}=library
-    Route::get('/references-library', [ReferenceController::class, 'library'])->middleware('throttle:30,1');
-    Route::get('/references-library/health', [ReferenceController::class, 'libraryHealth'])->middleware('throttle:30,1');
-    Route::post('/references/import', [ReferenceController::class, 'importFromLibrary'])->middleware('throttle:15,1');
+    Route::get('/references-library', [ReferenceController::class, 'library'])->middleware('throttle:references-read');
+    Route::get('/references-library/health', [ReferenceController::class, 'libraryHealth'])->middleware('throttle:references-read');
+    Route::post('/references/import', [ReferenceController::class, 'importFromLibrary'])->middleware('throttle:references-write');
     Route::post('/references/detect-regions', [ReferenceController::class, 'detectRegions'])->middleware('throttle:detect-regions');
-    Route::post('/references/batch', [ReferenceController::class, 'storeBatch'])->middleware('throttle:10,1');
-    Route::post('/references/activate', [ReferenceController::class, 'activate'])->middleware('throttle:15,1');
-    Route::delete('/references-library/{ref_id}', [ReferenceController::class, 'destroyLibrary'])->middleware('throttle:15,1');
-    Route::get('/references/{reference}/image', [ReferenceController::class, 'image'])->middleware('throttle:30,1');
-    Route::get('/references/{reference}', [ReferenceController::class, 'show'])->middleware('throttle:30,1');
-    Route::patch('/references/{reference}', [ReferenceController::class, 'update'])->middleware('throttle:15,1');
-    Route::delete('/references/{reference}', [ReferenceController::class, 'destroy'])->middleware('throttle:15,1');
-    Route::post('/references', [ReferenceController::class, 'store']);
+    Route::post('/references/batch', [ReferenceController::class, 'storeBatch'])->middleware('throttle:references-write');
+    Route::post('/references/activate', [ReferenceController::class, 'activate'])->middleware('throttle:references-write');
+    Route::delete('/references-library/{ref_id}', [ReferenceController::class, 'destroyLibrary'])->middleware('throttle:references-write');
+    Route::get('/references/{reference}/image', [ReferenceController::class, 'image'])->middleware('throttle:reference-image');
+    Route::get('/references/{reference}', [ReferenceController::class, 'show'])->middleware('throttle:references-read');
+    Route::patch('/references/{reference}', [ReferenceController::class, 'update'])->middleware('throttle:references-write');
+    Route::delete('/references/{reference}', [ReferenceController::class, 'destroy'])->middleware('throttle:references-write');
+    Route::post('/references', [ReferenceController::class, 'store'])->middleware('throttle:references-write');
 
     // Auto OCR preview — dipanggil otomatis setelah Capture (tanpa simpan DB)
     Route::post('/ocr/preview', [TestSignalController::class, 'preview'])
@@ -109,9 +109,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/check/captures', [CheckCaptureController::class, 'storeBatch'])->middleware('throttle:30,1');
     Route::get('/check/sessions', [CheckCaptureController::class, 'index'])->middleware('throttle:30,1');
     Route::get('/check/sessions/{session}', [CheckCaptureController::class, 'show'])->middleware('throttle:sessions-show');
+    Route::get('/check/sets/{set_code}', [CheckCaptureController::class, 'showSet'])->middleware('throttle:sessions-show');
     Route::post('/check/sessions/{session}/retry-external', [CheckCaptureController::class, 'retryExternal'])->middleware('throttle:10,1');
     // Process 5 labels → FastAPI OCR → callback 5× console log (CP-034)
-    Route::post('/check/sessions/{session}/process', [CheckCaptureController::class, 'process'])->middleware('throttle:10,1');
+    Route::post('/check/sessions/{session}/process', [CheckCaptureController::class, 'process'])->middleware('throttle:check-process');
     // Compare similarity Front-vs-Front & Back-vs-Back (4 pairs) — Phase 1 stub (auth:sanctum)
     Route::post('/check/sessions/{session}/compare-similarity', [CheckCaptureController::class, 'compareSimilarity'])->middleware('throttle:10,1');
     // Visual Compare Mode — hasil compare per batch untuk polling browser/web (sementara)

@@ -60,6 +60,11 @@ class CheckExternalClient
 
         // Text fields
         $multipart[] = ['name' => 'batch_code', 'contents' => $session->batch_code];
+        if (!empty($session->set_code)) {
+            $multipart[] = ['name' => 'set_code', 'contents' => (string) $session->set_code];
+        }
+        $multipart[] = ['name' => 'sheet_no', 'contents' => (string) ((int) ($session->sheet_no ?? 1))];
+        $multipart[] = ['name' => 'sheet_count', 'contents' => (string) ((int) ($session->sheet_count ?? 1))];
         $multipart[] = ['name' => 'reference_id', 'contents' => (string) $session->reference_id];
         $multipart[] = ['name' => 'template_id', 'contents' => (string) $session->template_id];
         $multipart[] = ['name' => 'user_id', 'contents' => (string) $session->user_id];

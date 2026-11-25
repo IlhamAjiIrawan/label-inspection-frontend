@@ -14,6 +14,7 @@ class CheckOcrResult extends Model
     protected $fillable = [
         'user_id',
         'check_session_code',
+        'sheet_no',
         'side',
         'label_slot',
         'client_filename',
@@ -28,6 +29,7 @@ class CheckOcrResult extends Model
     ];
 
     protected $casts = [
+        'sheet_no'     => 'integer',
         'label_slot'   => 'integer',
         'lines'        => 'array',
         'is_empty'     => 'boolean',

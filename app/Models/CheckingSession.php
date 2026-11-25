@@ -9,12 +9,17 @@ class CheckingSession extends Model
 {
     use HasFactory;
 
+    public const MAX_SHEETS = 4;
+
     protected $table = 'checking_sessions';
 
     protected $fillable = [
         'user_id',
         'reference_id',
         'batch_code',
+        'set_code',
+        'sheet_no',
+        'sheet_count',
         'template_id',
         'template_name',
         'template_width',
@@ -35,6 +40,8 @@ class CheckingSession extends Model
     ];
 
     protected $casts = [
+        'sheet_no'               => 'integer',
+        'sheet_count'            => 'integer',
         'template_width'         => 'integer',
         'template_height'        => 'integer',
         'total_slots'            => 'integer',
@@ -44,6 +51,11 @@ class CheckingSession extends Model
         'external_response'      => 'array',
         'external_dispatched_at' => 'datetime',
     ];
+
+    public function scopeForSet($query, string $setCode)
+    {
+        return $query->where('set_code', $setCode)->orderBy('sheet_no');
+    }
 
     public function user()
     {

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\CheckCapture;
+use App\Models\CheckingSession;
 use App\Models\Reference;
 use GuzzleHttp\Client;
 use Illuminate\Support\Carbon;
@@ -60,6 +61,8 @@ class CheckImageCleanupService
                   });
             });
 
+        $this->excludeActiveSetCaptures($query, $cutoff);
+
         $res = $this->purgeCaptures($query, 'check-pass', $cutoff, $dryRun);
         $res['threshold_days'] = $days;
         $res['cutoff_date'] = $cutoff->toIso8601String();
@@ -93,6 +96,8 @@ class CheckImageCleanupService
                   });
             });
 
+        $this->excludeActiveSetCaptures($query, $cutoff);
+
         $res = $this->purgeCaptures($query, 'check-failed', $cutoff, $dryRun);
         $res['threshold_days'] = $days;
         $res['cutoff_date'] = $cutoff->toIso8601String();
@@ -125,11 +130,39 @@ class CheckImageCleanupService
                   });
             });
 
+        $this->excludeActiveSetCaptures($query, $cutoff);
+
         $res = $this->purgeCaptures($query, 'check-pending', $cutoff, $dryRun);
         $res['threshold_days'] = $days;
         $res['cutoff_date'] = $cutoff->toIso8601String();
 
         return $res;
+    }
+
+    /**
+     * Lindungi set multi-lembar yang masih aktif agar pembersihan tidak menghapus
+     * sebagian lembar ketika lembar lain pada `set_code` yang sama masih beraktivitas
+     * melewati batas $cutoff. Data lama (`set_code` null/kosong) tidak terpengaruh.
+     */
+    protected function excludeActiveSetCaptures($query, Carbon $cutoff): void
+    {
+        $activeSetCodes = CheckingSession::whereNotNull('set_code')
+            ->where('set_code', '!=', '')
+            ->where(function ($q) use ($cutoff) {
+                $q->where('updated_at', '>', $cutoff)
+                    ->orWhereHas('captures', function ($cq) use ($cutoff) {
+                        $cq->where('updated_at', '>', $cutoff);
+                    });
+            })
+            ->distinct()
+            ->pluck('set_code')
+            ->all();
+
+        if (!empty($activeSetCodes)) {
+            $query->whereDoesntHave('session', function ($sq) use ($activeSetCodes) {
+                $sq->whereIn('set_code', $activeSetCodes);
+            });
+        }
     }
 
     /**

@@ -65,9 +65,19 @@ class ReferenceController extends Controller
             } catch (\Exception $e) {
                 // lockForUpdate gagal di driver tertentu — lanjut tanpa lock (best effort).
             }
+
+            // Jika key merupakan template_set_key atau bagian dari set multi-lembar,
+            // aktifkan SELURUH lembar dalam set tersebut bersama-sama.
+            $setKey = Reference::where('user_id', $uid)
+                ->forSet($sessionKey)
+                ->whereNotNull('template_set_key')
+                ->value('template_set_key');
+
+            $effectiveKey = ($setKey !== null && $setKey !== '') ? (string) $setKey : $sessionKey;
+
             Reference::where('user_id', $uid)->where('active', true)->update(['active' => false]);
-            Reference::where('user_id', $uid)->where('session_key', $sessionKey)->update(['active' => true]);
-            $activeIds = Reference::where('user_id', $uid)->where('session_key', $sessionKey)->pluck('id')->all();
+            Reference::where('user_id', $uid)->forSet($effectiveKey)->update(['active' => true]);
+            $activeIds = Reference::where('user_id', $uid)->forSet($effectiveKey)->pluck('id')->all();
         });
         try { Cache::forget("ref:latest:{$uid}"); } catch (\Exception $e) {}
         return array_values(array_map('intval', $activeIds));
@@ -109,6 +119,10 @@ class ReferenceController extends Controller
             'ocr_filename'              => 'nullable|string|max:255',
             'processing_time_seconds'   => 'nullable|numeric',
             'processed_at'              => 'nullable|string|max:50',
+            // Multi-lembar (Opsi B): default sheet_no=1, sheet_count=1 bila tidak dikirim.
+            'template_set_key'          => 'nullable|string|max:64|regex:/^[A-Za-z0-9\-_]+$/',
+            'sheet_no'                  => 'nullable|integer|min:1|max:' . Reference::MAX_SHEETS,
+            'sheet_count'               => 'nullable|integer|min:1|max:' . Reference::MAX_SHEETS,
         ]);
 
         // Handle lines: bisa string JSON atau array
@@ -130,6 +144,12 @@ class ReferenceController extends Controller
         $ocrResult = null;
         $sessionKey = '';
         $side = 'single';
+        $templateSetKey = isset($validated['template_set_key']) ? substr(trim((string) $validated['template_set_key']), 0, 64) : null;
+        if ($templateSetKey === '') {
+            $templateSetKey = null;
+        }
+        $sheetNo = (int) ($validated['sheet_no'] ?? 1);
+        $sheetCount = max($sheetNo, (int) ($validated['sheet_count'] ?? 1));
 
         // Derivasi sesi/sisi dari filename capture (front/back/single) — ground truth pairing.
         // ex: label-ref-tl-20260918-100528-front.png -> sesi label-ref-tl-20260918-100528, side front.
@@ -143,7 +163,7 @@ class ReferenceController extends Controller
         }
 
         try {
-            DB::transaction(function () use ($validated, &$path, $fileBytes, $ext, $date, $request, $lines, $sessionKey, $side, &$reference, &$ocrResult) {
+            DB::transaction(function () use ($validated, &$path, $fileBytes, $ext, $date, $request, $lines, $sessionKey, $templateSetKey, $side, $sheetNo, $sheetCount, &$reference, &$ocrResult) {
                 // CP-016: cleanup pending stale >5 menit milik user (hemat storage, anti leak) — best effort, jangan gagalkan store
                 try {
                     ReferenceOcrResult::where('user_id', $request->user()->id)
@@ -161,20 +181,23 @@ class ReferenceController extends Controller
                     $customName = mb_substr(trim((string) $validated['template_name']), 0, 80);
                 }
                 $reference = Reference::create([
-                    'user_id'         => $request->user()->id,
-                    'template_id'     => $validated['template_id'],
-                    'template_name'   => $validated['template_name'],
-                    'name'            => $customName,
-                    'template_width'  => $validated['template_width'],
-                    'template_height' => $validated['template_height'],
-                    'image_path'      => 'pending',
-                    'filename'        => $validated['filename'],
-                    'session_key'     => $sessionKey,
-                    'side'            => $side,
-                    'active'          => true,
-                    'resolution_w'    => $validated['resolution_w'],
-                    'resolution_h'    => $validated['resolution_h'],
-                    'filesize'        => $validated['filesize'],
+                    'user_id'          => $request->user()->id,
+                    'template_id'      => $validated['template_id'],
+                    'template_name'    => $validated['template_name'],
+                    'name'             => $customName,
+                    'template_width'   => $validated['template_width'],
+                    'template_height'  => $validated['template_height'],
+                    'image_path'       => 'pending',
+                    'filename'         => $validated['filename'],
+                    'session_key'      => $sessionKey,
+                    'template_set_key' => $templateSetKey,
+                    'side'             => $side,
+                    'sheet_no'         => $sheetNo,
+                    'sheet_count'      => $sheetCount,
+                    'active'           => true,
+                    'resolution_w'     => $validated['resolution_w'],
+                    'resolution_h'     => $validated['resolution_h'],
+                    'filesize'         => $validated['filesize'],
                 ]);
 
                 // Simpan file ke skema path baru: reference/{YYYYMMDD}/{id_reference}/{filename}
@@ -184,10 +207,8 @@ class ReferenceController extends Controller
                 $reference->update(['image_path' => $path]);
 
             // Single Source of Truth: baris baru langsung jadi acuan aktif,
-            // sesi lain milik user dinonaktifkan dalam transaksi yang SAMA.
-            // Untuk pasangan front/back (2x POST), POST kedua akan mengaktifkan
-            // sesi yang sama sehingga akhir: front+back keduanya aktif.
-            // Kunci baris aktif dulu agar 2 request bersamaan tidak balapan.
+            // sesi/set lain milik user dinonaktifkan dalam transaksi yang SAMA.
+            // Untuk pasangan front/back & set multi-lembar, saudara 1 set tetap aktif.
             try {
                 Reference::where('user_id', $request->user()->id)
                     ->where('active', true)
@@ -198,9 +219,20 @@ class ReferenceController extends Controller
             Reference::where('user_id', $request->user()->id)
                 ->where('active', true)
                 ->where('id', '!=', $reference->id)
-                ->where(function ($q) use ($sessionKey) {
-                    // Jangan matikan saudara 1 sesi (front menanti back / sebaliknya).
-                    $q->where('session_key', '!=', $sessionKey)->orWhere('session_key', '')->orWhereNull('session_key');
+                ->where(function ($q) use ($sessionKey, $templateSetKey) {
+                    if ($templateSetKey !== null) {
+                        $q->where(function ($q2) use ($templateSetKey) {
+                            $q2->where('template_set_key', '!=', $templateSetKey)
+                               ->orWhereNull('template_set_key');
+                        })->where(function ($q3) use ($sessionKey) {
+                            $q3->where('session_key', '!=', $sessionKey)
+                               ->orWhere('session_key', '')
+                               ->orWhereNull('session_key');
+                        });
+                    } else {
+                        // Jangan matikan saudara 1 sesi (front menanti back / sebaliknya).
+                        $q->where('session_key', '!=', $sessionKey)->orWhere('session_key', '')->orWhereNull('session_key');
+                    }
                 })->update(['active' => false]);
 
             // Jika ada OCR data (cleaned_text atau raw_text atau ocr_filename), simpan ke reference_ocr_results
@@ -282,11 +314,19 @@ class ReferenceController extends Controller
         // Sesi baru langsung aktif — kembalikan agar frontend tak perlu aktivasi susulan.
         // Check Label dan Daftar memakai sumber yang sama (active flag).
         $responseData['session_key'] = $sessionKey;
+        $responseData['template_set_key'] = $templateSetKey;
         $responseData['side'] = $side;
+        $responseData['sheet_no'] = $sheetNo;
+        $responseData['sheet_count'] = $sheetCount;
         $responseData['active'] = true;
         try {
-            $responseData['active_ids'] = Reference::where('user_id', $request->user()->id)
-                ->where('session_key', $sessionKey)->pluck('id')->all();
+            $activeQuery = Reference::where('user_id', $request->user()->id);
+            if ($templateSetKey !== null) {
+                $activeQuery->forSet($templateSetKey);
+            } else {
+                $activeQuery->where('session_key', $sessionKey);
+            }
+            $responseData['active_ids'] = $activeQuery->pluck('id')->all();
         } catch (\Exception $e) {
             $responseData['active_ids'] = [$reference->id];
         }
@@ -378,6 +418,9 @@ class ReferenceController extends Controller
             'template_width'  => 'required|integer|min:1',
             'template_height' => 'required|integer|min:1',
             'session_key'     => 'nullable|string|max:64|regex:/^[A-Za-z0-9\-_]+$/',
+            'template_set_key' => 'nullable|string|max:64|regex:/^[A-Za-z0-9\-_]+$/',
+            'sheet_no'        => 'nullable|integer|min:1|max:' . Reference::MAX_SHEETS,
+            'sheet_count'     => 'nullable|integer|min:1|max:' . Reference::MAX_SHEETS,
             'image_front'     => 'required|image|max:5120',
             'image_back'      => 'required|image|max:5120',
             'filename_front'  => 'required|string|max:255',
@@ -397,6 +440,13 @@ class ReferenceController extends Controller
         ]);
 
         $uid = $request->user()->id;
+        $templateSetKey = isset($validated['template_set_key']) ? substr(trim((string) $validated['template_set_key']), 0, 64) : null;
+        if ($templateSetKey === '') {
+            $templateSetKey = null;
+        }
+        $sheetNo = (int) ($validated['sheet_no'] ?? 1);
+        $sheetCount = max($sheetNo, (int) ($validated['sheet_count'] ?? 1));
+
         $sessionKey = substr(trim((string) ($validated['session_key'] ?? '')), 0, 64);
         if ($sessionKey === '') {
             // Derivasi dari filename_front (basis tanpa -front) agar konsisten dengan 2x POST.
@@ -426,7 +476,7 @@ class ReferenceController extends Controller
             $sessionName = $validated['template_name'];
         }
         try {
-            DB::transaction(function () use ($validated, $uid, $sessionKey, $sessionName, $date, $frontBytes, $backBytes, $frontExt, $backExt, &$pathFront, &$pathBack, &$ids, &$frontId, &$backId) {
+            DB::transaction(function () use ($validated, $uid, $sessionKey, $templateSetKey, $sheetNo, $sheetCount, $sessionName, $date, $frontBytes, $backBytes, $frontExt, $backExt, &$pathFront, &$pathBack, &$ids, &$frontId, &$backId) {
                 try {
                     Reference::where('user_id', $uid)->where('active', true)->lockForUpdate()->get();
                 } catch (\Exception $e) {
@@ -436,7 +486,9 @@ class ReferenceController extends Controller
                     'template_name' => $validated['template_name'], 'name' => $sessionName,
                     'template_width' => $validated['template_width'],
                     'template_height' => $validated['template_height'], 'image_path' => 'pending',
-                    'filename' => $validated['filename_front'], 'session_key' => $sessionKey, 'side' => 'front',
+                    'filename' => $validated['filename_front'], 'session_key' => $sessionKey,
+                    'template_set_key' => $templateSetKey, 'side' => 'front',
+                    'sheet_no' => $sheetNo, 'sheet_count' => $sheetCount,
                     'active' => true, 'resolution_w' => $validated['resolution_w_front'],
                     'resolution_h' => $validated['resolution_h_front'], 'filesize' => $validated['filesize_front'],
                 ]);
@@ -445,7 +497,9 @@ class ReferenceController extends Controller
                     'template_name' => $validated['template_name'], 'name' => $sessionName,
                     'template_width' => $validated['template_width'],
                     'template_height' => $validated['template_height'], 'image_path' => 'pending',
-                    'filename' => $validated['filename_back'], 'session_key' => $sessionKey, 'side' => 'back',
+                    'filename' => $validated['filename_back'], 'session_key' => $sessionKey,
+                    'template_set_key' => $templateSetKey, 'side' => 'back',
+                    'sheet_no' => $sheetNo, 'sheet_count' => $sheetCount,
                     'active' => true, 'resolution_w' => $validated['resolution_w_back'],
                     'resolution_h' => $validated['resolution_h_back'], 'filesize' => $validated['filesize_back'],
                 ]);
@@ -476,9 +530,16 @@ class ReferenceController extends Controller
                         }
                     }
                 }
-                // Nonaktifkan sesi lain dalam transaksi yang sama.
+                // Nonaktifkan sesi/set lain dalam transaksi yang sama (saudara template_set_key tetap aktif).
                 Reference::where('user_id', $uid)->where('active', true)
-                    ->whereNotIn('id', [$front->id, $back->id])->update(['active' => false]);
+                    ->whereNotIn('id', [$front->id, $back->id])
+                    ->when($templateSetKey !== null, function ($q) use ($templateSetKey) {
+                        $q->where(function ($q2) use ($templateSetKey) {
+                            $q2->where('template_set_key', '!=', $templateSetKey)
+                               ->orWhereNull('template_set_key');
+                        });
+                    })
+                    ->update(['active' => false]);
                 $ids = [(int) $front->id, (int) $back->id];
                 $frontId = (int) $front->id; $backId = (int) $back->id;
             });
@@ -513,10 +574,23 @@ class ReferenceController extends Controller
                 } catch (\Exception $e) {}
             }
         } catch (\Exception $e) {}
-        Log::info('[REF] storeBatch ok', ['user_id' => $uid, 'session_key' => $sessionKey, 'ids' => $ids]);
+        $activeIds = $ids;
+        if ($templateSetKey !== null) {
+            try {
+                $activeIds = Reference::where('user_id', $uid)->forSet($templateSetKey)->pluck('id')->all();
+            } catch (\Exception $e) {}
+        }
+        Log::info('[REF] storeBatch ok', ['user_id' => $uid, 'session_key' => $sessionKey, 'template_set_key' => $templateSetKey, 'sheet_no' => $sheetNo, 'sheet_count' => $sheetCount, 'ids' => $ids]);
         return response()->json([
             'success' => true, 'message' => '2 Label tersimpan sebagai 1 sesi acuan.',
-            'data' => ['session_key' => $sessionKey, 'ids' => $ids, 'active_ids' => $ids],
+            'data' => [
+                'session_key'      => $sessionKey,
+                'template_set_key' => $templateSetKey,
+                'sheet_no'         => $sheetNo,
+                'sheet_count'      => $sheetCount,
+                'ids'              => $ids,
+                'active_ids'       => $activeIds,
+            ],
         ], 201);
     }
 
@@ -672,9 +746,44 @@ class ReferenceController extends Controller
 
         $refs = $query->latest()->paginate($perPage);
 
-        Log::info('[REF] index', ['user_id' => $request->user()->id, 'count' => $refs->count()]);
+        $pageItems = collect($refs->items());
+        // Lengkapi saudara set/sesi multi-lembar yang terpotong batas paginasi agar kartu Choose selalu utuh.
+        $setKeys = $pageItems->pluck('template_set_key')->filter(function ($v) {
+            return trim((string) $v) !== '';
+        })->unique()->values()->all();
+        $sessionKeys = $pageItems->filter(function ($r) {
+            return trim((string) ($r->template_set_key ?? '')) === '' && trim((string) ($r->session_key ?? '')) !== '';
+        })->pluck('session_key')->unique()->values()->all();
 
-        $data = collect($refs->items())->map(function ($ref) {
+        if (!empty($setKeys) || !empty($sessionKeys)) {
+            $presentIds = $pageItems->pluck('id')->all();
+            $extras = Reference::with('ocrResult')
+                ->where('user_id', $request->user()->id)
+                ->whereNotIn('id', $presentIds)
+                ->where(function ($w) use ($setKeys, $sessionKeys) {
+                    if (!empty($setKeys)) {
+                        $w->whereIn('template_set_key', $setKeys);
+                    }
+                    if (!empty($sessionKeys)) {
+                        $method = empty($setKeys) ? 'where' : 'orWhere';
+                        $w->{$method}(function ($sq) use ($sessionKeys) {
+                            $sq->where(function ($nk) {
+                                $nk->whereNull('template_set_key')->orWhere('template_set_key', '');
+                            })->whereIn('session_key', $sessionKeys);
+                        });
+                    }
+                })
+                ->orderBy('sheet_no')
+                ->orderBy('id')
+                ->get();
+            if ($extras->isNotEmpty()) {
+                $pageItems = $pageItems->concat($extras)->unique('id')->values();
+            }
+        }
+
+        Log::info('[REF] index', ['user_id' => $request->user()->id, 'count' => $pageItems->count()]);
+
+        $data = $pageItems->map(function ($ref) {
             return array_merge($ref->toArray(), [
                 'ocr_result' => $ref->ocrResult ? $ref->ocrResult->toArray() : null,
                 'image_url'  => '/api/references/' . $ref->id . '/image',
@@ -805,7 +914,8 @@ class ReferenceController extends Controller
         }
         $rows = Reference::with('ocrResult')
             ->where('user_id', $request->user()->id)
-            ->where('session_key', $sk)
+            ->forSet($sk)
+            ->orderBy('sheet_no')
             ->orderBy('id')
             ->get();
         if ($rows->isEmpty()) {
@@ -817,52 +927,67 @@ class ReferenceController extends Controller
                 'image_url'  => '/api/references/' . $r->id . '/image',
             ]);
         })->all();
-        // Depan dulu: front, single, back — agar Check konsisten.
+        // Depan dulu: front, single, back — agar Check konsisten (diurutkan per sheet_no).
         usort($items, function ($a, $b) {
+            $sa = (int) ($a['sheet_no'] ?? 1);
+            $sb = (int) ($b['sheet_no'] ?? 1);
+            if ($sa !== $sb) {
+                return $sa <=> $sb;
+            }
             $order = ['front' => 0, 'single' => 1, 'back' => 2];
             return ($order[$a['side'] ?? 'single'] ?? 1) <=> ($order[$b['side'] ?? 'single'] ?? 1);
         });
+        $sheets = $this->buildSheetsPayload($rows);
+        $first = $rows->first();
+        $sheetCount = max(
+            (int) ($first->sheet_count ?? 1),
+            count($sheets)
+        );
         return response()->json([
             'success' => true,
             'data' => [
-                'session_key' => $sk,
-                'count' => count($items),
-                'items' => $items,
-                'front' => collect($items)->firstWhere('side', 'front') ?? $items[0],
-                'back' => collect($items)->firstWhere('side', 'back'),
+                'session_key'      => $sk,
+                'template_set_key' => $first->template_set_key,
+                'sheet_count'      => $sheetCount,
+                'sheets'           => $sheets,
+                'count'            => count($items),
+                'items'            => $items,
+                'front'            => collect($items)->firstWhere('side', 'front') ?? $items[0],
+                'back'             => collect($items)->firstWhere('side', 'back'),
             ],
         ], 200);
     }
 
     /**
-     * Aktifkan 1 sesi acuan (1-4 baris) milik user; baris lain dinonaktifkan atomik.
-     * POST /api/references/activate  {ids: [int]} | {session_key: string}
-     * - ids: legacy (tombol Gunakan) — bila ids dalam 1 sesi, seluruh sesi diaktifkan
-     *   (front1+front2+back1+back2), bukan hanya id yang dikirim. Bila lintas sesi -> 422.
-     * - session_key: cara baru yang disarankan (1 sesi = 1 card).
+     * Aktifkan 1 sesi/set acuan milik user; baris lain dinonaktifkan atomik.
+     * POST /api/references/activate  {ids: [int]} | {session_key: string} | {template_set_key: string}
      */
     public function activate(Request $request)
     {
         $validated = $request->validate([
-            'ids'         => 'sometimes|required|array|min:1|max:4',
-            'ids.*'       => 'required|integer|min:1|distinct',
-            'session_key' => 'sometimes|required|string|max:64|regex:/^[A-Za-z0-9\-_]+$/',
+            'ids'              => 'sometimes|required|array|min:1|max:16',
+            'ids.*'            => 'required|integer|min:1|distinct',
+            'session_key'      => 'sometimes|required|string|max:64|regex:/^[A-Za-z0-9\-_]+$/',
+            'template_set_key' => 'sometimes|required|string|max:64|regex:/^[A-Za-z0-9\-_]+$/',
         ]);
 
         $uid = $request->user()->id;
 
-        if (!empty($validated['session_key']) && empty($validated['ids'])) {
-            $sessionKey = substr(trim($validated['session_key']), 0, 64);
-            $exists = Reference::where('user_id', $uid)->where('session_key', $sessionKey)->exists();
+        $keyInput = !empty($validated['template_set_key'])
+            ? $validated['template_set_key']
+            : ($validated['session_key'] ?? null);
+
+        if (!empty($keyInput) && empty($validated['ids'])) {
+            $sessionKey = substr(trim($keyInput), 0, 64);
+            $exists = Reference::where('user_id', $uid)->forSet($sessionKey)->exists();
             if (!$exists) {
-                // Fallback: sesi lama yang belum backfill (session_key='') — coba derivasi via filename.
                 return response()->json([
                     'success' => false,
                     'message' => 'Reference tidak ditemukan',
                 ], 404);
             }
             $activeIds = $this->activateSession($uid, $sessionKey);
-            Log::info('[REF] activate ok (by session)', ['user_id' => $uid, 'session_key' => $sessionKey, 'active_ids' => $activeIds]);
+            Log::info('[REF] activate ok (by session/set)', ['user_id' => $uid, 'key' => $sessionKey, 'active_ids' => $activeIds]);
             return response()->json([
                 'success' => true,
                 'message' => 'Reference acuan diaktifkan.',
@@ -873,13 +998,13 @@ class ReferenceController extends Controller
         if (empty($validated['ids'])) {
             return response()->json([
                 'success' => false,
-                'message' => 'ids atau session_key wajib diisi',
+                'message' => 'ids, session_key, atau template_set_key wajib diisi',
             ], 422);
         }
 
         $ids = array_values(array_unique(array_map('intval', $validated['ids'])));
 
-        $rows = Reference::where('user_id', $uid)->whereIn('id', $ids)->get(['id', 'session_key', 'filename']);
+        $rows = Reference::where('user_id', $uid)->whereIn('id', $ids)->get(['id', 'session_key', 'template_set_key', 'filename']);
         if (count($rows) !== count($ids)) {
             return response()->json([
                 'success' => false,
@@ -888,9 +1013,9 @@ class ReferenceController extends Controller
         }
 
         // Normalisasi sesi kosong (baris pra-migrasi): derivasi dari filename lalu simpan.
-        $sessions = [];
+        $setKeys = [];
         foreach ($rows as $r) {
-            $sk = trim((string) $r->session_key);
+            $sk = trim((string) ($r->template_set_key ?: $r->session_key));
             if ($sk === '') {
                 try {
                     [$derived,] = $this->parseSideAndSession((string) $r->filename, (int) $r->id);
@@ -901,17 +1026,17 @@ class ReferenceController extends Controller
                     $sk = 'single-' . $r->id;
                 }
             }
-            $sessions[$sk] = true;
+            $setKeys[$sk] = true;
         }
-        if (count($sessions) !== 1) {
+        if (count($setKeys) !== 1) {
             return response()->json([
                 'success' => false,
-                'message' => 'ids harus dalam 1 sesi yang sama. Pilih 1 card sesi.',
+                'message' => 'ids harus dalam 1 sesi/set yang sama. Pilih 1 card sesi.',
             ], 422);
         }
-        $sessionKey = array_keys($sessions)[0];
+        $sessionKey = array_keys($setKeys)[0];
 
-        // Aktifkan SELURUH sesi (termasuk saudara yang tak dikirim) agar front+back selalu kompak.
+        // Aktifkan SELURUH set/sesi agar semua lembar + front+back selalu kompak.
         $activeIds = $this->activateSession($uid, $sessionKey);
         Log::info('[REF] activate ok', ['user_id' => $uid, 'session_key' => $sessionKey, 'active_ids' => $activeIds, 'requested_ids' => $ids]);
 
@@ -925,20 +1050,19 @@ class ReferenceController extends Controller
     /**
      * Get latest reference milik user — fallback untuk /check tanpa ?ref.
      * Urutan aktif-dulu: acuan aktif selalu menang atas baris terbaru.
-     * GET /api/references/latest?session_key=xxx (opsional: resolve 1 sesi eksplisit)
-     * Response selalu sertakan pair (saudara 1 sesi) + session_key agar
-     * Check Label tak perlu 2x fetch (?ref= & ?ref_back=).
+     * GET /api/references/latest?session_key=xxx (atau template_set_key=xxx)
      */
     public function latest(Request $request)
     {
         $uid = $request->user()->id;
-        $sessionKey = substr(trim((string) $request->query('session_key', '')), 0, 64);
+        $sessionKey = substr(trim((string) ($request->query('template_set_key', '') ?: $request->query('session_key', ''))), 0, 64);
 
         if ($sessionKey !== '') {
             $ref = Reference::with('ocrResult')
                 ->where('user_id', $uid)
-                ->where('session_key', $sessionKey)
+                ->forSet($sessionKey)
                 ->orderByDesc('active')
+                ->orderBy('sheet_no')
                 ->latest()
                 ->first();
             if (!$ref) {
@@ -956,6 +1080,7 @@ class ReferenceController extends Controller
             return Reference::with('ocrResult')
                 ->where('user_id', $uid)
                 ->orderByDesc('active')
+                ->orderBy('sheet_no')
                 ->latest()
                 ->first();
         });
@@ -978,13 +1103,15 @@ class ReferenceController extends Controller
             'ocr_result' => $ref->ocrResult ? $ref->ocrResult->toArray() : null,
             'image_url'  => '/api/references/' . $ref->id . '/image',
         ]);
-        // Sertakan pasangan 1 sesi (front<->back) agar Check render 2 sisi sekaligus.
+        // Sertakan pasangan 1 sesi/lembar (pair) + seluruh lembar dalam set (sheets).
         try {
             $sk = trim((string) ($ref->session_key ?? ''));
+            $refSheetNo = (int) ($ref->sheet_no ?? 1);
             if ($sk !== '') {
                 $siblings = Reference::with('ocrResult')
                     ->where('user_id', $ref->user_id)
                     ->where('session_key', $sk)
+                    ->where('sheet_no', $refSheetNo)
                     ->where('id', '!=', $ref->id)
                     ->get();
                 $pair = $siblings->map(function ($s) {
@@ -998,13 +1125,67 @@ class ReferenceController extends Controller
             } else {
                 $data['pair'] = [];
             }
+
+            $setKey = $ref->effectiveSetKey();
+            if ($setKey !== '') {
+                $allSetRows = Reference::with('ocrResult')
+                    ->where('user_id', $ref->user_id)
+                    ->forSet($setKey)
+                    ->orderBy('sheet_no')
+                    ->orderBy('id')
+                    ->get();
+                $sheets = $this->buildSheetsPayload($allSetRows);
+                $data['sheets'] = $sheets;
+                $data['sheet_count'] = max((int) ($ref->sheet_count ?? 1), count($sheets));
+                $data['template_set_key'] = $ref->template_set_key;
+            } else {
+                $data['sheets'] = [];
+                $data['sheet_count'] = (int) ($ref->sheet_count ?? 1);
+            }
         } catch (\Exception $e) {
             $data['pair'] = [];
+            $data['sheets'] = [];
         }
         return response()->json([
             'success' => true,
             'data'    => $data,
         ], 200);
+    }
+
+    /**
+     * Kelompokkan baris Reference menjadi array lembar terstruktur per sheet_no (1..N).
+     */
+    private function buildSheetsPayload($rows): array
+    {
+        $grouped = [];
+        foreach ($rows as $r) {
+            $sNo = max(1, (int) ($r->sheet_no ?? 1));
+            $item = array_merge($r->toArray(), [
+                'ocr_result' => $r->ocrResult ? $r->ocrResult->toArray() : null,
+                'image_url'  => '/api/references/' . $r->id . '/image',
+            ]);
+            $grouped[$sNo][] = $item;
+        }
+        ksort($grouped);
+
+        $sheets = [];
+        foreach ($grouped as $sNo => $items) {
+            usort($items, function ($a, $b) {
+                $order = ['front' => 0, 'single' => 1, 'back' => 2];
+                return ($order[$a['side'] ?? 'single'] ?? 1) <=> ($order[$b['side'] ?? 'single'] ?? 1);
+            });
+            $frontItem = collect($items)->firstWhere('side', 'front') ?? $items[0];
+            $backItem = collect($items)->firstWhere('side', 'back');
+            $sheets[] = [
+                'sheet_no'     => $sNo,
+                'session_key'  => $frontItem['session_key'] ?? ($items[0]['session_key'] ?? ''),
+                'reference_id' => $frontItem['id'],
+                'front'        => $frontItem,
+                'back'         => $backItem,
+                'items'        => $items,
+            ];
+        }
+        return $sheets;
     }
 
     /**
@@ -1467,18 +1648,21 @@ class ReferenceController extends Controller
             return response()->json(['success' => false, 'message' => 'Session tidak valid'], 422);
         }
         $uid = (int) $request->user()->id;
-        $rowsQuery = Reference::where('session_key', $sk);
+        $rowsQuery = Reference::forSet($sk);
         if (!$request->user()->isAdmin()) {
             $rowsQuery->where('user_id', $uid);
         }
         $rows = $rowsQuery->get();
         if ($rows->isEmpty()) {
-            return response()->json(['success' => false, 'message' => 'Reference tidak ditemukan'], 404);
+            return response()->json([
+                'success' => false,
+                'message' => 'Reference tidak ditemukan',
+            ], 404);
         }
 
         $hasActive = $rows->contains(function ($r) { return (bool) $r->active; });
         if ($hasActive) {
-            $hasOther = Reference::where('user_id', $uid)->where('session_key', '!=', $sk)->exists();
+            $hasOther = Reference::where('user_id', $uid)->whereNotIn('id', $rows->pluck('id')->all())->exists();
             if ($hasOther) {
                 return response()->json([
                     'success' => false,

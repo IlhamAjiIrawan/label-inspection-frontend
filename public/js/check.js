@@ -49,6 +49,19 @@
     var checkSplitBack1 = null, checkSplitBack2 = null;
     var checkSplitBusyFront = false, checkSplitBusyBack = false;
 
+    // ===== Multi-Sheet Set State (1..4 lembar per template, 1 sesi/sheet diikat oleh set_code) =====
+    var CHECK_SET_STATE_KEY = 'check_active_set_state';
+    var checkRefSet = {};           // sheet_no (1..N) -> { sheet_no, session_key, front, back, items, primaryFront, primaryBack }
+    var checkSheetCount = 1;        // 1..4
+    var checkCurrentSheet = 1;      // 1..checkSheetCount
+    var checkTemplateSetKey = null; // template_set_key atau session_key milik reference set
+    var checkSetCode = null;        // CHKSET-... dibuat 1x per pemeriksaan baju multi-lembar
+    var checkSheetResults = {};     // sheet_no -> { sheet_no, session_id, batch_code, verdict, passed_slots, failed_slots, skipped_slots, pending_slots, captures, thumbUrls }
+    var checkSheetDrafts = {};      // sheet_no -> snapshot draft scan bila berpindah lembar sebelum Process
+    var checkLastSessionData = null;
+    var checkPreviewRefSheet = 1;
+    var checkPreviewObjectUrls = [];
+
     function getRefIdFromUrl() {
         try {
             var u = new URL(window.location.href);
@@ -78,6 +91,44 @@
 
     function fetchSession(sessionKey, token) {
         return fetch('/api/references/session/' + encodeURIComponent(sessionKey), {
+            headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' }
+        }).then(function (res) {
+            if (res.status === 401) throw new Error('UNAUTHORIZED');
+            if (!res.ok) throw new Error('NOT_FOUND');
+            return res.json();
+        }).then(function (j) { return j.data; });
+    }
+
+    function getSetKeyFromUrl() {
+        try {
+            var u = new URL(window.location.href);
+            var v = u.searchParams.get('set');
+            if (v && /^[A-Za-z0-9\-_]{1,64}$/.test(v)) return v;
+            return null;
+        } catch (e) { return null; }
+    }
+
+    function getSetCodeFromUrl() {
+        try {
+            var u = new URL(window.location.href);
+            var v = u.searchParams.get('set_code');
+            if (v && /^[A-Za-z0-9\-_]{1,64}$/.test(v)) return v;
+            return null;
+        } catch (e) { return null; }
+    }
+
+    function fetchLatestBySet(setKey, token) {
+        return fetch('/api/references/latest?template_set_key=' + encodeURIComponent(setKey), {
+            headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' }
+        }).then(function (res) {
+            if (res.status === 401) throw new Error('UNAUTHORIZED');
+            if (!res.ok) throw new Error('NOT_FOUND');
+            return res.json();
+        }).then(function (j) { return j.data; });
+    }
+
+    function fetchCheckSet(setCode, token) {
+        return fetch('/api/check/sets/' + encodeURIComponent(setCode), {
             headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' }
         }).then(function (res) {
             if (res.status === 401) throw new Error('UNAUTHORIZED');
@@ -454,7 +505,8 @@
         checkRefIdBack = b1r.id;
         try { sessionStorage.setItem('last_reference_id_back', String(b1r.id)); } catch (e) {}
         var sub = document.getElementById('check-notif-subtitle');
-        if (sub) sub.textContent = (displayFront.template_id || '-') + ' -- ' + getRefDisplayName(displayFront) + ' · 2 sisi';
+        var sheetSuffix = checkSheetCount > 1 ? (' · ' + checkSheetCount + ' Lembar (Aktif: Lembar ' + checkCurrentSheet + ')') : '';
+        if (sub) sub.textContent = (displayFront.template_id || '-') + ' -- ' + getRefDisplayName(displayFront) + ' · 2 sisi' + sheetSuffix;
         if (fileBackMeta) fileBackMeta.textContent = b1r.filename || '-';
         if (capBack) {
             capBack.textContent = b1r.filename || '-';
@@ -509,7 +561,8 @@
 
         // Notification subtitle: Template (ringkas, bukan DL) — pakai nama label custom bila ada
         var sub = document.getElementById('check-notif-subtitle');
-        if (sub) sub.textContent = (data.template_id || '-') + ' -- ' + getRefDisplayName(data);
+        var multiTxt = checkSheetCount > 1 ? (' · ' + checkSheetCount + ' Lembar (Lembar ' + checkCurrentSheet + ')') : '';
+        if (sub) sub.textContent = (data.template_id || '-') + ' -- ' + getRefDisplayName(data) + multiTxt;
 
         // Dot status
         var dot = document.getElementById('check-notif-dot');
@@ -522,8 +575,11 @@
         // Tandai acuan aktif (flag active dari API) pada badge yang sudah ada
         var aktifBadge = document.getElementById('check-ref-badge');
         if (aktifBadge) {
-            if (data.active) {
-                aktifBadge.textContent = 'Aktif';
+            if (data.active || checkSheetCount > 1) {
+                var badgeParts = [];
+                if (data.active) badgeParts.push('Aktif');
+                if (checkSheetCount > 1) badgeParts.push(checkSheetCount + ' Lembar');
+                aktifBadge.textContent = badgeParts.join(' · ');
                 aktifBadge.className = 'px-3 py-1 rounded-full bg-white border border-emerald-300 text-xs font-semibold text-[#212529]';
                 aktifBadge.classList.remove('hidden');
             } else {
@@ -553,9 +609,831 @@
         var cmW = (data.template_height || 0) * 2 / 10;
         var cmH = (data.template_width || 0) / 10;
         var guideBadge = document.getElementById('check-guide-size-badge');
-        if (guideBadge) guideBadge.textContent = (data.template_id || '-') + ' \u00b7 ' + cmW + ' \u00d7 ' + cmH + ' cm \u00b7 FRONT';
+        var sheetPrefix = checkSheetCount > 1 ? ('Lembar ' + checkCurrentSheet + '/' + checkSheetCount + ' \u00b7 ') : '';
+        if (guideBadge) guideBadge.textContent = sheetPrefix + (data.template_id || '-') + ' \u00b7 ' + cmW + ' \u00d7 ' + cmH + ' cm \u00b7 FRONT';
 
         console.log('[CHECK] ref loaded:', data.id, (data.template_id || '-') + ' ' + (data.filename || ''));
+    }
+
+    function checkEnsureSetCode() {
+        if (checkSheetCount <= 1) return null;
+        if (!checkSetCode) {
+            try { checkSetCode = 'CHKSET-' + checkBuildBatchCode(new Date()).replace(/^CHK-/, ''); }
+            catch (e) { checkSetCode = 'CHKSET-' + Date.now(); }
+        }
+        return checkSetCode;
+    }
+
+    function checkPersistSetState() {
+        if (checkSheetCount <= 1 || !checkSetCode) return;
+        try {
+            sessionStorage.setItem('last_check_set_code', String(checkSetCode));
+            localStorage.setItem(CHECK_SET_STATE_KEY, JSON.stringify({
+                setCode: checkSetCode,
+                templateSetKey: checkTemplateSetKey || '',
+                sheetCount: checkSheetCount,
+                currentSheet: checkCurrentSheet,
+                updatedAt: Date.now()
+            }));
+        } catch (e) {}
+    }
+
+    function checkClearPersistedSetState() {
+        try { sessionStorage.removeItem('last_check_set_code'); } catch (e) {}
+        try { localStorage.removeItem(CHECK_SET_STATE_KEY); } catch (e) {}
+    }
+
+    function checkBuildEntryFromRef(frontData, explicitBack) {
+        if (!frontData) return null;
+        var slots = null;
+        try { slots = pickSlotsFromPayload(frontData, explicitBack ? explicitBack.id : null); } catch (e) { slots = null; }
+        var f1 = (slots && slots.f1) || frontData;
+        var b1 = explicitBack || (slots && slots.b1) || null;
+        return {
+            sheet_no: Math.max(1, parseInt(frontData.sheet_no, 10) || 1),
+            session_key: frontData.session_key || '',
+            front: frontData,
+            back: b1,
+            primaryFront: f1,
+            primaryBack: b1
+        };
+    }
+
+    function checkInitRefSet(frontData, explicitBack) {
+        checkRefSet = {};
+        if (!frontData) {
+            checkSheetCount = 1;
+            checkCurrentSheet = 1;
+            checkTemplateSetKey = null;
+            return;
+        }
+        var sheetsArr = Array.isArray(frontData.sheets) ? frontData.sheets : [];
+        if (sheetsArr.length > 0) {
+            sheetsArr.forEach(function (sh) {
+                if (!sh || !sh.front) return;
+                var sNo = Math.max(1, parseInt(sh.sheet_no, 10) || 1);
+                var items = Array.isArray(sh.items) ? sh.items : [];
+                var fCopy = {};
+                for (var k in sh.front) {
+                    if (Object.prototype.hasOwnProperty.call(sh.front, k)) fCopy[k] = sh.front[k];
+                }
+                if (!Array.isArray(fCopy.pair) || fCopy.pair.length === 0) {
+                    fCopy.pair = items.filter(function (it) { return it && it.id && String(it.id) !== String(fCopy.id); });
+                }
+                checkRefSet[sNo] = checkBuildEntryFromRef(fCopy, sh.back || null);
+                if (checkRefSet[sNo]) checkRefSet[sNo].sheet_no = sNo;
+            });
+        }
+        var keys = Object.keys(checkRefSet);
+        if (keys.length === 0) {
+            var sNo1 = Math.max(1, parseInt(frontData.sheet_no, 10) || 1);
+            checkRefSet[sNo1] = checkBuildEntryFromRef(frontData, explicitBack || null);
+            keys = [String(sNo1)];
+        }
+        var declared = parseInt(frontData.sheet_count, 10) || keys.length || 1;
+        checkSheetCount = Math.max(1, Math.min(4, Math.max(declared, keys.length)));
+        checkTemplateSetKey = frontData.template_set_key || frontData.session_key || null;
+        if (!checkRefSet[checkCurrentSheet]) checkCurrentSheet = parseInt(keys[0], 10) || 1;
+        checkPreviewRefSheet = checkCurrentSheet;
+        checkApplySheetRef(checkCurrentSheet);
+        checkRenderRefSheetTabs();
+        checkRenderSheetStepper();
+    }
+
+    function checkApplySheetRef(sheetNo) {
+        var sNo = Math.max(1, Math.min(checkSheetCount || 1, parseInt(sheetNo, 10) || 1));
+        var entry = checkRefSet[sNo] || checkRefSet[1];
+        if (!entry || !entry.front) return;
+        checkPreviewRefSheet = sNo;
+        renderRefDual(entry.front, entry.back);
+        if (entry.primaryFront) currentRef = entry.primaryFront;
+        try {
+            if (entry.primaryFront && entry.primaryFront.id) sessionStorage.setItem('last_reference_id', String(entry.primaryFront.id));
+            if (entry.primaryBack && entry.primaryBack.id) sessionStorage.setItem('last_reference_id_back', String(entry.primaryBack.id));
+        } catch (e) {}
+        checkRenderRefSheetTabs();
+    }
+
+    function checkRenderRefSheetTabs() {
+        var wrap = document.getElementById('check-notif-sheet-tabs');
+        if (!wrap) return;
+        if (checkSheetCount <= 1) {
+            wrap.classList.add('hidden');
+            wrap.innerHTML = '';
+            return;
+        }
+        wrap.classList.remove('hidden');
+        wrap.innerHTML = '';
+        for (var s = 1; s <= checkSheetCount; s++) {
+            (function (sheetNo) {
+                var btn = document.createElement('button');
+                btn.type = 'button';
+                var active = (sheetNo === checkPreviewRefSheet);
+                btn.className = active
+                    ? 'px-2.5 py-1 rounded-full text-[11px] font-semibold border bg-[#0284C7] text-white border-[#0284C7] cursor-pointer'
+                    : 'px-2.5 py-1 rounded-full text-[11px] font-semibold border border-[#6C757D]/30 bg-white text-[#212529] hover:bg-[#E9ECEF] cursor-pointer';
+                btn.textContent = 'Acuan Lembar ' + sheetNo + (sheetNo === checkCurrentSheet ? ' (Aktif)' : '');
+                btn.addEventListener('click', function (e) {
+                    e.stopPropagation();
+                    var entry = checkRefSet[sheetNo];
+                    if (!entry || !entry.front) return;
+                    var prevCurrent = currentRef;
+                    checkPreviewRefSheet = sheetNo;
+                    renderRefDual(entry.front, entry.back);
+                    // Jangan ganti currentRef pemeriksaan aktif saat sekadar melihat preview acuan di dropdown.
+                    if (sheetNo !== checkCurrentSheet && prevCurrent) currentRef = prevCurrent;
+                    checkRenderRefSheetTabs();
+                });
+                wrap.appendChild(btn);
+            })(s);
+        }
+    }
+
+    function checkRenderSheetStepper() {
+        var wrap = document.getElementById('check-sheet-stepper-wrap');
+        var stepper = document.getElementById('check-sheet-stepper');
+        var label = document.getElementById('check-sheet-progress-label');
+        var codeBadge = document.getElementById('check-set-code-badge');
+        if (!wrap || !stepper) return;
+        if (checkSheetCount <= 1) {
+            wrap.classList.add('hidden');
+            stepper.innerHTML = '';
+            return;
+        }
+        wrap.classList.remove('hidden');
+        if (label) label.textContent = 'Lembar ' + checkCurrentSheet + ' dari ' + checkSheetCount;
+        if (codeBadge) {
+            if (checkSetCode) {
+                codeBadge.textContent = 'Set: ' + checkSetCode;
+                codeBadge.classList.remove('hidden');
+            } else {
+                codeBadge.textContent = 'Set baru (siap scan)';
+                codeBadge.classList.remove('hidden');
+            }
+        }
+        stepper.innerHTML = '';
+        for (var s = 1; s <= checkSheetCount; s++) {
+            (function (sheetNo) {
+                var res = checkSheetResults[sheetNo] || null;
+                var draft = checkSheetDrafts[sheetNo] || null;
+                var verdict = res && res.verdict ? String(res.verdict).toUpperCase() : '';
+                var btn = document.createElement('button');
+                btn.type = 'button';
+                var base = 'px-3 py-1 rounded-full border text-xs font-semibold transition cursor-pointer ';
+                if (sheetNo === checkCurrentSheet) {
+                    if (verdict === 'FAIL') btn.className = base + 'bg-[#E04438] text-white border-[#E04438] ring-2 ring-[#E04438]/30';
+                    else if (verdict === 'PASS') btn.className = base + 'bg-emerald-600 text-white border-emerald-600 ring-2 ring-emerald-500/30';
+                    else btn.className = base + 'bg-[#0284C7] text-white border-[#0284C7]';
+                } else if (verdict === 'PASS') {
+                    btn.className = base + 'bg-white text-emerald-700 border-emerald-400 hover:bg-emerald-50';
+                } else if (verdict === 'FAIL') {
+                    btn.className = base + 'bg-[#E04438]/10 text-[#E04438] border-[#E04438]/40 hover:bg-[#E04438]/20';
+                } else if (draft && (draft.frontCapture || draft.backCapture)) {
+                    btn.className = base + 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100';
+                } else {
+                    btn.className = base + 'bg-white text-[#6C757D] border-[#6C757D]/30 hover:bg-[#F8F9FA]';
+                }
+                var suffix = verdict === 'PASS' ? ' ✓ PASS' : (verdict === 'FAIL' ? ' ✗ FAIL' : '');
+                btn.textContent = 'Lembar ' + sheetNo + suffix;
+                btn.addEventListener('click', function () {
+                    if (res && res.session_id) {
+                        checkOpenSheetPreviewResult(sheetNo);
+                    } else {
+                        checkSwitchSheet(sheetNo, { startScan: true });
+                    }
+                });
+                stepper.appendChild(btn);
+            })(s);
+        }
+    }
+
+    function checkComputeSheetVerdict(caps) {
+        var pass = 0, fail = 0, skip = 0, pending = 0;
+        (caps || []).forEach(function (c) {
+            var s = (c && c.similarity) || null;
+            var v = s && s.verdict ? String(s.verdict).toUpperCase() : null;
+            if (!v && c && c.compare_verdict) v = String(c.compare_verdict).toUpperCase();
+            if (!v && c && c.is_match !== undefined && c.is_match !== null) v = c.is_match ? 'PASS' : 'FAIL';
+            if (v === 'PASS') pass++;
+            else if (v === 'FAIL') fail++;
+            else if (v === 'SKIP') skip++;
+            else pending++;
+        });
+        var verdict = 'PENDING';
+        if (fail > 0) verdict = 'FAIL';
+        else if ((caps || []).length > 0 && pending === 0) verdict = 'PASS';
+        return { verdict: verdict, passed: pass, failed: fail, skipped: skip, pending: pending };
+    }
+
+    function checkUpdateSheetActionsInPreview(sheetVerdict) {
+        var box = document.getElementById('check-sheet-actions');
+        var noteEl = document.getElementById('check-sheet-verdict-note');
+        var retakeBtn = document.getElementById('check-sheet-retake-btn');
+        var nextBtn = document.getElementById('check-next-sheet-btn');
+        var nextTxt = document.getElementById('check-next-sheet-text');
+        var sumBtn = document.getElementById('check-show-summary-btn');
+        if (!box) return;
+        if (checkSheetCount <= 1) {
+            box.classList.add('hidden');
+            return;
+        }
+        box.classList.remove('hidden');
+        if (retakeBtn) retakeBtn.disabled = false;
+        if (noteEl) {
+            if (sheetVerdict === 'PASS') {
+                noteEl.className = 'rounded-xl border px-3.5 py-2.5 text-xs font-medium bg-emerald-50 border-emerald-200 text-emerald-800';
+                noteEl.textContent = 'Lembar ' + checkCurrentSheet + ' PASS. Lanjutkan ke lembar berikutnya atau lihat ringkasan set.';
+                noteEl.classList.remove('hidden');
+            } else if (sheetVerdict === 'FAIL') {
+                noteEl.className = 'rounded-xl border px-3.5 py-2.5 text-xs font-medium bg-[#E04438]/10 border-[#E04438]/30 text-[#E04438]';
+                noteEl.textContent = 'Lembar ' + checkCurrentSheet + ' berstatus FAIL. Anda boleh Retake Lembar Ini atau Lanjut ke lembar berikutnya (verdict akhir set tetap mencatat FAIL kecuali di-retake).';
+                noteEl.classList.remove('hidden');
+            } else {
+                noteEl.className = 'rounded-xl border px-3.5 py-2.5 text-xs font-medium bg-white border-[#6C757D]/20 text-[#6C757D]';
+                noteEl.textContent = 'Lembar ' + checkCurrentSheet + ' dari ' + checkSheetCount + ' — tunggu proses selesai untuk melanjutkan.';
+                noteEl.classList.remove('hidden');
+            }
+        }
+        var nextSheet = null;
+        for (var s = checkCurrentSheet + 1; s <= checkSheetCount; s++) {
+            nextSheet = s; break;
+        }
+        if (!nextSheet) {
+            for (var s2 = 1; s2 <= checkSheetCount; s2++) {
+                if (s2 !== checkCurrentSheet && !checkSheetResults[s2]) { nextSheet = s2; break; }
+            }
+        }
+        if (nextBtn) {
+            if (nextSheet && checkCurrentSheet < checkSheetCount) {
+                nextBtn.classList.remove('hidden');
+                nextBtn.disabled = !(sheetVerdict === 'PASS' || sheetVerdict === 'FAIL');
+                if (nextTxt) nextTxt.textContent = 'Lanjut ke Lembar ' + nextSheet + ' →';
+            } else {
+                nextBtn.classList.add('hidden');
+                nextBtn.disabled = true;
+            }
+        }
+        if (sumBtn) {
+            var completedCount = Object.keys(checkSheetResults).filter(function (k) {
+                var r = checkSheetResults[k];
+                return r && (r.verdict === 'PASS' || r.verdict === 'FAIL');
+            }).length;
+            if (completedCount >= checkSheetCount || (checkCurrentSheet === checkSheetCount && (sheetVerdict === 'PASS' || sheetVerdict === 'FAIL'))) {
+                sumBtn.classList.remove('hidden');
+            } else {
+                sumBtn.classList.add('hidden');
+            }
+        }
+    }
+
+    function checkRenderSetSummaryCard(setData) {
+        var card = document.getElementById('check-set-summary-card');
+        var badge = document.getElementById('check-set-summary-badge');
+        var statsEl = document.getElementById('check-set-summary-stats');
+        var codeEl = document.getElementById('check-set-summary-code');
+        var listEl = document.getElementById('check-set-summary-list');
+        if (!card || checkSheetCount <= 1) return;
+
+        var setVerdict = (setData && setData.set_verdict) || 'PENDING';
+        var completed = (setData && setData.completed_sheets != null) ? setData.completed_sheets : 0;
+        var passed = (setData && setData.passed_sheets != null) ? setData.passed_sheets : 0;
+        var failed = (setData && setData.failed_sheets != null) ? setData.failed_sheets : 0;
+        if (!setData) {
+            for (var s = 1; s <= checkSheetCount; s++) {
+                var r = checkSheetResults[s];
+                if (r && (r.verdict === 'PASS' || r.verdict === 'FAIL')) {
+                    completed++;
+                    if (r.verdict === 'PASS') passed++; else failed++;
+                }
+            }
+            if (completed >= checkSheetCount) setVerdict = failed > 0 ? 'FAIL' : 'PASS';
+        }
+
+        if (badge) {
+            badge.textContent = 'SET ' + setVerdict;
+            if (setVerdict === 'PASS') {
+                badge.className = 'px-3 py-1 rounded-full text-xs font-bold border bg-emerald-600 text-white border-emerald-600';
+            } else if (setVerdict === 'FAIL') {
+                badge.className = 'px-3 py-1 rounded-full text-xs font-bold border bg-[#E04438] text-white border-[#E04438]';
+            } else {
+                badge.className = 'px-3 py-1 rounded-full text-xs font-bold border bg-amber-50 text-amber-800 border-amber-300';
+            }
+        }
+        if (statsEl) {
+            statsEl.textContent = completed + '/' + checkSheetCount + ' Lembar Selesai · ' + passed + ' PASS · ' + failed + ' FAIL';
+        }
+        if (codeEl) {
+            codeEl.textContent = 'Set: ' + ((setData && setData.set_code) || checkSetCode || '-');
+        }
+        if (listEl) {
+            listEl.innerHTML = '';
+            var serverMap = {};
+            if (setData && Array.isArray(setData.sheets)) {
+                setData.sheets.forEach(function (sh) {
+                    if (sh && sh.sheet_no) serverMap[sh.sheet_no] = sh;
+                });
+            }
+            for (var sn = 1; sn <= checkSheetCount; sn++) {
+                (function (sheetNo) {
+                    var sh = serverMap[sheetNo] || checkSheetResults[sheetNo] || null;
+                    var v = sh && sh.verdict ? String(sh.verdict).toUpperCase() : 'BELUM DIPERIKSA';
+                    var rowCard = document.createElement('div');
+                    var borderCls = v === 'PASS' ? 'border-emerald-300 bg-white' : (v === 'FAIL' ? 'border-[#E04438]/40 bg-white' : 'border-[#6C757D]/25 bg-white');
+                    rowCard.className = 'rounded-2xl border p-4 flex flex-col gap-2.5 ' + borderCls;
+
+                    var topRow = document.createElement('div');
+                    topRow.className = 'flex items-center justify-between gap-2';
+                    var title = document.createElement('span');
+                    title.className = 'text-sm font-bold text-[#212529]';
+                    title.textContent = 'Lembar ' + sheetNo;
+                    var vBadge = document.createElement('span');
+                    vBadge.className = v === 'PASS'
+                        ? 'px-2.5 py-0.5 rounded-full text-xs font-bold border bg-emerald-50 text-emerald-700 border-emerald-300'
+                        : (v === 'FAIL'
+                            ? 'px-2.5 py-0.5 rounded-full text-xs font-bold border bg-[#E04438]/10 text-[#E04438] border-[#E04438]/30'
+                            : 'px-2.5 py-0.5 rounded-full text-xs font-semibold border bg-[#E9ECEF] text-[#6C757D] border-[#6C757D]/30');
+                    vBadge.textContent = v;
+                    topRow.appendChild(title);
+                    topRow.appendChild(vBadge);
+                    rowCard.appendChild(topRow);
+
+                    var meta = document.createElement('p');
+                    meta.className = 'text-xs text-[#6C757D]';
+                    if (sh) {
+                        var pCnt = sh.passed_slots != null ? sh.passed_slots : 0;
+                        var fCnt = sh.failed_slots != null ? sh.failed_slots : 0;
+                        meta.textContent = 'PASS ' + pCnt + ' · FAIL ' + fCnt + (sh.batch_code ? ' · ' + sh.batch_code : '');
+                    } else {
+                        meta.textContent = 'Belum discan';
+                    }
+                    rowCard.appendChild(meta);
+
+                    var btnRow = document.createElement('div');
+                    btnRow.className = 'flex items-center gap-2 flex-wrap mt-auto pt-1';
+                    if (sh && sh.session_id) {
+                        var detailBtn = document.createElement('button');
+                        detailBtn.type = 'button';
+                        detailBtn.className = 'px-3 py-1.5 rounded-xl border border-[#6C757D]/30 text-xs font-semibold text-[#212529] hover:bg-[#E9ECEF] transition cursor-pointer';
+                        detailBtn.textContent = 'Lihat Hasil';
+                        detailBtn.addEventListener('click', function () {
+                            checkOpenSheetPreviewResult(sheetNo);
+                        });
+                        btnRow.appendChild(detailBtn);
+                    }
+                    var retakeBtn = document.createElement('button');
+                    retakeBtn.type = 'button';
+                    retakeBtn.className = v === 'FAIL'
+                        ? 'px-3 py-1.5 rounded-xl bg-[#E04438] text-white text-xs font-semibold hover:bg-red-700 transition cursor-pointer'
+                        : 'px-3 py-1.5 rounded-xl border border-[#6C757D]/30 text-xs font-semibold text-[#212529] hover:bg-[#E9ECEF] transition cursor-pointer';
+                    retakeBtn.textContent = sh ? ('Retake Lembar ' + sheetNo) : ('Scan Lembar ' + sheetNo);
+                    retakeBtn.addEventListener('click', function () {
+                        checkRetakeSheet(sheetNo);
+                    });
+                    btnRow.appendChild(retakeBtn);
+                    rowCard.appendChild(btnRow);
+
+                    listEl.appendChild(rowCard);
+                })(sn);
+            }
+        }
+        card.classList.remove('hidden');
+    }
+
+    function checkSyncSetSummary() {
+        if (checkSheetCount <= 1 || !checkSetCode) return Promise.resolve(null);
+        var token = checkGetToken();
+        if (!token) return Promise.resolve(null);
+        return fetchCheckSet(checkSetCode, token).then(function (data) {
+            if (!data) return null;
+            if (Array.isArray(data.sheets)) {
+                data.sheets.forEach(function (sh) {
+                    if (!sh || !sh.sheet_no) return;
+                    var prev = checkSheetResults[sh.sheet_no] || {};
+                    checkSheetResults[sh.sheet_no] = {
+                        sheet_no: sh.sheet_no,
+                        session_id: sh.session_id,
+                        batch_code: sh.batch_code,
+                        verdict: sh.verdict,
+                        passed_slots: sh.passed_slots,
+                        failed_slots: sh.failed_slots,
+                        skipped_slots: sh.skipped_slots,
+                        pending_slots: sh.pending_slots,
+                        captures: sh.captures || prev.captures || [],
+                        thumbUrls: prev.thumbUrls || null
+                    };
+                });
+            }
+            checkRenderSheetStepper();
+            var cur = checkSheetResults[checkCurrentSheet];
+            checkUpdateSheetActionsInPreview(cur ? cur.verdict : null);
+            if (data.completed_sheets >= checkSheetCount || data.set_status === 'completed') {
+                checkRenderSetSummaryCard(data);
+            }
+            return data;
+        }).catch(function () { return null; });
+    }
+
+    function checkOnSheetProcessComplete(caps, session) {
+        if (checkSheetCount <= 1) return;
+        var calc = checkComputeSheetVerdict(caps);
+        var sessId = (session && session.id) || checkLastSessionId || null;
+        var bCode = (session && session.batch_code) || '';
+        var thumbUrls = [];
+        var thumbBlobs = [];
+        for (var ti = 1; ti <= 4; ti++) {
+            var imgEl = document.getElementById('check-preview-thumb-' + ti);
+            if (imgEl && imgEl.src && !imgEl.classList.contains('hidden')) thumbUrls[ti] = imgEl.src;
+        }
+        try {
+            thumbBlobs[1] = (checkGetSplit('front', 1) || {}).blob || null;
+            thumbBlobs[2] = (checkGetSplit('front', 2) || {}).blob || null;
+            thumbBlobs[3] = (checkGetSplit('back', 1) || {}).blob || null;
+            thumbBlobs[4] = (checkGetSplit('back', 2) || {}).blob || null;
+        } catch (e) {}
+        checkSheetResults[checkCurrentSheet] = {
+            sheet_no: checkCurrentSheet,
+            session_id: sessId,
+            batch_code: bCode,
+            verdict: calc.verdict,
+            passed_slots: calc.passed,
+            failed_slots: calc.failed,
+            skipped_slots: calc.skipped,
+            pending_slots: calc.pending,
+            captures: caps || [],
+            thumbUrls: thumbUrls,
+            thumbBlobs: thumbBlobs
+        };
+        checkPersistSetState();
+        checkRenderSheetStepper();
+        checkUpdateSheetActionsInPreview(calc.verdict);
+        checkSyncSetSummary();
+    }
+
+    function checkRevokePreviewUrls() {
+        while (checkPreviewObjectUrls.length) {
+            var u = checkPreviewObjectUrls.pop();
+            if (u) { try { URL.revokeObjectURL(u); } catch (e) {} }
+        }
+    }
+
+    function checkRevokeDraft(draft) {
+        if (!draft) return;
+        [draft.frontCapture, draft.backCapture, draft.splitFront1, draft.splitFront2, draft.splitBack1, draft.splitBack2].forEach(function (c) {
+            if (c && c.url) { try { URL.revokeObjectURL(c.url); } catch (e) {} }
+        });
+    }
+
+    function checkRevokeAllSheetDrafts() {
+        Object.keys(checkSheetDrafts).forEach(function (k) {
+            checkRevokeDraft(checkSheetDrafts[k]);
+        });
+        checkSheetDrafts = {};
+    }
+
+    function checkSaveSheetDraft(sheetNo) {
+        if (!sheetNo || checkSheetCount <= 1) return;
+        checkSheetDrafts[sheetNo] = {
+            scanStage: checkScanStage,
+            frontCapture: checkFrontCapture,
+            backCapture: checkBackCapture,
+            baseFront: checkBaseFront,
+            degFront: checkDegFront,
+            baseBack: checkBaseBack,
+            degBack: checkDegBack,
+            splitFront1: checkSplitFront1,
+            splitFront2: checkSplitFront2,
+            splitBack1: checkSplitBack1,
+            splitBack2: checkSplitBack2,
+            splitTexts: {
+                front: { 1: checkSplitTexts.front[1] || '', 2: checkSplitTexts.front[2] || '' },
+                back: { 1: checkSplitTexts.back[1] || '', 2: checkSplitTexts.back[2] || '' }
+            },
+            splitNavDone: {
+                front: { 1: !!(checkSplitNavDone.front && checkSplitNavDone.front[1]), 2: !!(checkSplitNavDone.front && checkSplitNavDone.front[2]) },
+                back: { 1: !!(checkSplitNavDone.back && checkSplitNavDone.back[1]), 2: !!(checkSplitNavDone.back && checkSplitNavDone.back[2]) }
+            },
+            splitSessionCode: checkSplitSessionCode,
+            lastSessionId: checkLastSessionId
+        };
+    }
+
+    function checkRestoreSheetDraft(sheetNo) {
+        var draft = checkSheetDrafts[sheetNo];
+        if (!draft) return false;
+        delete checkSheetDrafts[sheetNo];
+        checkFrontCapture = draft.frontCapture || null;
+        checkBackCapture = draft.backCapture || null;
+        checkBaseFront = draft.baseFront || null;
+        checkDegFront = draft.degFront || 0;
+        checkBaseBack = draft.baseBack || null;
+        checkDegBack = draft.degBack || 0;
+        checkSplitFront1 = draft.splitFront1 || null;
+        checkSplitFront2 = draft.splitFront2 || null;
+        checkSplitBack1 = draft.splitBack1 || null;
+        checkSplitBack2 = draft.splitBack2 || null;
+        checkSplitSessionCode = draft.splitSessionCode || null;
+        checkLastSessionId = draft.lastSessionId || null;
+        if (draft.splitTexts) {
+            checkSplitTexts.front[1] = (draft.splitTexts.front && draft.splitTexts.front[1]) || '';
+            checkSplitTexts.front[2] = (draft.splitTexts.front && draft.splitTexts.front[2]) || '';
+            checkSplitTexts.back[1] = (draft.splitTexts.back && draft.splitTexts.back[1]) || '';
+            checkSplitTexts.back[2] = (draft.splitTexts.back && draft.splitTexts.back[2]) || '';
+        }
+        if (draft.splitNavDone) {
+            checkSplitNavDone.front[1] = !!(draft.splitNavDone.front && draft.splitNavDone.front[1]);
+            checkSplitNavDone.front[2] = !!(draft.splitNavDone.front && draft.splitNavDone.front[2]);
+            checkSplitNavDone.back[1] = !!(draft.splitNavDone.back && draft.splitNavDone.back[1]);
+            checkSplitNavDone.back[2] = !!(draft.splitNavDone.back && draft.splitNavDone.back[2]);
+        }
+        try { checkUpdateRotateUI(); } catch (e) {}
+        if (checkFrontCapture && checkBackCapture) {
+            try {
+                if (checkStream) {
+                    checkStream.getTracks().forEach(function (t) { t.stop(); });
+                    checkStream = null;
+                }
+                if (checkEl.video) checkEl.video.srcObject = null;
+                if (checkEl.cameraCard) checkEl.cameraCard.classList.add('hidden');
+            } catch (e) {}
+            checkDualShowResult();
+            ['front', 'back'].forEach(function (sd) {
+                [1, 2].forEach(function (idx) {
+                    var txt = (checkSplitTexts[sd] && checkSplitTexts[sd][idx]) || '';
+                    if (txt) {
+                        checkSplitSetText(sd, idx, txt);
+                        checkSplitSetBadge(sd, idx, 'success', 'Label ' + idx + ' · success');
+                        checkSplitSetCheck(sd, idx, true);
+                    }
+                });
+            });
+            checkUpdateProcessAllState();
+        } else if (checkFrontCapture) {
+            if (checkEl.cameraCard) checkEl.cameraCard.classList.remove('hidden');
+            checkDualEnterStage2();
+            try { checkStartCamera(); } catch (e) {}
+        } else {
+            if (checkEl.cameraCard) checkEl.cameraCard.classList.remove('hidden');
+            checkDualEnterStage1();
+            try { checkStartCamera(); } catch (e) {}
+        }
+        return true;
+    }
+
+    function checkClearActiveSheetCaptures(revokeUrls) {
+        try { checkAutoClearAll(); } catch (e) {}
+        try { checkAutoFired.toSession2 = false; checkAutoFired.toResult = false; checkAutoFired.toProcess = false; } catch (e) {}
+        if (checkOcrPollTimer) { try { clearInterval(checkOcrPollTimer); } catch (e) {} checkOcrPollTimer = null; }
+        checkOcrLoggedSlots = {};
+        checkOcrVerdictSlots = {};
+        if (revokeUrls) {
+            if (checkFrontCapture && checkFrontCapture.url) { try { URL.revokeObjectURL(checkFrontCapture.url); } catch (e) {} }
+            if (checkBackCapture && checkBackCapture.url) { try { URL.revokeObjectURL(checkBackCapture.url); } catch (e) {} }
+            try { checkClearSplitSide('front'); } catch (e) {}
+            try { checkClearSplitSide('back'); } catch (e) {}
+        } else {
+            checkSplitFront1 = null; checkSplitFront2 = null;
+            checkSplitBack1 = null; checkSplitBack2 = null;
+        }
+        checkFrontCapture = null;
+        checkBackCapture = null;
+        checkBaseFront = null; checkDegFront = 0; checkBusyFront = false;
+        checkBaseBack = null; checkDegBack = 0; checkBusyBack = false;
+        checkSplitSessionCode = null;
+        checkLastSessionId = null;
+        checkLastCaps = [];
+        checkLastSessionData = null;
+        try { checkSplitOcrResetSide('front'); } catch (e) {}
+        try { checkSplitOcrResetSide('back'); } catch (e) {}
+        checkExpectedSlots = null;
+        checkDualAutoProcess = false;
+    }
+
+    function checkSwitchSheet(targetSheet, opts) {
+        opts = opts || {};
+        var target = Math.max(1, Math.min(checkSheetCount || 1, parseInt(targetSheet, 10) || 1));
+        if (checkUploadInProgress || checkGetSplitBusy('front') || checkGetSplitBusy('back')) {
+            checkFeedback('Tunggu proses lembar saat ini selesai sebelum berpindah lembar.', true);
+            return;
+        }
+        if (opts.mode !== 'retake' && checkCurrentSheet !== target && (checkFrontCapture || checkBackCapture)) {
+            checkSaveSheetDraft(checkCurrentSheet);
+        }
+        checkClearActiveSheetCaptures(opts.mode === 'retake');
+        checkCurrentSheet = target;
+        checkApplySheetRef(target);
+        checkPersistSetState();
+
+        var previewCard = document.getElementById('check-preview-card');
+        if (previewCard) previewCard.classList.add('hidden');
+        if (!opts.keepSummary) {
+            var sumCard = document.getElementById('check-set-summary-card');
+            if (sumCard) sumCard.classList.add('hidden');
+        }
+        var slotsWrap = document.getElementById('check-slots');
+        if (slotsWrap) slotsWrap.classList.remove('hidden');
+
+        checkRenderSheetStepper();
+        if (opts.mode !== 'retake' && checkRestoreSheetDraft(target)) {
+            return;
+        }
+        if (opts.startScan !== false) {
+            if (checkEl.cameraCard) checkEl.cameraCard.classList.remove('hidden');
+            checkDualEnterStage1();
+            try { checkStartCamera(); } catch (e) {}
+        }
+    }
+
+    function checkRetakeSheet(targetSheet) {
+        var target = Math.max(1, Math.min(checkSheetCount || 1, parseInt(targetSheet, 10) || checkCurrentSheet || 1));
+        if (checkSheetDrafts[target]) { checkRevokeDraft(checkSheetDrafts[target]); }
+        delete checkSheetDrafts[target];
+        delete checkSheetResults[target];
+        checkRevokePreviewUrls();
+        checkSwitchSheet(target, { mode: 'retake', startScan: true });
+        checkFeedback('Retake Lembar ' + target + '. Posisikan sisi depan lalu Capture.', false);
+    }
+
+    function checkAdvanceToNextSheet() {
+        var next = null;
+        for (var s = checkCurrentSheet + 1; s <= checkSheetCount; s++) {
+            next = s; break;
+        }
+        if (!next) {
+            for (var s2 = 1; s2 <= checkSheetCount; s2++) {
+                if (s2 !== checkCurrentSheet && !checkSheetResults[s2]) { next = s2; break; }
+            }
+        }
+        if (!next) {
+            checkSyncSetSummary().then(function (data) {
+                checkRenderSetSummaryCard(data);
+                var card = document.getElementById('check-set-summary-card');
+                if (card) try { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+            });
+            return;
+        }
+        if (checkSheetDrafts[next]) { checkRevokeDraft(checkSheetDrafts[next]); }
+        delete checkSheetDrafts[next];
+        checkSwitchSheet(next, { mode: 'retake', startScan: true });
+        checkFeedback('Lembar ' + next + ' dari ' + checkSheetCount + ' — posisikan SISI DEPAN lalu Capture.', false);
+    }
+
+    function checkOpenSheetPreviewResult(targetSheet) {
+        var sNo = Math.max(1, Math.min(checkSheetCount || 1, parseInt(targetSheet, 10) || 1));
+        var res = checkSheetResults[sNo];
+        if (!res || !res.session_id) return;
+        var token = checkGetToken();
+        if (!token) return;
+        try {
+            if (checkStream) {
+                checkStream.getTracks().forEach(function (t) { t.stop(); });
+                checkStream = null;
+            }
+            if (checkEl.video) checkEl.video.srcObject = null;
+            if (checkEl.cameraCard) checkEl.cameraCard.classList.add('hidden');
+            if (checkEl.startBtn) { checkEl.startBtn.classList.remove('hidden'); checkEl.startBtn.disabled = false; }
+        } catch (e) {}
+        checkCurrentSheet = sNo;
+        checkApplySheetRef(sNo);
+        checkRenderSheetStepper();
+        checkExpectedSlots = 4;
+        fetch('/api/check/sessions/' + encodeURIComponent(res.session_id), {
+            headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' }
+        }).then(function (r) { return r.json(); }).then(function (j) {
+            if (!j || !j.data) return;
+            var sess = j.data.session || {};
+            var caps = j.data.captures || [];
+            checkLastSessionId = sess.id || res.session_id;
+            checkLastSessionData = sess;
+            checkLastCaps = caps;
+
+            var slotsWrap = document.getElementById('check-slots');
+            if (slotsWrap) slotsWrap.classList.add('hidden');
+            var card = document.getElementById('check-preview-card');
+            if (card) card.classList.remove('hidden');
+
+            checkRevokePreviewUrls();
+            for (var _vi = 1; _vi <= 4; _vi++) {
+                var _slotEl = document.getElementById('check-preview-slot-' + _vi);
+                if (_slotEl) { _slotEl.classList.remove('hidden'); if (!_slotEl.classList.contains('flex')) _slotEl.classList.add('flex'); }
+                var _img = document.getElementById('check-preview-thumb-' + _vi);
+                if (_img) {
+                    var blob = res.thumbBlobs && res.thumbBlobs[_vi];
+                    if (blob) {
+                        try {
+                            var u = URL.createObjectURL(blob);
+                            checkPreviewObjectUrls.push(u);
+                            _img.src = u;
+                            _img.classList.remove('hidden');
+                        } catch (e) {
+                            _img.classList.add('hidden');
+                        }
+                    } else if (res.thumbUrls && res.thumbUrls[_vi]) {
+                        _img.src = res.thumbUrls[_vi];
+                        _img.classList.remove('hidden');
+                    } else {
+                        _img.classList.add('hidden');
+                        try { _img.removeAttribute('src'); } catch (e) {}
+                    }
+                }
+            }
+            checkResetSlotStatus();
+            for (var i = 0; i < caps.length; i++) {
+                var c = caps[i];
+                var sim = c.similarity || null;
+                if (sim && sim.verdict) checkRenderSlotVerdict(c.slot_number, sim.verdict, sim.score, sim, c);
+                else if (c.is_match !== undefined && c.is_match !== null) checkRenderSlotStatus(c.slot_number, c.is_match, c.confidence_score);
+            }
+            var pBadge = document.getElementById('check-preview-session-badge');
+            var pSid = document.getElementById('check-preview-session-id');
+            var pCode = document.getElementById('check-preview-session-code');
+            if (pBadge) pBadge.classList.remove('hidden');
+            if (pSid) pSid.textContent = sess.id || res.session_id;
+            if (pCode) pCode.textContent = (sess.batch_code || res.batch_code || '-') + ' · Lembar ' + sNo + '/' + checkSheetCount;
+            if (checkEl.retakeBtn) {
+                checkEl.retakeBtn.disabled = false;
+                checkEl.retakeBtn.removeAttribute('title');
+            }
+            if (checkEl.processBtn) {
+                checkEl.processBtn.disabled = true;
+            }
+            if (checkEl.ocrStatus) {
+                checkEl.ocrStatus.className = 'mt-4 p-3 rounded-xl border bg-emerald-50 border-emerald-200 text-sm flex flex-col items-center gap-2';
+                checkEl.ocrStatus.classList.remove('hidden');
+                checkRenderOcrBannerSummary(caps);
+            }
+            var calc = checkComputeSheetVerdict(caps);
+            checkUpdateSheetActionsInPreview(calc.verdict);
+            try { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+        }).catch(function () {});
+    }
+
+    function checkStartNewSet() {
+        try { checkStopCamera(); } catch (e) {}
+        checkRevokeAllSheetDrafts();
+        checkRevokePreviewUrls();
+        checkSetCode = null;
+        checkSheetResults = {};
+        checkClearPersistedSetState();
+        var recEl = document.getElementById('check-sheet-recovery-note');
+        if (recEl) { recEl.classList.add('hidden'); recEl.textContent = ''; }
+        var sumCard = document.getElementById('check-set-summary-card');
+        if (sumCard) sumCard.classList.add('hidden');
+        var previewCard = document.getElementById('check-preview-card');
+        if (previewCard) previewCard.classList.add('hidden');
+        var slotsWrap = document.getElementById('check-slots');
+        if (slotsWrap) slotsWrap.classList.remove('hidden');
+        checkCurrentSheet = 1;
+        checkApplySheetRef(1);
+        checkDualResetAll(true);
+        checkRenderSheetStepper();
+        checkFeedback('Set baru dimulai dari Lembar 1. Tekan Start Scanning Label untuk mulai.', false);
+    }
+
+    function checkTryRestoreSet(token) {
+        if (checkSheetCount <= 1 || !token) return;
+        var explicitSetCode = getSetCodeFromUrl();
+        var setCodeToRestore = explicitSetCode;
+        if (!setCodeToRestore) {
+            try {
+                var raw = localStorage.getItem(CHECK_SET_STATE_KEY);
+                if (raw) {
+                    var parsed = JSON.parse(raw);
+                    if (parsed && parsed.setCode && (!checkTemplateSetKey || !parsed.templateSetKey || parsed.templateSetKey === checkTemplateSetKey)) {
+                        setCodeToRestore = parsed.setCode;
+                    }
+                }
+            } catch (e) {}
+        }
+        if (!setCodeToRestore) return;
+        fetchCheckSet(setCodeToRestore, token).then(function (data) {
+            if (!data || !Array.isArray(data.sheets) || data.sheets.length === 0) return;
+            if (!explicitSetCode && data.set_status === 'completed') {
+                checkClearPersistedSetState();
+                return;
+            }
+            checkSetCode = data.set_code;
+            checkSheetResults = {};
+            data.sheets.forEach(function (sh) {
+                if (!sh || !sh.sheet_no) return;
+                checkSheetResults[sh.sheet_no] = sh;
+            });
+            var nextPending = 1;
+            for (var s = 1; s <= checkSheetCount; s++) {
+                var r = checkSheetResults[s];
+                if (!r || (r.verdict !== 'PASS' && r.verdict !== 'FAIL')) { nextPending = s; break; }
+                nextPending = s;
+            }
+            checkCurrentSheet = nextPending;
+            checkApplySheetRef(nextPending);
+            checkPersistSetState();
+            checkRenderSheetStepper();
+            var recEl = document.getElementById('check-sheet-recovery-note');
+            if (recEl) {
+                recEl.textContent = 'Set ' + data.set_code + ' dipulihkan (' + (data.completed_sheets || 0) + '/' + checkSheetCount + ' lembar selesai). Klik kartu ringkasan atau pil lembar untuk lanjut/retake.';
+                recEl.classList.remove('hidden');
+            }
+            checkRenderSetSummaryCard(data);
+        }).catch(function () {});
     }
 
     function initNotifDropdown() {
@@ -932,12 +1810,14 @@
                 if (!_slot1El.classList.contains('flex')) _slot1El.classList.add('flex');
             }
             if (_hasDual) {
+                checkRevokePreviewUrls();
                 for (var _di = 0; _di < 4; _di++) {
                     var _cap = _dualCaps[_di];
                     var _dst = document.getElementById('check-preview-thumb-' + (_di + 1));
                     if (!_cap || !_cap.blob || !_dst) continue;
                     try {
                         var _url = URL.createObjectURL(_cap.blob);
+                        checkPreviewObjectUrls.push(_url);
                         _dst.src = _url;
                         _dst.classList.remove('hidden');
                     } catch (_e) {
@@ -949,6 +1829,11 @@
                 }
             }
         } catch (_dualErr) {}
+        checkLastSessionData = session || null;
+        if (session && session.set_code && checkSheetCount > 1) {
+            checkSetCode = session.set_code;
+            checkPersistSetState();
+        }
         var sessId = session && session.id || checkLastSessionId || '-';
         checkResetSlotStatus();
         var batchCode = session && session.batch_code || '';
@@ -957,7 +1842,8 @@
         var pCode = document.getElementById('check-preview-session-code');
         if (pBadge) pBadge.classList.remove('hidden');
         if (pSid) pSid.textContent = sessId;
-        if (pCode) pCode.textContent = batchCode;
+        if (pCode) pCode.textContent = batchCode + (checkSheetCount > 1 ? (' · Lembar ' + checkCurrentSheet + '/' + checkSheetCount) : '');
+        checkUpdateSheetActionsInPreview(null);
         // External bar dihapus — tetap hidden, hanya console log
         var liveExt = document.getElementById('check-external-status');
         var prevExt = document.getElementById('check-preview-external-status');
@@ -991,6 +1877,10 @@
     }
 
     function checkHandleRetake() {
+        if (checkSheetCount > 1) {
+            checkRetakeSheet(checkCurrentSheet);
+            return;
+        }
         console.log('[CHECK] Retake clicked — reopen Live Scan');
         // D2: batalkan mode dual (kembali single).
         checkExpectedSlots = null;
@@ -1331,6 +2221,7 @@
             if (allDone && caps.length >= checkSlotCount()) {
                 if (retryBtn) retryBtn.classList.add('hidden');
                 checkRenderOcrBannerSummary(caps);
+                checkOnSheetProcessComplete(caps, j.data.session || checkLastSessionData);
                 checkFeedback('Semua label selesai diperiksa!', false);
                 checkSetProcessBusy(false);
                 if (checkEl.processBtn) checkEl.processBtn.disabled = false;
@@ -1690,6 +2581,7 @@
                         // COMPARE_TEXT_SIMILARITY (2026-09-12): judul bawa hitungan verdict.
                         checkRenderOcrBannerSummary(caps);
                     }
+                    checkOnSheetProcessComplete(caps, session);
                     var retryBtn = document.getElementById('check-ocr-retry-poll-btn');
                     if (retryBtn) retryBtn.classList.add('hidden');
                     checkSetProcessBusy(false);
@@ -1705,6 +2597,7 @@
                         // COMPARE_TEXT_SIMILARITY (2026-09-12): judul bawa hitungan verdict.
                         checkRenderOcrBannerSummary(caps);
                     }
+                    checkOnSheetProcessComplete(caps, session);
                     var retryBtn2 = document.getElementById('check-ocr-retry-poll-btn');
                     if (retryBtn2) retryBtn2.classList.add('hidden');
                     checkSetProcessBusy(false);
@@ -1928,7 +2821,8 @@
         else if (checkScanStage === 'result') sideText = 'FRONT / BACK';
         else if (checkScanStage === 'preview2') sideText = 'BACK';
         else sideText = 'FRONT'; // 1 dan 'preview1'
-        guideBadge.textContent = (currentRef.template_id || '-') + ' \u00b7 ' + cmW + ' \u00d7 ' + cmH + ' cm \u00b7 ' + sideText;
+        var sp = checkSheetCount > 1 ? ('Lembar ' + checkCurrentSheet + '/' + checkSheetCount + ' \u00b7 ') : '';
+        guideBadge.textContent = sp + (currentRef.template_id || '-') + ' \u00b7 ' + cmW + ' \u00d7 ' + cmH + ' cm \u00b7 ' + sideText;
     }
 
     // Pill tahapan sesi — mirror Reference dualPill (kelas sama persis)
@@ -2828,6 +3722,7 @@
         var fd = new FormData();
         fd.append('image', cap.blob, cap.filename);
         fd.append('check_session_code', sessionCode);
+        fd.append('sheet_no', String(checkCurrentSheet || 1));
         fd.append('side', side);
         fd.append('label_slot', String(idx));
         fd.append('template_id', currentRef.template_id || 'M');
@@ -3066,7 +3961,7 @@
     }
 
     // ===== Dual-side Scan UI Functions (UI only, mirrors Reference DUAL-SIDE) =====
-    function checkDualResetAll() {
+    function checkDualResetAll(preserveSet) {
         // AUTO-DIRECT effortless (2026-10-09): Reset membatalkan semua auto pending + buka flag lagi.
         try { checkAutoClearAll(); } catch (e) {}
         try { checkAutoFired.toSession2 = false; checkAutoFired.toResult = false; checkAutoFired.toProcess = false; } catch (e) {}
@@ -3125,6 +4020,9 @@
         // Hide label dimension badge
         var labelDimBadge = document.getElementById('check-label-dim-badge');
         if (labelDimBadge) labelDimBadge.classList.add('hidden');
+        if (!preserveSet && checkSheetCount > 1) {
+            checkRenderSheetStepper();
+        }
         // Reset stepper tahapan sesi (idle, teks dasar)
         checkStageStepper();
         // Redraw guide for stage 1
@@ -4088,6 +4986,13 @@
         var fd = new FormData();
         fd.append('reference_id', String(currentRef.id));
         fd.append('batch_code', batchCode);
+        fd.append('sheet_no', String(checkCurrentSheet || 1));
+        fd.append('sheet_count', String(checkSheetCount || 1));
+        if (checkSheetCount > 1) {
+            fd.append('set_code', checkEnsureSetCode());
+            checkPersistSetState();
+            checkRenderSheetStepper();
+        }
         // Sort by slot to keep deterministic order
         blobs.sort(function (a, b) { return a.slot - b.slot; });
         blobs.forEach(function (item, i) {
@@ -4283,9 +5188,31 @@
         if (checkEl.guideValue) checkEl.guideValue.textContent = checkGuideSize + '%';
 
         if (checkEl.startBtn) checkEl.startBtn.addEventListener('click', function() {
+            if (checkSheetCount > 1) {
+                var sumCard = document.getElementById('check-set-summary-card');
+                if (sumCard) sumCard.classList.add('hidden');
+                checkApplySheetRef(checkCurrentSheet);
+                checkRenderSheetStepper();
+            }
             checkDualEnterStage1();
             checkStartCamera();
         });
+        var sheetRetakeBtn = document.getElementById('check-sheet-retake-btn');
+        if (sheetRetakeBtn) sheetRetakeBtn.addEventListener('click', function () { checkRetakeSheet(checkCurrentSheet); });
+        var nextSheetBtn = document.getElementById('check-next-sheet-btn');
+        if (nextSheetBtn) nextSheetBtn.addEventListener('click', function () { checkAdvanceToNextSheet(); });
+        var showSummaryBtn = document.getElementById('check-show-summary-btn');
+        if (showSummaryBtn) showSummaryBtn.addEventListener('click', function () {
+            checkSyncSetSummary().then(function (data) {
+                checkRenderSetSummaryCard(data);
+                var card = document.getElementById('check-set-summary-card');
+                if (card) try { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+            });
+        });
+        var newSetBtn = document.getElementById('check-new-set-btn');
+        if (newSetBtn) newSetBtn.addEventListener('click', checkStartNewSet);
+        var resetSetBtn = document.getElementById('check-sheet-reset-set-btn');
+        if (resetSetBtn) resetSetBtn.addEventListener('click', checkStartNewSet);
         if (checkEl.stopBtn) checkEl.stopBtn.addEventListener('click', function() {
             checkDualResetAll();
             checkStopCamera();
@@ -4471,7 +5398,7 @@
             clearTimeout(checkGuideResizeTimer);
             checkGuideResizeTimer = setTimeout(checkDrawGuide, 300);
         });
-        window.addEventListener('pagehide', function () { checkRevokeRefImage(); checkRevokeRefImageBack(); checkDualResetAll(); checkStopCamera(); });
+        window.addEventListener('pagehide', function () { checkRevokeRefImage(); checkRevokeRefImageBack(); checkRevokePreviewUrls(); checkRevokeAllSheetDrafts(); checkDualResetAll(); checkStopCamera(); });
     }
 
     document.addEventListener('DOMContentLoaded', function () {
@@ -4489,8 +5416,9 @@
         var urlRef = getRefIdFromUrl();
         var urlBack = getRefBackIdFromUrl();
         var urlSession = getSessionFromUrl();
+        var urlSet = getSetKeyFromUrl();
         // ?session= menang atas ?ref= (single source: 1 sesi server-side).
-        if (urlSession) {
+        if (urlSession && !urlSet) {
             fetchSession(urlSession, token).then(function (sdata) {
                 var front = sdata.front || (sdata.items || [])[0];
                 var back = sdata.back || null;
@@ -4508,9 +5436,28 @@
                 } catch (e) {}
                 try { sessionStorage.setItem('last_reference_id', String(front.id)); } catch (e) {}
                 if (back) { try { sessionStorage.setItem('last_reference_id_back', String(back.id)); } catch (e) {} }
-                renderRefDual(front, back);
+                var setKeyCandidate = front.template_set_key || null;
+                if (setKeyCandidate && (!Array.isArray(front.sheets) || !front.sheets.length)) {
+                    return fetchLatestBySet(setKeyCandidate, token).then(function (fullSet) {
+                        if (fullSet) {
+                            checkInitRefSet(fullSet, pickBackFromPayload(fullSet, null));
+                        } else {
+                            checkInitRefSet(front, back);
+                        }
+                        initNotifDropdown();
+                        checkInitScanControls();
+                        checkTryRestoreSet(token);
+                    }).catch(function () {
+                        checkInitRefSet(front, back);
+                        initNotifDropdown();
+                        checkInitScanControls();
+                        checkTryRestoreSet(token);
+                    });
+                }
+                checkInitRefSet(front, back);
                 initNotifDropdown();
                 checkInitScanControls();
+                checkTryRestoreSet(token);
             }).catch(function (err) {
                 if (err.message === 'UNAUTHORIZED') {
                     try { sessionStorage.removeItem('label_inspection_token'); } catch (e) {}
@@ -4522,7 +5469,7 @@
             return;
         }
         var refId = urlRef;
-        if (!refId) {
+        if (!refId && !urlSet) {
             try { refId = sessionStorage.getItem('last_reference_id'); } catch (e) {}
         }
         if (refId) {
@@ -4531,7 +5478,7 @@
 
         // Id belakang: URL dulu, lalu session — session hanya bila depan efektif satu set dengan depan tersimpan
         var refBackId = urlBack;
-        if (!refBackId) {
+        if (!refBackId && !urlSet) {
             var storedFront = null;
             try { storedFront = sessionStorage.getItem('last_reference_id'); } catch (e) {}
             if (refId && storedFront && String(refId) === String(storedFront)) {
@@ -4546,7 +5493,15 @@
         }
 
         var promise;
-        if (refId) {
+        if (urlSet) {
+            promise = fetchLatestBySet(urlSet, token).catch(function (e) {
+                if (e.message === 'UNAUTHORIZED') throw e;
+                return refId ? fetchRefById(refId, token) : fetchLatest(token);
+            }).then(function (frontData) {
+                if (!frontData) throw new Error('NO_REF');
+                return { front: frontData, back: pickBackFromPayload(frontData, refBackId) };
+            });
+        } else if (refId) {
             promise = fetchRefById(refId, token).catch(function (e) {
                 if (e.message === 'UNAUTHORIZED') throw e;
                 // NOT_FOUND (mis. milik user lain atau dihapus) → fallback latest (pasangan lama tidak berlaku)
@@ -4555,6 +5510,15 @@
                 return fetchLatest(token);
             }).then(function (frontData) {
                 if (!frontData) throw new Error('NO_REF');
+                var setKeyCandidate = frontData.template_set_key || null;
+                if (setKeyCandidate && (!Array.isArray(frontData.sheets) || !frontData.sheets.length)) {
+                    return fetchLatestBySet(setKeyCandidate, token).then(function (fullSet) {
+                        var effectiveFront = fullSet || frontData;
+                        return { front: effectiveFront, back: pickBackFromPayload(effectiveFront, refBackId) };
+                    }).catch(function () {
+                        return { front: frontData, back: pickBackFromPayload(frontData, refBackId) };
+                    });
+                }
                 // Tanpa ?ref_back= eksplisit, pakai pair 1 sesi dari server (front+back kompak).
                 var autoBack = pickBackFromPayload(frontData, refBackId);
                 if (!refBackId) return { front: frontData, back: autoBack };
@@ -4574,9 +5538,13 @@
 
         promise.then(function (pair) {
             if (!pair || !pair.front) throw new Error('NO_REF');
-            if (pair.back) renderRefDual(pair.front, pair.back);
+            checkInitRefSet(pair.front, pair.back);
+            if (!pair.back && (!Array.isArray(pair.front.sheets) || !pair.front.sheets.length)) {
+                renderRef(pair.front);
+            }
             initNotifDropdown();
             checkInitScanControls();
+            checkTryRestoreSet(token);
         }).catch(function (err) {
             if (err.message === 'UNAUTHORIZED') {
                 try { sessionStorage.removeItem('label_inspection_token'); } catch (e) {}

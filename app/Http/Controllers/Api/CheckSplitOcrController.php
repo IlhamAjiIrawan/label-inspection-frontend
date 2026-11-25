@@ -34,6 +34,7 @@ class CheckSplitOcrController extends Controller
         $validated = $request->validate([
             'image'               => 'required|image|mimes:png,jpg,jpeg|max:5120',
             'check_session_code'  => 'required|string|max:64|regex:/^CHK-[A-Za-z0-9\-_]+$/',
+            'sheet_no'            => 'nullable|integer|min:1|max:' . \App\Models\CheckingSession::MAX_SHEETS,
             'side'                => 'required|string|in:front,back',
             'label_slot'          => 'required|integer|min:1|max:2',
             'template_id'         => 'required|string|in:S,M,L,XL,TL,AUTO',
@@ -48,6 +49,7 @@ class CheckSplitOcrController extends Controller
 
         $side = $validated['side'];
         $slot = (int) $validated['label_slot'];
+        $sheetNo = (int) ($validated['sheet_no'] ?? 1);
         // Slot global 1..4 untuk korelasi FastAPI (front1=1, front2=2, back1=3, back2=4).
         $globalSlot = $side === 'back' ? $slot + 2 : $slot;
         $sessionCode = $validated['check_session_code'];
@@ -95,6 +97,7 @@ class CheckSplitOcrController extends Controller
                     ['name' => 'filesize', 'contents' => (string) $validated['filesize']],
                     // Korelasi anti-tertukar (FastAPI simpan ke metadata + ikut di callback).
                     ['name' => 'check_session_id', 'contents' => $sessionCode],
+                    ['name' => 'sheet_no', 'contents' => (string) $sheetNo],
                     ['name' => 'label_slot', 'contents' => (string) $globalSlot],
                 ],
             ]);
@@ -144,11 +147,12 @@ class CheckSplitOcrController extends Controller
                 ], 502);
             }
 
-            // Simpan korelasi (upsert — retake sisi ini menimpa baris yang sama).
+            // Simpan korelasi (upsert — retake sisi/lembar ini menimpa baris yang sama).
             $row = CheckOcrResult::updateOrCreate(
                 [
                     'user_id'            => $request->user()->id,
                     'check_session_code' => $sessionCode,
+                    'sheet_no'           => $sheetNo,
                     'side'               => $side,
                     'label_slot'         => $slot,
                 ],
@@ -166,7 +170,7 @@ class CheckSplitOcrController extends Controller
             );
 
             Log::info('[CHECK SPLIT] queued', [
-                'id' => $row->id, 'saved' => $body['filename'] ?? null,
+                'id' => $row->id, 'sheet_no' => $sheetNo, 'saved' => $body['filename'] ?? null,
                 'poll_url' => '/api/check/split-ocr-status?filename=' . ($body['filename'] ?? ''),
             ]);
 
@@ -177,6 +181,7 @@ class CheckSplitOcrController extends Controller
                 'data'    => [
                     'id'                 => $row->id,
                     'check_session_code' => $sessionCode,
+                    'sheet_no'           => $sheetNo,
                     'side'               => $side,
                     'label_slot'         => $slot,
                     'global_slot'        => $globalSlot,
@@ -307,12 +312,16 @@ class CheckSplitOcrController extends Controller
     {
         $validated = $request->validate([
             'check_session_code' => 'required|string|max:64|regex:/^CHK-[A-Za-z0-9\-_]+$/',
+            'sheet_no'           => 'nullable|integer|min:1|max:' . \App\Models\CheckingSession::MAX_SHEETS,
             'side'               => 'required|string|in:front,back',
             'label_slot'         => 'required|integer|min:1|max:2',
         ]);
 
+        $sheetNo = (int) ($validated['sheet_no'] ?? 1);
+
         $row = CheckOcrResult::where('user_id', $request->user()->id)
             ->where('check_session_code', $validated['check_session_code'])
+            ->where('sheet_no', $sheetNo)
             ->where('side', $validated['side'])
             ->where('label_slot', (int) $validated['label_slot'])
             ->first();
@@ -376,6 +385,7 @@ class CheckSplitOcrController extends Controller
     {
         return [
             'check_session_code' => $row->check_session_code,
+            'sheet_no'           => (int) ($row->sheet_no ?? 1),
             'side'               => $row->side,
             'label_slot'         => (int) $row->label_slot,
             'client_filename'    => $row->client_filename,

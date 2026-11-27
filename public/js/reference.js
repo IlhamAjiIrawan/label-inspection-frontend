@@ -2,11 +2,11 @@
     'use strict';
 
     var TEMPLATES = [
-        { id: 'S',  name: 'Small',       width: 30, height: 60 },
-        { id: 'M',  name: 'Medium',      width: 40, height: 80 },
-        { id: 'L',  name: 'Large',       width: 50, height: 100 },
+        { id: 'S', name: 'Small', width: 30, height: 60 },
+        { id: 'M', name: 'Medium', width: 40, height: 80 },
+        { id: 'L', name: 'Large', width: 50, height: 100 },
         { id: 'XL', name: 'Extra Large', width: 60, height: 120 },
-        { id: 'TL', name: 'Tall Label',  width: 35, height: 80 }
+        { id: 'TL', name: 'Tall Label', width: 35, height: 80 }
     ];
     var TEMPLATE_KEY = 'label_template';
 
@@ -23,26 +23,31 @@
     // ===== Reference entry menu: Choose vs Create New =====
     var menuStep, chooseBtn, createNewBtn, backToMenuBtn;
 
-    // ===== Choose Label Reference — Jalur B (pilih tanpa scan ulang) =====
-    // Satu-satunya sumber: Library FastAPI (tab "Milik Saya" dihapus sesuai request).
+    // ===== Choose Label Reference — Jalur B (Master-Detail Inspector per Set) =====
+    // Sumber utama: GET /api/references (memiliki template_set_key, sheet_no, sheet_count lengkap).
     var choosePanel, chooseSearch,
-        chooseGrid, chooseLoading, chooseError, chooseEmpty,
+        chooseWorkspace, chooseList, chooseSetCount,
+        chooseInspectorPane, chooseInspectorEmpty, chooseInspectorBody,
+        chooseInspTitle, chooseInspMeta, chooseInspStatus,
+        chooseInspSheetTabs, chooseInspStage, chooseInspNote,
+        chooseInspUseBtn, chooseInspDeleteBtn,
+        chooseLoading, chooseError, chooseEmpty,
         choosePrev, chooseNext, choosePageInfo, chooseBackBtn,
         chooseRefreshBtn, chooseRefreshIcon;
-    var chooseTab = 'global'; // 'mine' (nonaktif, dipertahankan untuk kompatibilitas) | 'global'
     var choosePage = 1, chooseTotalPages = 1, chooseTotal = 0, chooseQ = '';
-    var CHOOSE_PER_PAGE = 12;
+    var CHOOSE_PER_PAGE = 50; // Muat cukup baris agar multi-lembar (hingga 16 baris/set) tetap lapang per halaman
     var chooseSearchTimer = null;
     var chooseAbort = null;
     var chooseBlobUrls = [];
+    var chooseImageCache = {};    // refId -> objectUrl (cache selama panel terbuka agar pindah tab L1..L4 instan)
+    var chooseImagePromises = {}; // refId -> Promise<string>
+    var chooseSets = [];
+    var chooseSelectedSetKey = null;
+    var chooseInspActiveTab = '1'; // '1'..'N' | 'all'
     var choosePollTimer = null;
     var choosePollAttempts = 0;
     var CHOOSE_POLL_MAX_ATTEMPTS = 25; // 25 attempts * 2.5s = ~60s
     var CHOOSE_POLL_INTERVAL_MS = 2500;
-    // Peta sisi FRONT/BACK dari data lokal (ground truth filename -front/-back).
-    // fastapi_ref_id -> { side: 'front'|'back', sessionKey: basis stamp }. Best-effort.
-    var chooseSideMap = {};
-    var chooseSideMapPromise = null;
     // Delete card Choose: popup konfirmasi + hapus DB & daftar (fungsional CP-050).
     var deleteModal, deleteModalFiles, deleteModalError,
         deleteModalCancel, deleteModalConfirm, deleteModalBackdrop;
@@ -112,6 +117,13 @@
     var dualSheets = {}; // snapshot state per nomor lembar
     var dualSheetStepperWrapEl, dualSheetStepperEl, dualSheetProgressLabelEl,
         dualPrevSheetBtnEl, dualNextSheetBtnEl, dualNextSheetTextEl;
+    var REF_DRAFT_DB_NAME = 'label_inspection_ref_drafts';
+    var REF_DRAFT_STORE = 'drafts';
+    var REF_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
+    var refDraftBannerEl, refDraftInfoEl, refDraftRestoreBtnEl, refDraftDiscardBtnEl, refDraftStatusPillEl;
+    var refPendingDraft = null;
+    var refDraftSaveTimer = null;
+    var refDraftRestoring = false;
     var dualBaseStamp = null;
     var lastCaptureFront = null, lastCaptureBack = null;
     var pendingOcrFront = null, pendingOcrBack = null;
@@ -182,7 +194,7 @@
             }
 
             var savedId = null;
-            try { savedId = localStorage.getItem(CAMERA_STORAGE_KEY); } catch (e) {}
+            try { savedId = localStorage.getItem(CAMERA_STORAGE_KEY); } catch (e) { }
             var targetId = currentDeviceId || savedId;
             var found = false;
 
@@ -244,7 +256,7 @@
         }
 
         var savedDeviceId = null;
-        try { savedDeviceId = localStorage.getItem(CAMERA_STORAGE_KEY); } catch (e) {}
+        try { savedDeviceId = localStorage.getItem(CAMERA_STORAGE_KEY); } catch (e) { }
         var targetDeviceId = preferredDeviceId || savedDeviceId;
 
         startBtn.disabled = true;
@@ -275,7 +287,7 @@
             var settings = (track && track.getSettings) ? track.getSettings() : {};
             var activeDeviceId = settings.deviceId || targetDeviceId;
             if (activeDeviceId) {
-                try { localStorage.setItem(CAMERA_STORAGE_KEY, activeDeviceId); } catch (e) {}
+                try { localStorage.setItem(CAMERA_STORAGE_KEY, activeDeviceId); } catch (e) { }
             }
 
             if (cameraLabelEl) {
@@ -291,7 +303,7 @@
             drawGuide();
         }).catch(function (error) {
             if (targetDeviceId && !isRetry && (error.name === 'OverconstrainedError' || error.name === 'NotFoundError' || error.name === 'AbortError')) {
-                try { localStorage.removeItem(CAMERA_STORAGE_KEY); } catch (e) {}
+                try { localStorage.removeItem(CAMERA_STORAGE_KEY); } catch (e) { }
                 console.warn('Kamera pilihan tidak tersedia, fallback ke kamera default...');
                 return startCamera(null, true);
             }
@@ -394,7 +406,7 @@
                 '<span class="text-sm font-semibold text-[#212529]">' + t.name + '</span>' +
                 '<span class="text-xs text-[#6C757D]">' + t.width + ' \u00d7 ' + t.height + ' mm</span>' +
                 '<svg class="template-check hidden absolute top-3 right-3 w-5 h-5 text-sky-600" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">' +
-                    '<path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>' +
+                '<path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>' +
                 '</svg>';
 
             btn.addEventListener('click', function () { onTemplateSelect(t); });
@@ -408,14 +420,14 @@
     }
 
     function showReferenceMenu() {
-        if (typeof stopCamera === 'function') { try { stopCamera(); } catch (e) {} }
+        if (typeof stopCamera === 'function') { try { stopCamera(); } catch (e) { } }
         abortChooseFetch();
         if (menuStep) menuStep.classList.remove('hidden');
         if (templateStep) templateStep.classList.add('hidden');
         if (scanStep) scanStep.classList.add('hidden');
         if (typeof hideChoosePanel === 'function') hideChoosePanel();
         if (stepIndicator) stepIndicator.textContent = 'Start';
-        try { if (typeof dualResetAll === 'function') dualResetAll(); } catch (e) {}
+        try { if (typeof dualResetAll === 'function') dualResetAll(); } catch (e) { }
     }
 
     function showTemplateStep() {
@@ -423,14 +435,14 @@
     }
 
     function backToMenuFromScan() {
-        if (typeof stopCamera === 'function') { try { stopCamera(); } catch (e) {} }
+        if (typeof stopCamera === 'function') { try { stopCamera(); } catch (e) { } }
         abortChooseFetch();
         if (scanStep) scanStep.classList.add('hidden');
         if (templateStep) templateStep.classList.add('hidden');
         if (typeof hideChoosePanel === 'function') hideChoosePanel();
         if (menuStep) menuStep.classList.remove('hidden');
         if (stepIndicator) stepIndicator.textContent = 'Start';
-        try { if (typeof dualResetAll === 'function') dualResetAll(); } catch (e) {}
+        try { if (typeof dualResetAll === 'function') dualResetAll(); } catch (e) { }
     }
 
     function goToScanStep() {
@@ -440,7 +452,7 @@
 
         persistSelection();
         if (templateInfoEl) {
-            templateInfoEl.textContent = 'Mode: Auto-Detect Label (Opsi C)';
+            templateInfoEl.textContent = 'Mode: Auto-Detect Label';
         }
         updateGuideBadge();
         if (menuStep) menuStep.classList.add('hidden');
@@ -448,10 +460,10 @@
         if (typeof hideChoosePanel === 'function') hideChoosePanel();
         if (scanStep) scanStep.classList.remove('hidden');
         if (stepIndicator) stepIndicator.textContent = 'Live Scan';
-        try { if (typeof dualResetAll === 'function') dualResetAll(); } catch (e) {}
-        try { if (typeof dualApplyStageToCamera === 'function') dualApplyStageToCamera(); } catch (e) {}
+        try { if (typeof dualResetAll === 'function') dualResetAll(); } catch (e) { }
+        try { if (typeof dualApplyStageToCamera === 'function') dualApplyStageToCamera(); } catch (e) { }
         if (scanHeader) scanHeader.classList.remove('hidden');
-        try { startCamera(); } catch (e) {}
+        try { startCamera(); } catch (e) { }
     }
 
     // ===== Guide overlay =====
@@ -468,12 +480,12 @@
         try {
             var v = parseInt(sessionStorage.getItem(GUIDE_RANGE_KEY), 10);
             if (v >= GUIDE_MIN_SIZE && v <= GUIDE_MAX_SIZE) return v;
-        } catch (e) {}
+        } catch (e) { }
         return GUIDE_DEFAULT_SIZE;
     }
 
     function persistGuideSize(v) {
-        try { sessionStorage.setItem(GUIDE_RANGE_KEY, String(v)); } catch (e) {}
+        try { sessionStorage.setItem(GUIDE_RANGE_KEY, String(v)); } catch (e) { }
     }
 
     // Area video yang benar-benar terlihat (object-contain letterbox)
@@ -605,7 +617,7 @@
     function formatDateTime(d) {
         function p(n) { return (n < 10 ? '0' : '') + n; }
         var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-                      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+            'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
         return months[d.getMonth()] + ' ' + d.getDate() + ', ' + d.getFullYear() +
             ' \u00b7 ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
     }
@@ -619,7 +631,7 @@
         if (isNaN(d.getTime())) return String(v);
         function p2(n) { return (n < 10 ? '0' : '') + n; }
         var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-                      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+            'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
         return p2(d.getDate()) + ' ' + months[d.getMonth()] + ' ' + d.getFullYear() +
             ' · ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
     }
@@ -632,7 +644,7 @@
 
     function discardLastCapture() {
         if (lastCapture && lastCapture.url) {
-            try { URL.revokeObjectURL(lastCapture.url); } catch (e) {}
+            try { URL.revokeObjectURL(lastCapture.url); } catch (e) { }
         }
         lastCapture = null;
     }
@@ -659,7 +671,7 @@
         var oldFilename = lastCapture ? lastCapture.filename : (activeOcrFilename || '');
 
         // 1. Abort poll & preview (single flight, anti stale)
-        if (activeOcrAbort) { try { activeOcrAbort.abort(); } catch (e) {} activeOcrAbort = null; }
+        if (activeOcrAbort) { try { activeOcrAbort.abort(); } catch (e) { } activeOcrAbort = null; }
         clearOcrPolling();
         isOcrProcessing = false;
         activeOcrFilename = null;
@@ -667,7 +679,7 @@
         // 2. Panggil backend cleanup (best effort, jangan block UI) — hapus pending DB + external file
         if (oldFilename) {
             var token = '';
-            try { token = sessionStorage.getItem('label_inspection_token'); } catch (e) {}
+            try { token = sessionStorage.getItem('label_inspection_token'); } catch (e) { }
             if (token) {
                 fetch('/api/ocr/retake-cleanup', {
                     method: 'POST',
@@ -683,8 +695,8 @@
         pendingOcrData = null;
         discardLastCapture();
         singleBase = null; singleDeg = 0; singleBusy = false;
-        try { singleUpdateRotateUI(); } catch (e) {}
-        try { singleSetRotateBusy(false); } catch (e) {}
+        try { singleUpdateRotateUI(); } catch (e) { }
+        try { singleSetRotateBusy(false); } catch (e) { }
         hideOcrPanel();
         if (ocrPanel) ocrPanel.removeAttribute('data-filename');
         if (resultCard) resultCard.classList.add('hidden');
@@ -764,7 +776,7 @@
     function triggerAutoOcr() {
         if (!lastCapture || !lastCapture.blob) return;
         if (isOcrProcessing && activeOcrAbort) {
-            try { activeOcrAbort.abort(); } catch (e) {}
+            try { activeOcrAbort.abort(); } catch (e) { }
         }
 
         pendingOcrData = null;
@@ -784,7 +796,7 @@
         showResultFeedback('Memproses OCR...', false);
 
         var token = '';
-        try { token = sessionStorage.getItem('label_inspection_token'); } catch (e) {}
+        try { token = sessionStorage.getItem('label_inspection_token'); } catch (e) { }
         if (!token) {
             renderOcrError('Sesi telah berakhir. Silakan login kembali.');
             isOcrProcessing = false;
@@ -815,7 +827,7 @@
 
         fetch('/api/ocr/preview', fetchOpts).then(function (res) {
             if (res.status === 401) {
-                try { sessionStorage.removeItem('label_inspection_token'); } catch (e) {}
+                try { sessionStorage.removeItem('label_inspection_token'); } catch (e) { }
                 throw new Error('UNAUTHORIZED');
             }
             if (res.status === 429) throw new Error('RATE_LIMITED');
@@ -1047,7 +1059,7 @@
 
         setOcrLoading(false);
         if (ocrErrorEl) ocrErrorEl.classList.add('hidden');
-        try { if (typeof singleSetRotateBusy === 'function') singleSetRotateBusy(false); } catch (e) {}
+        try { if (typeof singleSetRotateBusy === 'function') singleSetRotateBusy(false); } catch (e) { }
     }
 
     function renderOcrError(message) {
@@ -1055,7 +1067,7 @@
         if (ocrErrorEl) { ocrErrorEl.textContent = message; ocrErrorEl.classList.remove('hidden'); }
         if (ocrStatusBadge) { ocrStatusBadge.textContent = 'failed'; ocrStatusBadge.className = 'px-2.5 py-0.5 rounded-full text-xs font-semibold border bg-[#E04438]/10 text-[#E04438] border-[#E04438]/30'; }
         setOcrLoading(false);
-        try { if (typeof singleSetRotateBusy === 'function') singleSetRotateBusy(false); } catch (e) {}
+        try { if (typeof singleSetRotateBusy === 'function') singleSetRotateBusy(false); } catch (e) { }
     }
 
     function pollOcrResult(filename, attempt) {
@@ -1079,13 +1091,13 @@
         }
 
         var token = '';
-        try { token = sessionStorage.getItem('label_inspection_token'); } catch (e) {}
+        try { token = sessionStorage.getItem('label_inspection_token'); } catch (e) { }
         if (!token) return;
 
         // Jitter 0-500ms untuk hindari thundering herd + cache buster
         var jitter = Math.floor(Math.random() * 500);
         var delay = attempt === 0 ? 0 : OCR_POLL_INTERVAL_MS + jitter;
-        try { if (ocrMeta) ocrMeta.textContent = 'OCR processing... ' + (attempt * 3) + 's / maks 120s'; } catch (e) {}
+        try { if (ocrMeta) ocrMeta.textContent = 'OCR processing... ' + (attempt * 3) + 's / maks 120s'; } catch (e) { }
 
         ocrPollTimer = setTimeout(function () {
             // Guard lagi setelah delay — mungkin sudah retake
@@ -1097,12 +1109,12 @@
                 headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' }
             }).then(function (res) {
                 if (res.status === 401) throw new Error('UNAUTHORIZED');
-            // 429 dari Laravel (terusan rate-limit 1/menit FastAPI, fix 2026-09-15):
-            // bawa retry_after_seconds agar pesan menunjukkan detik tunggu asli — tanpa polling sia-sia.
-            if (res.status === 429) return res.json().then(function (d) {
-                var wait = (d && d.retry_after_seconds) || 60;
-                throw new Error('RATE_LIMITED:' + wait);
-            }, function () { throw new Error('RATE_LIMITED'); });
+                // 429 dari Laravel (terusan rate-limit 1/menit FastAPI, fix 2026-09-15):
+                // bawa retry_after_seconds agar pesan menunjukkan detik tunggu asli — tanpa polling sia-sia.
+                if (res.status === 429) return res.json().then(function (d) {
+                    var wait = (d && d.retry_after_seconds) || 60;
+                    throw new Error('RATE_LIMITED:' + wait);
+                }, function () { throw new Error('RATE_LIMITED'); });
                 if (res.status === 422) throw new Error('EMPTY');
                 if (res.status === 202) return { status: 'processing' };
                 if (res.status === 404) return { status: 'not_found' };
@@ -1174,7 +1186,7 @@
                 ocrPollTimer = setTimeout(function () { pollOcrResult(filename, attempt + 1); }, OCR_POLL_INTERVAL_MS + jitter);
             }).catch(function (err) {
                 if (err && err.message === 'UNAUTHORIZED') {
-                    try { sessionStorage.removeItem('label_inspection_token'); } catch (e) {}
+                    try { sessionStorage.removeItem('label_inspection_token'); } catch (e) { }
                     renderOcrError('Sesi berakhir. Silakan login kembali.');
                     isOcrProcessing = false;
                     if (saveBtnText) saveBtnText.textContent = 'Simpan Reference';
@@ -1211,7 +1223,7 @@
         }
 
         var token = '';
-        try { token = sessionStorage.getItem('label_inspection_token'); } catch (e) {}
+        try { token = sessionStorage.getItem('label_inspection_token'); } catch (e) { }
         if (!token) {
             showTestFeedback('Sesi telah berakhir. Silakan login kembali.', true);
             return;
@@ -1245,7 +1257,7 @@
             body: fd
         }).then(function (res) {
             if (res.status === 401) {
-                try { sessionStorage.removeItem('label_inspection_token'); } catch (e) {}
+                try { sessionStorage.removeItem('label_inspection_token'); } catch (e) { }
                 throw new Error('UNAUTHORIZED');
             }
             if (!res.ok) return res.json().then(function (d) { throw new Error(d.message || 'Server error'); });
@@ -1298,7 +1310,7 @@
         // OCR MODE (2026-09-11): simpan image + hasil OCR (pendingOcrData dari
         // triggerAutoOcr). Jika OCR kosong/gagal, simpan tetap jalan tanpa teks.
         var token = '';
-        try { token = sessionStorage.getItem('label_inspection_token'); } catch (e) {}
+        try { token = sessionStorage.getItem('label_inspection_token'); } catch (e) { }
         if (!token) {
             showResultFeedback('Sesi telah berakhir. Silakan login kembali.', true);
             return;
@@ -1339,7 +1351,7 @@
             body: fd
         }).then(function (res) {
             if (res.status === 401) {
-                try { sessionStorage.removeItem('label_inspection_token'); } catch (e) {}
+                try { sessionStorage.removeItem('label_inspection_token'); } catch (e) { }
                 throw new Error('UNAUTHORIZED');
             }
             if (!res.ok) return res.json().then(function (d) { throw new Error(d.message || 'Server error'); });
@@ -1351,14 +1363,14 @@
             var refId = res && res.data && res.data.id ? res.data.id : null;
             var sessKey = res && res.data && res.data.session_key ? res.data.session_key : null;
             if (!refId) throw new Error('Server error');
-            try { sessionStorage.setItem('last_reference_id', String(refId)); } catch (e) {}
-            try { sessionStorage.setItem('last_reference_ocr', JSON.stringify(res.data.ocr_result || pendingOcrData || {})); } catch (e) {}
-            if (sessKey) { try { sessionStorage.setItem('last_reference_session', String(sessKey)); } catch (e) {} }
-            if (typeof showLoading === 'function') { try { showLoading('Mengaktifkan acuan...'); } catch (e) {} }
+            try { sessionStorage.setItem('last_reference_id', String(refId)); } catch (e) { }
+            try { sessionStorage.setItem('last_reference_ocr', JSON.stringify(res.data.ocr_result || pendingOcrData || {})); } catch (e) { }
+            if (sessKey) { try { sessionStorage.setItem('last_reference_session', String(sessKey)); } catch (e) { } }
+            if (typeof showLoading === 'function') { try { showLoading('Mengaktifkan acuan...'); } catch (e) { } }
             return activateReferences([refId], token).then(function () { return res; }, function (actErr) {
                 // Server sudah auto-activate — aktivasi susulan gagal (mis. race) tetap lanjut,
                 // tapi catat agar badge Daftar bisa direkonsiliasi via re-fetch.
-                try { console.warn('[REF] activate safety-net gagal, lanjut (server sudah auto-activate)', actErr); } catch (e) {}
+                try { console.warn('[REF] activate safety-net gagal, lanjut (server sudah auto-activate)', actErr); } catch (e) { }
                 return res;
             });
         }).then(function (res) {
@@ -1369,7 +1381,7 @@
             // Continue → data label capture + raw teks tersimpan sebagai Reference
             // Acuan, lalu direct ke /check?ref=id (klik Continue atau auto fallback).
             var target = refId ? ('/check?ref=' + encodeURIComponent(refId)) : '/check';
-            try { window.__refGoCheck = target; } catch (e) {}
+            try { window.__refGoCheck = target; } catch (e) { }
             if (backToScanBtn) {
                 backToScanBtn.disabled = false;
                 backToScanBtn.innerHTML = 'Continue ke Check Label' +
@@ -1594,7 +1606,7 @@
             }
             var oldUrl = lastCapture.url;
             var capDims = null;
-            try { capDims = guideEffectiveDims(); } catch (e) {}
+            try { capDims = guideEffectiveDims(); } catch (e) { }
             var baseW = capDims ? capDims.cmW : selectedTemplate.width / 10;
             var baseH = capDims ? capDims.cmH : selectedTemplate.height / 10;
             lastCapture.blob = blob;
@@ -1604,7 +1616,7 @@
             lastCapture.widthPx = rw;
             lastCapture.heightPx = rh;
             lastCapture.filesize = blob.size;
-            try { if (oldUrl) URL.revokeObjectURL(oldUrl); } catch (e) {}
+            try { if (oldUrl) URL.revokeObjectURL(oldUrl); } catch (e) { }
             singleDeg = nextDeg;
             if (resultImage) resultImage.src = lastCapture.url;
             renderResultInfo(lastCapture);
@@ -1750,6 +1762,7 @@
         dualPrevSheetBtnEl = document.getElementById('dual-prev-sheet-btn');
         dualNextSheetBtnEl = document.getElementById('dual-next-sheet-btn');
         dualNextSheetTextEl = document.getElementById('dual-next-sheet-text');
+        refDraftStatusPillEl = document.getElementById('ref-draft-status-pill');
         dualCacheRotateElements();
     }
 
@@ -1926,7 +1939,7 @@
     function splitAbortAll(side) {
         [1, 2].forEach(function (idx) {
             var ac = splitGetAbort(side, idx);
-            if (ac) { try { ac.abort(); } catch (e) {} }
+            if (ac) { try { ac.abort(); } catch (e) { } }
             splitSetAbort(side, idx, null);
         });
     }
@@ -1952,7 +1965,7 @@
     function splitRevokeSide(side) {
         [1, 2].forEach(function (idx) {
             var cap = splitGetCap(side, idx);
-            if (cap && cap.url) { try { URL.revokeObjectURL(cap.url); } catch (e) {} }
+            if (cap && cap.url) { try { URL.revokeObjectURL(cap.url); } catch (e) { } }
             splitSetCap(side, idx, null);
             splitSetOcr(side, idx, null);
             splitSetDone(side, idx, false);
@@ -1971,7 +1984,7 @@
         splitSetTripleVisible(side, false);
         if (side === 'front') { frontTabIdx = 1; } else { backTabIdx = 1; }
         // FIX-OCR-COLLAPSE (CP-074) — retake/reset kembali tertutup default.
-        try { dualOcrToggleSet(side, false); } catch (e) {}
+        try { dualOcrToggleSet(side, false); } catch (e) { }
         setSplitTab(side, 1);
         splitSetCheck(side, 1, false);
         splitSetCheck(side, 2, false);
@@ -2059,7 +2072,7 @@
         if (!els.toggle || !els.body) return;
         if (open) els.body.classList.remove('hidden');
         else els.body.classList.add('hidden');
-        try { els.toggle.setAttribute('aria-expanded', open ? 'true' : 'false'); } catch (e) {}
+        try { els.toggle.setAttribute('aria-expanded', open ? 'true' : 'false'); } catch (e) { }
         var label = null;
         try { label = els.toggle.querySelector('[data-ocr-toggle-label]'); } catch (e) { label = null; }
         if (label) label.textContent = open ? 'Sembunyikan' : 'Lihat teks';
@@ -2073,7 +2086,7 @@
         if (els.toggle.dataset && els.toggle.dataset.wired) return;
         if (els.toggle.dataset) els.toggle.dataset.wired = '1';
         els.toggle.addEventListener('click', function (e) {
-            if (e) { try { e.preventDefault(); } catch (err) {} }
+            if (e) { try { e.preventDefault(); } catch (err) { } }
             var isHidden = els.body.classList.contains('hidden');
             dualOcrToggleSet(side, isHidden);
         });
@@ -2156,7 +2169,7 @@
     }
 
     function dualShowBackMini(cap) {
-        try { dualHideBackLoading(); } catch (e) {}
+        try { dualHideBackLoading(); } catch (e) { }
         if (dualResultCardEl) dualResultCardEl.classList.add('hidden');
         if (dualFrontMiniEl) dualFrontMiniEl.classList.add('hidden');
         if (dualBackMiniEl) dualBackMiniEl.classList.remove('hidden');
@@ -2165,7 +2178,7 @@
             dualUpdateBackMini();
         }
         if (dualBackMiniEl && dualBackMiniEl.scrollIntoView) {
-            try { dualBackMiniEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+            try { dualBackMiniEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { }
         }
     }
 
@@ -2260,7 +2273,7 @@
             }
             var oldUrl = cap.url;
             var capDims = null;
-            try { capDims = guideEffectiveDims(); } catch (e) {}
+            try { capDims = guideEffectiveDims(); } catch (e) { }
             var baseW = capDims ? capDims.cmW : selectedTemplate.width / 10;
             var baseH = capDims ? capDims.cmH : selectedTemplate.height / 10;
             cap.blob = blob;
@@ -2270,7 +2283,7 @@
             cap.widthPx = rw;
             cap.heightPx = rh;
             cap.filesize = blob.size;
-            try { if (oldUrl) URL.revokeObjectURL(oldUrl); } catch (e) {}
+            try { if (oldUrl) URL.revokeObjectURL(oldUrl); } catch (e) { }
             dualSetDeg(side, nextDeg);
             if (side === 'front') {
                 if (dualFrontThumbEl) dualFrontThumbEl.src = cap.url;
@@ -2282,6 +2295,7 @@
             dualSetRotateUI(side, true);
             // Setiap rotate membuat OCR basi — wajib Proses ulang.
             dualInvalidateSide(side);
+            refScheduleDraftSave();
             if (side === 'front') dualShowMiniFeedback('Rotasi ' + degLabel(nextDeg) + ' — tekan Simpan.', false);
             else dualShowBackMiniFeedback('Rotasi ' + degLabel(nextDeg) + ' — tekan Simpan.', false);
         }, 'image/png');
@@ -2336,7 +2350,7 @@
             var fd = new FormData();
             fd.append('image', blob, 'process-' + side + '.png');
             var token = '';
-            try { token = sessionStorage.getItem('label_inspection_token') || localStorage.getItem('label_inspection_token') || ''; } catch (e) {}
+            try { token = sessionStorage.getItem('label_inspection_token') || localStorage.getItem('label_inspection_token') || ''; } catch (e) { }
             if (!token) {
                 if (side === 'front') dualShowMiniFeedback('Sesi telah berakhir. Silakan login kembali.', true);
                 else dualShowBackMiniFeedback('Sesi telah berakhir. Silakan login kembali.', true);
@@ -2355,52 +2369,52 @@
                 headers: headers,
                 body: fd
             })
-            .then(function (res) {
-                if (res.status === 401) {
-                    try { sessionStorage.removeItem('label_inspection_token'); } catch (e) {}
-                    throw new Error('UNAUTHORIZED');
-                }
-                var ct = res.headers.get('content-type') || '';
-                if (!res.ok) {
-                    if (ct.indexOf('application/json') !== -1) {
-                        return res.json().then(function (d) {
-                            var firstErr = (d && d.errors && typeof d.errors === 'object') ? Object.values(d.errors)[0] : null;
-                            var errDetail = Array.isArray(firstErr) ? firstErr[0] : firstErr;
-                            throw new Error(errDetail || (d && d.message) || ('HTTP ' + res.status));
-                        });
+                .then(function (res) {
+                    if (res.status === 401) {
+                        try { sessionStorage.removeItem('label_inspection_token'); } catch (e) { }
+                        throw new Error('UNAUTHORIZED');
                     }
-                    throw new Error('Server error (HTTP ' + res.status + ')');
-                }
-                if (ct.indexOf('application/json') === -1) {
-                    throw new Error('Respon server bukan format JSON yang valid');
-                }
-                return res.json();
-            })
-            .then(function (data) {
-                if (!data || !data.success || !data.slots || data.slots.length < 2) {
-                    var msg = (data && data.message) ? data.message : 'Gagal mendeteksi label.';
-                    if (side === 'front') dualShowMiniFeedback(msg + ' Coba atur rotasi atau retake.', true);
-                    else dualShowBackMiniFeedback(msg + ' Coba atur rotasi atau retake.', true);
-                    dualSetBadge(side === 'front' ? dualFrontBadgeEl : dualBackBadgeEl, 'failed', 'gagal');
+                    var ct = res.headers.get('content-type') || '';
+                    if (!res.ok) {
+                        if (ct.indexOf('application/json') !== -1) {
+                            return res.json().then(function (d) {
+                                var firstErr = (d && d.errors && typeof d.errors === 'object') ? Object.values(d.errors)[0] : null;
+                                var errDetail = Array.isArray(firstErr) ? firstErr[0] : firstErr;
+                                throw new Error(errDetail || (d && d.message) || ('HTTP ' + res.status));
+                            });
+                        }
+                        throw new Error('Server error (HTTP ' + res.status + ')');
+                    }
+                    if (ct.indexOf('application/json') === -1) {
+                        throw new Error('Respon server bukan format JSON yang valid');
+                    }
+                    return res.json();
+                })
+                .then(function (data) {
+                    if (!data || !data.success || !data.slots || data.slots.length < 2) {
+                        var msg = (data && data.message) ? data.message : 'Gagal mendeteksi label.';
+                        if (side === 'front') dualShowMiniFeedback(msg + ' Coba atur rotasi atau retake.', true);
+                        else dualShowBackMiniFeedback(msg + ' Coba atur rotasi atau retake.', true);
+                        dualSetBadge(side === 'front' ? dualFrontBadgeEl : dualBackBadgeEl, 'failed', 'gagal');
+                        dualSetBusy(side, false);
+                        dualSetRotateUI(side, true);
+                        dualSetProcessUI(side, true);
+                        if (typeof dualUpdateProcessAllState === 'function') dualUpdateProcessAllState();
+                        return;
+                    }
+                    applyDetectedSlots(side, blob, data);
+                })
+                .catch(function (err) {
+                    console.error('[AUTO-DETECT] Deteksi gagal:', err);
+                    var errMsg = (err && err.message === 'UNAUTHORIZED')
+                        ? 'Sesi berakhir. Silakan login kembali.'
+                        : ((err && err.message) || 'Gagal deteksi otomatis. Periksa koneksi backend.');
+                    if (side === 'front') dualShowMiniFeedback(errMsg, true);
+                    else dualShowBackMiniFeedback(errMsg, true);
                     dualSetBusy(side, false);
                     dualSetRotateUI(side, true);
                     dualSetProcessUI(side, true);
-                    if (typeof dualUpdateProcessAllState === 'function') dualUpdateProcessAllState();
-                    return;
-                }
-                applyDetectedSlots(side, blob, data);
-            })
-            .catch(function (err) {
-                console.error('[AUTO-DETECT] Deteksi gagal:', err);
-                var errMsg = (err && err.message === 'UNAUTHORIZED')
-                    ? 'Sesi berakhir. Silakan login kembali.'
-                    : ((err && err.message) || 'Gagal deteksi otomatis. Periksa koneksi backend.');
-                if (side === 'front') dualShowMiniFeedback(errMsg, true);
-                else dualShowBackMiniFeedback(errMsg, true);
-                dualSetBusy(side, false);
-                dualSetRotateUI(side, true);
-                dualSetProcessUI(side, true);
-            });
+                });
         }, 'image/png');
     }
 
@@ -2470,13 +2484,18 @@
             else if (dualSide === 'done') cameraLabelEl.textContent = 'Kedua sisi selesai';
             else cameraLabelEl.textContent = 'Kamera aktif - Sisi Depan (Front)';
         }
-        if (dualSideBadgeEl) dualSideBadgeEl.textContent = (dualSide === 'back') ? 'BACK' : 'FRONT';
+        if (dualSideBadgeEl) {
+            var sideLbl = (dualSide === 'back') ? 'BACK' : 'FRONT';
+            dualSideBadgeEl.textContent = (dualSheetCount > 1)
+                ? ('Lembar ' + dualCurrentSheet + '/' + dualSheetCount + ' · ' + sideLbl)
+                : sideLbl;
+        }
         dualSetStepper();
     }
 
     function dualRevokeSide(side) {
         var c = (side === 'front') ? lastCaptureFront : lastCaptureBack;
-        if (c && c.url) { try { URL.revokeObjectURL(c.url); } catch (e) {} }
+        if (c && c.url) { try { URL.revokeObjectURL(c.url); } catch (e) { } }
         if (side === 'front') lastCaptureFront = null; else lastCaptureBack = null;
     }
 
@@ -2580,7 +2599,405 @@
     function dualRevokeSnapshot(snap) {
         if (!snap) return;
         [snap.lastCaptureFront, snap.lastCaptureBack, snap.splitFrontA, snap.splitFrontB, snap.splitBackA, snap.splitBackB].forEach(function (c) {
-            if (c && c.url) { try { URL.revokeObjectURL(c.url); } catch (e) {} }
+            if (c && c.url) { try { URL.revokeObjectURL(c.url); } catch (e) { } }
+        });
+    }
+
+    // ===== D1-D3: Pemulihan Draft Lokal Multi-Lembar via IndexedDB (TTL 24 jam, isolasi per NIK/User) =====
+    function refResolveDraftScopeKey() {
+        try {
+            var u = (window.App && typeof window.App.getCurrentUser === 'function') ? window.App.getCurrentUser() : null;
+            if (u && (u.id || u.nik || u.username)) {
+                return 'ref_draft_u_' + String(u.id || u.nik || u.username);
+            }
+            var nikEl = document.getElementById('user-nik');
+            var nikFull = nikEl ? (nikEl.getAttribute('data-nik-full') || '') : '';
+            if (nikFull) return 'ref_draft_u_' + nikFull;
+        } catch (e) { }
+        return null;
+    }
+
+    function refDraftOpenDb() {
+        return new Promise(function (resolve, reject) {
+            if (typeof window === 'undefined' || !window.indexedDB) {
+                reject(new Error('IDB_UNSUPPORTED'));
+                return;
+            }
+            try {
+                var req = window.indexedDB.open(REF_DRAFT_DB_NAME, 1);
+                req.onupgradeneeded = function (ev) {
+                    var db = ev.target.result;
+                    if (!db.objectStoreNames.contains(REF_DRAFT_STORE)) {
+                        db.createObjectStore(REF_DRAFT_STORE, { keyPath: 'scopeKey' });
+                    }
+                };
+                req.onsuccess = function (ev) { resolve(ev.target.result); };
+                req.onerror = function (ev) { reject((ev && ev.target && ev.target.error) || new Error('IDB_OPEN_ERR')); };
+            } catch (err) {
+                reject(err);
+            }
+        });
+    }
+
+    function refDraftPut(record) {
+        return refDraftOpenDb().then(function (db) {
+            return new Promise(function (resolve, reject) {
+                try {
+                    var tx = db.transaction(REF_DRAFT_STORE, 'readwrite');
+                    tx.objectStore(REF_DRAFT_STORE).put(record);
+                    tx.oncomplete = function () { try { db.close(); } catch (e) { } resolve(true); };
+                    tx.onerror = function (ev) { try { db.close(); } catch (e) { } reject((ev && ev.target && ev.target.error) || new Error('IDB_PUT_ERR')); };
+                } catch (err) {
+                    try { db.close(); } catch (e) { }
+                    reject(err);
+                }
+            });
+        });
+    }
+
+    function refDraftGet(scopeKey) {
+        if (!scopeKey) return Promise.resolve(null);
+        return refDraftOpenDb().then(function (db) {
+            return new Promise(function (resolve, reject) {
+                try {
+                    var tx = db.transaction(REF_DRAFT_STORE, 'readonly');
+                    var req = tx.objectStore(REF_DRAFT_STORE).get(scopeKey);
+                    req.onsuccess = function (ev) { try { db.close(); } catch (e) { } resolve(ev.target.result || null); };
+                    req.onerror = function (ev) { try { db.close(); } catch (e) { } reject((ev && ev.target && ev.target.error) || new Error('IDB_GET_ERR')); };
+                } catch (err) {
+                    try { db.close(); } catch (e) { }
+                    reject(err);
+                }
+            });
+        }).catch(function () { return null; });
+    }
+
+    function refDraftDelete(scopeKey) {
+        if (!scopeKey) return Promise.resolve(false);
+        return refDraftOpenDb().then(function (db) {
+            return new Promise(function (resolve) {
+                try {
+                    var tx = db.transaction(REF_DRAFT_STORE, 'readwrite');
+                    tx.objectStore(REF_DRAFT_STORE).delete(scopeKey);
+                    tx.oncomplete = function () { try { db.close(); } catch (e) { } resolve(true); };
+                    tx.onerror = function () { try { db.close(); } catch (e) { } resolve(false); };
+                } catch (err) {
+                    try { db.close(); } catch (e) { }
+                    resolve(false);
+                }
+            });
+        }).catch(function () { return false; });
+    }
+
+    function refFormatDraftClock(ts) {
+        try {
+            var d = new Date(ts || Date.now());
+            var hh = (d.getHours() < 10 ? '0' : '') + d.getHours();
+            var mm = (d.getMinutes() < 10 ? '0' : '') + d.getMinutes();
+            return hh + ':' + mm;
+        } catch (e) { return ''; }
+    }
+
+    function refSetDraftStatusPill(text, visible) {
+        if (!refDraftStatusPillEl) refDraftStatusPillEl = document.getElementById('ref-draft-status-pill');
+        if (!refDraftStatusPillEl) return;
+        if (visible && text) {
+            refDraftStatusPillEl.textContent = text;
+            refDraftStatusPillEl.classList.remove('hidden');
+        } else {
+            refDraftStatusPillEl.classList.add('hidden');
+        }
+    }
+
+    function refPackCapture(cap) {
+        if (!cap || !cap.blob) return null;
+        return {
+            blob: cap.blob,
+            meta: {
+                filename: cap.filename || '',
+                templateId: cap.templateId || 'AUTO',
+                templateName: cap.templateName || 'Auto-Detected',
+                widthCm: cap.widthCm || 3.5,
+                heightCm: cap.heightCm || 9.0,
+                widthPx: cap.widthPx || 0,
+                heightPx: cap.heightPx || 0,
+                filesize: cap.filesize || cap.blob.size || 0,
+                side: cap.side || null,
+                splitIdx: cap.splitIdx || null
+            }
+        };
+    }
+
+    function refUnpackCapture(packed) {
+        if (!packed || !packed.blob) return null;
+        var m = packed.meta || {};
+        return {
+            blob: packed.blob,
+            url: URL.createObjectURL(packed.blob),
+            filename: m.filename || '',
+            templateId: m.templateId || 'AUTO',
+            templateName: m.templateName || 'Auto-Detected',
+            widthCm: m.widthCm || 3.5,
+            heightCm: m.heightCm || 9.0,
+            widthPx: m.widthPx || 0,
+            heightPx: m.heightPx || 0,
+            filesize: m.filesize || packed.blob.size || 0,
+            side: m.side || null,
+            splitIdx: m.splitIdx || null
+        };
+    }
+
+    function refCanvasToBlob(canvas) {
+        return new Promise(function (resolve) {
+            if (!canvas || typeof canvas.toBlob !== 'function') { resolve(null); return; }
+            try {
+                canvas.toBlob(function (b) { resolve(b || null); }, 'image/png');
+            } catch (e) { resolve(null); }
+        });
+    }
+
+    function refBlobToCanvas(blob) {
+        return new Promise(function (resolve) {
+            if (!blob) { resolve(null); return; }
+            var u = null;
+            try { u = URL.createObjectURL(blob); } catch (e) { resolve(null); return; }
+            var img = new Image();
+            img.onload = function () {
+                try {
+                    var c = document.createElement('canvas');
+                    c.width = img.naturalWidth || img.width || 1;
+                    c.height = img.naturalHeight || img.height || 1;
+                    c.getContext('2d').drawImage(img, 0, 0);
+                    resolve(c);
+                } catch (e) {
+                    resolve(null);
+                } finally {
+                    try { URL.revokeObjectURL(u); } catch (ex) { }
+                }
+            };
+            img.onerror = function () {
+                try { URL.revokeObjectURL(u); } catch (ex) { }
+                resolve(null);
+            };
+            img.src = u;
+        });
+    }
+
+    function refClonePlainOcr(ocr) {
+        if (!ocr) return null;
+        try { return JSON.parse(JSON.stringify(ocr)); } catch (e) { return null; }
+    }
+
+    function refSerializeAllSheets() {
+        dualSaveActiveSheetSnapshot(dualCurrentSheet);
+        var tasks = [];
+        var outSheets = {};
+        var hasAnyCapture = false;
+        for (var s = 1; s <= dualSheetCount; s++) {
+            (function (sheetNo) {
+                var snap = dualSheets[sheetNo];
+                if (!snap || (!snap.lastCaptureFront && !snap.lastCaptureBack)) return;
+                hasAnyCapture = true;
+                var entry = {
+                    dualSide: snap.dualSide || 'front',
+                    dualBaseStamp: snap.dualBaseStamp || null,
+                    dualDegFront: snap.dualDegFront || 0,
+                    dualDegBack: snap.dualDegBack || 0,
+                    frontPacked: refPackCapture(snap.lastCaptureFront),
+                    backPacked: refPackCapture(snap.lastCaptureBack),
+                    baseFrontBlob: null,
+                    baseBackBlob: null,
+                    splitFrontAPacked: refPackCapture(snap.splitFrontA),
+                    splitFrontBPacked: refPackCapture(snap.splitFrontB),
+                    splitBackAPacked: refPackCapture(snap.splitBackA),
+                    splitBackBPacked: refPackCapture(snap.splitBackB),
+                    ocrFront1: refClonePlainOcr(snap.ocrFront1),
+                    ocrFront2: refClonePlainOcr(snap.ocrFront2),
+                    ocrBack1: refClonePlainOcr(snap.ocrBack1),
+                    ocrBack2: refClonePlainOcr(snap.ocrBack2),
+                    doneFront1: !!snap.doneFront1,
+                    doneFront2: !!snap.doneFront2,
+                    doneBack1: !!snap.doneBack1,
+                    doneBack2: !!snap.doneBack2,
+                    dualFrontDone: !!snap.dualFrontDone,
+                    dualBackDone: !!snap.dualBackDone
+                };
+                outSheets[sheetNo] = entry;
+                if (snap.dualBaseFront && (snap.dualDegFront || 0) !== 0) {
+                    tasks.push(refCanvasToBlob(snap.dualBaseFront).then(function (b) { entry.baseFrontBlob = b; }));
+                }
+                if (snap.dualBaseBack && (snap.dualDegBack || 0) !== 0) {
+                    tasks.push(refCanvasToBlob(snap.dualBaseBack).then(function (b) { entry.baseBackBlob = b; }));
+                }
+            })(s);
+        }
+        return Promise.all(tasks).then(function () {
+            return hasAnyCapture ? outSheets : null;
+        });
+    }
+
+    function refSaveDraftNow() {
+        if (refDraftRestoring) return Promise.resolve(false);
+        var scopeKey = refResolveDraftScopeKey();
+        if (!scopeKey) return Promise.resolve(false);
+        return refSerializeAllSheets().then(function (sheetsMap) {
+            if (!sheetsMap) return false;
+            var now = Date.now();
+            var record = {
+                scopeKey: scopeKey,
+                templateId: (selectedTemplate && selectedTemplate.id) || 'AUTO',
+                templateName: (selectedTemplate && selectedTemplate.name) || 'Auto-Detected',
+                templateWidth: (selectedTemplate && selectedTemplate.width) || 35,
+                templateHeight: (selectedTemplate && selectedTemplate.height) || 90,
+                dualSetKey: dualSetKey || null,
+                dualSheetCount: dualSheetCount || 1,
+                dualCurrentSheet: dualCurrentSheet || 1,
+                savedAt: now,
+                sheets: sheetsMap
+            };
+            return refDraftPut(record).then(function () {
+                refPendingDraft = record;
+                refSetDraftStatusPill('Draft tersimpan otomatis · ' + refFormatDraftClock(now), true);
+                return true;
+            });
+        }).catch(function () { return false; });
+    }
+
+    function refScheduleDraftSave() {
+        if (refDraftRestoring) return;
+        if (refDraftSaveTimer) { try { clearTimeout(refDraftSaveTimer); } catch (e) { } }
+        refDraftSaveTimer = setTimeout(function () {
+            refDraftSaveTimer = null;
+            refSaveDraftNow();
+        }, 200);
+    }
+
+    function refClearSavedDraft() {
+        if (refDraftSaveTimer) { try { clearTimeout(refDraftSaveTimer); } catch (e) { } refDraftSaveTimer = null; }
+        refPendingDraft = null;
+        refSetDraftStatusPill('', false);
+        if (refDraftBannerEl) refDraftBannerEl.classList.add('hidden');
+        var scopeKey = refResolveDraftScopeKey();
+        if (!scopeKey) return Promise.resolve(false);
+        return refDraftDelete(scopeKey);
+    }
+
+    function refCheckSavedDraftBanner() {
+        var scopeKey = refResolveDraftScopeKey();
+        if (!scopeKey) return;
+        refDraftGet(scopeKey).then(function (record) {
+            if (!record || !record.sheets || !record.savedAt) {
+                if (refDraftBannerEl) refDraftBannerEl.classList.add('hidden');
+                refPendingDraft = null;
+                return;
+            }
+            if ((Date.now() - record.savedAt) > REF_DRAFT_TTL_MS) {
+                refDraftDelete(scopeKey);
+                if (refDraftBannerEl) refDraftBannerEl.classList.add('hidden');
+                refPendingDraft = null;
+                return;
+            }
+            var sCount = Math.max(1, parseInt(record.dualSheetCount, 10) || 1);
+            var readySheets = 0;
+            for (var s = 1; s <= sCount; s++) {
+                var sh = record.sheets[s];
+                if (sh && sh.doneFront1 && sh.doneFront2 && sh.doneBack1 && sh.doneBack2 &&
+                    sh.splitFrontAPacked && sh.splitFrontBPacked && sh.splitBackAPacked && sh.splitBackBPacked) {
+                    readySheets++;
+                }
+            }
+            refPendingDraft = record;
+            if (refDraftInfoEl) {
+                refDraftInfoEl.textContent = sCount + ' Lembar · ' + readySheets + '/' + sCount +
+                    ' lembar selesai OCR · tersimpan otomatis pukul ' + refFormatDraftClock(record.savedAt) + '.';
+            }
+            if (refDraftBannerEl) refDraftBannerEl.classList.remove('hidden');
+        });
+    }
+
+    function dualRestoreDraft() {
+        if (!refPendingDraft || refDraftRestoring) return;
+        refDraftRestoring = true;
+        if (refDraftRestoreBtnEl) { refDraftRestoreBtnEl.disabled = true; refDraftRestoreBtnEl.textContent = 'Memulihkan...'; }
+        var draft = refPendingDraft;
+        var sCount = Math.max(1, Math.min(4, parseInt(draft.dualSheetCount, 10) || 1));
+        var targetSheet = Math.max(1, Math.min(sCount, parseInt(draft.dualCurrentSheet, 10) || 1));
+
+        selectedTemplate = {
+            id: draft.templateId || 'AUTO',
+            name: draft.templateName || 'Auto-Detected',
+            width: draft.templateWidth || 35,
+            height: draft.templateHeight || 90
+        };
+        persistSelection();
+        if (templateInfoEl) templateInfoEl.textContent = 'Mode: Auto-Detect Label';
+        updateGuideBadge();
+        if (menuStep) menuStep.classList.add('hidden');
+        if (templateStep) templateStep.classList.add('hidden');
+        if (typeof hideChoosePanel === 'function') hideChoosePanel();
+        if (scanStep) scanStep.classList.remove('hidden');
+        if (stepIndicator) stepIndicator.textContent = 'Live Scan';
+        if (refDraftBannerEl) refDraftBannerEl.classList.add('hidden');
+
+        dualResetAll();
+        dualSheetCount = sCount;
+        dualSetKey = draft.dualSetKey || (sCount > 1 ? dualEnsureSetKey() : null);
+        dualRenderSheetCountButtons();
+
+        var canvasTasks = [];
+        for (var s = 1; s <= sCount; s++) {
+            (function (sheetNo) {
+                var sh = draft.sheets && draft.sheets[sheetNo];
+                if (!sh) return;
+                var snap = dualEmptySheetSnapshot();
+                snap.dualSide = sh.dualSide || 'front';
+                snap.dualBaseStamp = sh.dualBaseStamp || null;
+                snap.dualDegFront = sh.dualDegFront || 0;
+                snap.dualDegBack = sh.dualDegBack || 0;
+                snap.lastCaptureFront = refUnpackCapture(sh.frontPacked);
+                snap.lastCaptureBack = refUnpackCapture(sh.backPacked);
+                snap.splitFrontA = refUnpackCapture(sh.splitFrontAPacked);
+                snap.splitFrontB = refUnpackCapture(sh.splitFrontBPacked);
+                snap.splitBackA = refUnpackCapture(sh.splitBackAPacked);
+                snap.splitBackB = refUnpackCapture(sh.splitBackBPacked);
+                snap.ocrFront1 = refClonePlainOcr(sh.ocrFront1);
+                snap.ocrFront2 = refClonePlainOcr(sh.ocrFront2);
+                snap.ocrBack1 = refClonePlainOcr(sh.ocrBack1);
+                snap.ocrBack2 = refClonePlainOcr(sh.ocrBack2);
+                snap.doneFront1 = !!sh.doneFront1;
+                snap.doneFront2 = !!sh.doneFront2;
+                snap.doneBack1 = !!sh.doneBack1;
+                snap.doneBack2 = !!sh.doneBack2;
+                snap.dualFrontDone = !!sh.dualFrontDone;
+                snap.dualBackDone = !!sh.dualBackDone;
+                dualSheets[sheetNo] = snap;
+
+                var fBaseBlob = sh.baseFrontBlob || (sh.frontPacked && sh.frontPacked.blob) || null;
+                if (fBaseBlob) {
+                    canvasTasks.push(refBlobToCanvas(fBaseBlob).then(function (c) {
+                        snap.dualBaseFront = c;
+                        if (sheetNo === dualCurrentSheet) { dualBaseFront = c; dualSetRotateUI('front', !!c); }
+                    }));
+                }
+                var bBaseBlob = sh.baseBackBlob || (sh.backPacked && sh.backPacked.blob) || null;
+                if (bBaseBlob) {
+                    canvasTasks.push(refBlobToCanvas(bBaseBlob).then(function (c) {
+                        snap.dualBaseBack = c;
+                        if (sheetNo === dualCurrentSheet) { dualBaseBack = c; dualSetRotateUI('back', !!c); }
+                    }));
+                }
+            })(s);
+        }
+
+        Promise.all(canvasTasks).then(function () {
+            dualSwitchSheet(targetSheet, true);
+            refDraftRestoring = false;
+            refSetDraftStatusPill('Draft dipulihkan · ' + refFormatDraftClock(draft.savedAt), true);
+            dualShowSaveFeedback('Draft berhasil dipulihkan (' + sCount + ' lembar). Lanjutkan scan atau Simpan Set.', false);
+            if (refDraftRestoreBtnEl) { refDraftRestoreBtnEl.disabled = false; refDraftRestoreBtnEl.textContent = 'Pulihkan Draft'; }
+        }).catch(function () {
+            refDraftRestoring = false;
+            if (refDraftRestoreBtnEl) { refDraftRestoreBtnEl.disabled = false; refDraftRestoreBtnEl.textContent = 'Pulihkan Draft'; }
         });
     }
 
@@ -2662,6 +3079,7 @@
             dualUpdateSaveState();
             dualSetStageInfo(dualSide === 'done' ? (dualIsSheetReady(dualCurrentSheet) ? 'dual-ok' : 'dual-review') : dualSide);
         }
+        refScheduleDraftSave();
     }
 
     function dualSwitchSheet(targetSheet, skipSaveCurrent) {
@@ -2734,14 +3152,33 @@
         } else {
             if (dualResultCardEl) dualResultCardEl.classList.add('hidden');
             if (dualFrontMiniEl) dualFrontMiniEl.classList.add('hidden');
+            try { dualHideBackMini(); } catch (e) { }
+            try { dualHideBackLoading(); } catch (e) { }
+            if (resultCard) resultCard.classList.add('hidden');
+            if (scanHeader) scanHeader.classList.remove('hidden');
+            if (captureBtn) captureBtn.disabled = false;
             dualSide = lastCaptureFront ? 'back' : 'front';
             dualApplyStageToCamera();
             dualSetStageInfo(dualSide);
             if (cameraCard) cameraCard.classList.remove('hidden');
-            try { startCamera(); } catch (e) {}
+            var hasLiveStream = false;
+            try {
+                hasLiveStream = !!(activeStream && activeStream.getVideoTracks && activeStream.getVideoTracks().some(function (t) { return t.readyState === 'live'; }));
+            } catch (e) { hasLiveStream = false; }
+            if (hasLiveStream) {
+                if (videoEl && videoEl.srcObject !== activeStream) videoEl.srcObject = activeStream;
+                if (startBtn) startBtn.classList.add('hidden');
+                try { drawGuide(); } catch (e) { }
+            } else {
+                try { startCamera(); } catch (e) { }
+            }
+            if (cameraCard && cameraCard.scrollIntoView) {
+                try { cameraCard.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { }
+            }
         }
         dualRenderSheetStepper();
         dualUpdateSaveState();
+        refScheduleDraftSave();
     }
 
     function dualResetAll() {
@@ -2749,13 +3186,13 @@
         dualFrontDone = false; dualBackDone = false;
         pendingOcrFront = null; pendingOcrBack = null;
         dualRefIdFront = null; dualRefIdBack = null;
-        try { if (dualOcrAbortFront) dualOcrAbortFront.abort(); } catch (e) {}
-        try { if (dualOcrAbortBack) dualOcrAbortBack.abort(); } catch (e) {}
+        try { if (dualOcrAbortFront) dualOcrAbortFront.abort(); } catch (e) { }
+        try { if (dualOcrAbortBack) dualOcrAbortBack.abort(); } catch (e) { }
         dualOcrAbortFront = null; dualOcrAbortBack = null;
-        if (lastCaptureFront && lastCaptureFront.url) { try { URL.revokeObjectURL(lastCaptureFront.url); } catch (e) {} }
-        if (lastCaptureBack && lastCaptureBack.url) { try { URL.revokeObjectURL(lastCaptureBack.url); } catch (e) {} }
+        if (lastCaptureFront && lastCaptureFront.url) { try { URL.revokeObjectURL(lastCaptureFront.url); } catch (e) { } }
+        if (lastCaptureBack && lastCaptureBack.url) { try { URL.revokeObjectURL(lastCaptureBack.url); } catch (e) { } }
         lastCaptureFront = null; lastCaptureBack = null;
-        try { splitAbortAll('front'); splitAbortAll('back'); } catch (e) {}
+        try { splitAbortAll('front'); splitAbortAll('back'); } catch (e) { }
         splitRevokeSide('front'); splitRevokeSide('back');
         splitResetPanels('front'); splitResetPanels('back');
         ocrFront1 = null; ocrFront2 = null; ocrBack1 = null; ocrBack2 = null;
@@ -2775,24 +3212,25 @@
         dualRenderSheetStepper();
         if (dualFrontMiniEl) dualFrontMiniEl.classList.add('hidden');
         if (dualResultCardEl) dualResultCardEl.classList.add('hidden');
-        try { if (typeof dualHideBackLoading === 'function') dualHideBackLoading(); } catch (e) {}
-        try { if (typeof dualHideBackMini === 'function') dualHideBackMini(); } catch (e) {}
+        try { if (typeof dualHideBackLoading === 'function') dualHideBackLoading(); } catch (e) { }
+        try { if (typeof dualHideBackMini === 'function') dualHideBackMini(); } catch (e) { }
         if (dualNextToBackEl) dualNextToBackEl.disabled = true;
         if (typeof dualNextToResultEl !== 'undefined' && dualNextToResultEl) dualNextToResultEl.disabled = true;
         if (dualSaveBtnEl) dualSaveBtnEl.disabled = true;
         if (dualSaveBtnTextEl) dualSaveBtnTextEl.textContent = 'Simpan 4 Label';
         if (dualSaveFeedbackEl) { dualSaveFeedbackEl.textContent = ''; dualSaveFeedbackEl.className = 'text-xs font-medium text-[#6C757D]'; }
         if (dualMiniFeedbackEl) dualMiniFeedbackEl.textContent = '';
-        try { dualShowBackMiniFeedback('', false); } catch (e) {}
+        try { dualShowBackMiniFeedback('', false); } catch (e) { }
         dualSetBadge(dualFrontBadgeEl, 'idle', 'idle');
         dualSetBadge(dualBackBadgeEl, 'idle', 'idle');
         if (resultCard) resultCard.classList.add('hidden');
-        try { dualUpdateDegLabels(); } catch (e) {}
-        try { dualSetRotateUI('front', false); dualSetRotateUI('back', false); } catch (e) {}
-        try { dualSetProcessUI('front', false); dualSetProcessUI('back', false); } catch (e) {}
+        try { dualUpdateDegLabels(); } catch (e) { }
+        try { dualSetRotateUI('front', false); dualSetRotateUI('back', false); } catch (e) { }
+        try { dualSetProcessUI('front', false); dualSetProcessUI('back', false); } catch (e) { }
         dualSetStepper();
         dualSetStageInfo('front');
         dualApplyStageToCamera();
+        refSetDraftStatusPill('', false);
     }
 
     function dualShowMiniFeedback(msg, isError) {
@@ -2815,7 +3253,7 @@
 
     function dualShowBackLoading(cap) {
         if (dualFrontMiniEl) dualFrontMiniEl.classList.add('hidden');
-        if (typeof dualHideBackMini === 'function') { try { dualHideBackMini(); } catch (e) {} }
+        if (typeof dualHideBackMini === 'function') { try { dualHideBackMini(); } catch (e) { } }
         if (dualResultCardEl) dualResultCardEl.classList.add('hidden');
         if (dualBackLoadingEl) dualBackLoadingEl.classList.remove('hidden');
         if (cap) {
@@ -2823,16 +3261,16 @@
             if (dualBackLoadingFileEl) dualBackLoadingFileEl.textContent = cap.filename + ' - ' + cap.widthPx + 'x' + cap.heightPx + 'px';
         }
         dualBackLoadingStart = Date.now();
-        if (dualBackLoadingTimer) { try { clearInterval(dualBackLoadingTimer); } catch (e) {} }
+        if (dualBackLoadingTimer) { try { clearInterval(dualBackLoadingTimer); } catch (e) { } }
         dualUpdateBackLoadingTimer();
-        try { dualBackLoadingTimer = setInterval(dualUpdateBackLoadingTimer, 1000); } catch (e) {}
+        try { dualBackLoadingTimer = setInterval(dualUpdateBackLoadingTimer, 1000); } catch (e) { }
         if (dualBackLoadingEl && dualBackLoadingEl.scrollIntoView) {
-            try { dualBackLoadingEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+            try { dualBackLoadingEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { }
         }
     }
 
     function dualHideBackLoading() {
-        if (dualBackLoadingTimer) { try { clearInterval(dualBackLoadingTimer); } catch (e) {} dualBackLoadingTimer = null; }
+        if (dualBackLoadingTimer) { try { clearInterval(dualBackLoadingTimer); } catch (e) { } dualBackLoadingTimer = null; }
         dualBackLoadingStart = 0;
         if (dualBackLoadingEl) dualBackLoadingEl.classList.add('hidden');
     }
@@ -3070,7 +3508,7 @@
                 dualFrontImgEl.src = cap.annotatedUrl || cap.url;
                 dualFrontImgEl.classList.remove('hidden');
             }
-            try { stopCamera(); } catch (e) {}
+            try { stopCamera(); } catch (e) { }
 
             var els1 = splitPanelEls('front', 1), els2 = splitPanelEls('front', 2);
             if (els1.mini.img) els1.mini.img.src = cap1.url;
@@ -3101,7 +3539,7 @@
                 dualShowMiniFeedback('Label terdeteksi! Memproses OCR Label 1 & 2...', false);
                 if (dualNextToBackEl) dualNextToBackEl.disabled = true;
                 if (dualResultCardEl) dualResultCardEl.classList.add('hidden');
-                try { dualHideBackLoading(); } catch (e) {}
+                try { dualHideBackLoading(); } catch (e) { }
                 dualHideBackMini();
             }
         } else {
@@ -3114,7 +3552,7 @@
                 dualBackImgEl.src = cap.annotatedUrl || cap.url;
                 dualBackImgEl.classList.remove('hidden');
             }
-            try { stopCamera(); } catch (e) {}
+            try { stopCamera(); } catch (e) { }
 
             var bEls1 = splitPanelEls('back', 1), bEls2 = splitPanelEls('back', 2);
             if (bEls1.mini.img) bEls1.mini.img.src = cap1.url;
@@ -3166,6 +3604,7 @@
                 }
                 dualUpdateSaveState();
                 dualUpdateProcessAllState();
+                refScheduleDraftSave();
             }
         }
 
@@ -3234,7 +3673,7 @@
                 // Bila Sisi Belakang SUDAH pernah difoto (mis. Retake Front dari layar review):
                 // langsung kembali ke layar review agar operator tidak perlu memfoto ulang belakang.
                 if (lastCaptureBack) {
-                    try { stopCamera(); } catch (e) {}
+                    try { stopCamera(); } catch (e) { }
                     if (dualFrontMiniEl) dualFrontMiniEl.classList.add('hidden');
                     dualEnterDualResult();
                     return;
@@ -3253,7 +3692,7 @@
                 splitSetAdjustVisible('front', true);
                 splitSetTripleVisible('front', false);
                 if (dualResultCardEl) dualResultCardEl.classList.add('hidden');
-                try { dualHideBackLoading(); } catch (e) {}
+                try { dualHideBackLoading(); } catch (e) { }
                 dualHideBackMini();
             } else {
                 dualRevokeSide('back');
@@ -3265,23 +3704,24 @@
 
                 // Sisi Belakang sudah di-capture -> kedua sisi lengkap!
                 // Matikan kamera dan langsung buka Layar Review Tunggal (dual-result-card).
-                try { stopCamera(); } catch (e) {}
+                try { stopCamera(); } catch (e) { }
                 if (dualFrontMiniEl) dualFrontMiniEl.classList.add('hidden');
-                try { dualHideBackLoading(); } catch (e) {}
+                try { dualHideBackLoading(); } catch (e) { }
                 dualHideBackMini();
                 dualEnterDualResult();
             }
             dualUpdateSaveState();
+            refScheduleDraftSave();
         }, 'image/png');
     }
 
     function dualGetAbort(side) {
         if (side === 'front') {
-            try { if (dualOcrAbortFront) dualOcrAbortFront.abort(); } catch (e) {}
+            try { if (dualOcrAbortFront) dualOcrAbortFront.abort(); } catch (e) { }
             try { dualOcrAbortFront = (typeof AbortController !== 'undefined') ? new AbortController() : null; } catch (e) { dualOcrAbortFront = null; }
             return dualOcrAbortFront;
         }
-        try { if (dualOcrAbortBack) dualOcrAbortBack.abort(); } catch (e) {}
+        try { if (dualOcrAbortBack) dualOcrAbortBack.abort(); } catch (e) { }
         try { dualOcrAbortBack = (typeof AbortController !== 'undefined') ? new AbortController() : null; } catch (e) { dualOcrAbortBack = null; }
         return dualOcrAbortBack;
     }
@@ -3290,7 +3730,7 @@
         var cap = (side === 'front') ? lastCaptureFront : lastCaptureBack;
         if (!cap || !cap.blob) return;
         var token = '';
-        try { token = sessionStorage.getItem('label_inspection_token') || localStorage.getItem('label_inspection_token') || ''; } catch (e) {}
+        try { token = sessionStorage.getItem('label_inspection_token') || localStorage.getItem('label_inspection_token') || ''; } catch (e) { }
         if (!token) { dualRenderOcrError(side, 'Sesi telah berakhir. Silakan login kembali.'); return; }
         var aborter = dualGetAbort(side);
         dualSetBadge(side === 'front' ? dualFrontBadgeEl : dualBackBadgeEl, 'processing', 'processing');
@@ -3319,7 +3759,7 @@
         if (aborter && aborter.signal) fetchOpts.signal = aborter.signal;
         var capturedFilename = cap.filename;
         fetch('/api/ocr/preview', fetchOpts).then(function (res) {
-            if (res.status === 401) { try { sessionStorage.removeItem('label_inspection_token'); } catch (e) {} throw new Error('UNAUTHORIZED'); }
+            if (res.status === 401) { try { sessionStorage.removeItem('label_inspection_token'); } catch (e) { } throw new Error('UNAUTHORIZED'); }
             if (res.status === 429) return res.json().then(function (d) {
                 var wait = (d && d.retry_after_seconds) || 60;
                 throw new Error('RATE_LIMITED:' + wait);
@@ -3373,7 +3813,7 @@
             return;
         }
         var token = '';
-        try { token = sessionStorage.getItem('label_inspection_token'); } catch (e) {}
+        try { token = sessionStorage.getItem('label_inspection_token'); } catch (e) { }
         if (!token) return;
         var jitter = Math.floor(Math.random() * 500);
         var delay = attempt === 0 ? 0 : OCR_POLL_INTERVAL_MS + jitter;
@@ -3425,14 +3865,14 @@
         var els = splitPanelEls(side, idx);
         if (!cap || !cap.blob) {
             dualRenderSplitOcrError(side, idx, 'Capture belahan hilang. Tekan Simpan ulang sisi ini.');
-            if (typeof doneCb === 'function') { try { doneCb(); } catch (e) {} }
+            if (typeof doneCb === 'function') { try { doneCb(); } catch (e) { } }
             return;
         }
         var token = '';
-        try { token = sessionStorage.getItem('label_inspection_token') || localStorage.getItem('label_inspection_token') || ''; } catch (e) {}
+        try { token = sessionStorage.getItem('label_inspection_token') || localStorage.getItem('label_inspection_token') || ''; } catch (e) { }
         if (!token) {
             dualRenderSplitOcrError(side, idx, 'Sesi telah berakhir. Silakan login kembali.');
-            if (typeof doneCb === 'function') { try { doneCb(); } catch (e) {} }
+            if (typeof doneCb === 'function') { try { doneCb(); } catch (e) { } }
             return;
         }
         var aborter = null;
@@ -3446,7 +3886,7 @@
         refreshSplitView(side);
         // Paritas Front: section 3 gambar Back tetap tampil selama OCR (jangan tutup dengan loader).
         // Loader hanya disembunyikan defensif (anti sisa dari alur lama / race).
-        try { dualHideBackLoading(); } catch (e) {}
+        try { dualHideBackLoading(); } catch (e) { }
         var inReviewNow = (dualSide === 'done') || !!(dualResultCardEl && !dualResultCardEl.classList.contains('hidden'));
         if (side === 'back' && dualBackMiniEl && !inReviewNow) dualBackMiniEl.classList.remove('hidden');
         dualUpdateSaveState();
@@ -3471,7 +3911,7 @@
         if (aborter && aborter.signal) fetchOpts.signal = aborter.signal;
         var capturedFilename = cap.filename;
         fetch('/api/ocr/preview', fetchOpts).then(function (res) {
-            if (res.status === 401) { try { sessionStorage.removeItem('label_inspection_token'); } catch (e) {} throw new Error('UNAUTHORIZED'); }
+            if (res.status === 401) { try { sessionStorage.removeItem('label_inspection_token'); } catch (e) { } throw new Error('UNAUTHORIZED'); }
             if (res.status === 429) return res.json().then(function (d) {
                 var wait = (d && d.retry_after_seconds) || 60;
                 throw new Error('RATE_LIMITED:' + wait);
@@ -3499,16 +3939,16 @@
                 var syncFn = syncOcr.original_filename || syncOcr.filename || capturedFilename;
                 var cur = splitGetCap(side, idx);
                 if (!cur || (syncFn && syncFn !== cur.filename)) {
-                    if (typeof doneCb === 'function') { try { doneCb(); } catch (e) {} }
+                    if (typeof doneCb === 'function') { try { doneCb(); } catch (e) { } }
                     return;
                 }
                 dualRenderSplitOcrResult(side, idx, syncOcr);
-                if (typeof doneCb === 'function') { try { doneCb(); } catch (e) {} }
+                if (typeof doneCb === 'function') { try { doneCb(); } catch (e) { } }
                 return;
             }
             if (data && (data.status === 'empty' || (data.data && (data.data.ocr_status === 'empty' || data.data.status === 'empty')))) {
                 dualRenderSplitOcrError(side, idx, 'OCR kosong Label ' + idx + ' - gambar terlalu gelap. Coba Retake sisi ini.');
-                if (typeof doneCb === 'function') { try { doneCb(); } catch (e) {} }
+                if (typeof doneCb === 'function') { try { doneCb(); } catch (e) { } }
                 return;
             }
             dualPollSplitOcr(side, idx, capturedFilename, 0, doneCb);
@@ -3523,7 +3963,7 @@
             } else {
                 dualRenderSplitOcrError(side, idx, (err && err.message) || 'Gagal memproses OCR Label ' + idx + '.');
             }
-            if (typeof doneCb === 'function') { try { doneCb(); } catch (e) {} }
+            if (typeof doneCb === 'function') { try { doneCb(); } catch (e) { } }
         });
     }
 
@@ -3533,11 +3973,11 @@
         if (!cur || filename !== cur.filename) return;
         if (attempt >= OCR_POLL_MAX_ATTEMPTS) {
             dualRenderSplitOcrError(side, idx, 'Masih processing Label ' + idx + ' setelah 120 detik. Klik Cek Lagi (tanpa kirim ulang).');
-            if (typeof doneCb === 'function') { try { doneCb(); } catch (e) {} }
+            if (typeof doneCb === 'function') { try { doneCb(); } catch (e) { } }
             return;
         }
         var token = '';
-        try { token = sessionStorage.getItem('label_inspection_token'); } catch (e) {}
+        try { token = sessionStorage.getItem('label_inspection_token'); } catch (e) { }
         if (!token) return;
         var jitter = Math.floor(Math.random() * 500);
         var delay = attempt === 0 ? 0 : OCR_POLL_INTERVAL_MS + jitter;
@@ -3562,30 +4002,30 @@
                     var pf = payload.original_filename || payload.filename || '';
                     if (pf && pf !== filename) { dualPollSplitOcr(side, idx, filename, attempt + 1, doneCb); return; }
                     dualRenderSplitOcrResult(side, idx, payload);
-                    if (typeof doneCb === 'function') { try { doneCb(); } catch (e) {} }
+                    if (typeof doneCb === 'function') { try { doneCb(); } catch (e) { } }
                     return;
                 }
                 if (payload && payload.status === 'empty') {
                     dualRenderSplitOcrError(side, idx, 'OCR kosong Label ' + idx + '. Coba Retake sisi ini.');
-                    if (typeof doneCb === 'function') { try { doneCb(); } catch (e) {} }
+                    if (typeof doneCb === 'function') { try { doneCb(); } catch (e) { } }
                     return;
                 }
                 dualPollSplitOcr(side, idx, filename, attempt + 1, doneCb);
             }).catch(function (err) {
                 if (err && err.message === 'UNAUTHORIZED') {
                     dualRenderSplitOcrError(side, idx, 'Sesi berakhir. Silakan login kembali.');
-                    if (typeof doneCb === 'function') { try { doneCb(); } catch (e) {} }
+                    if (typeof doneCb === 'function') { try { doneCb(); } catch (e) { } }
                     return;
                 }
                 if (err && err.message === 'EMPTY') {
                     dualRenderSplitOcrError(side, idx, 'OCR kosong Label ' + idx + '.');
-                    if (typeof doneCb === 'function') { try { doneCb(); } catch (e) {} }
+                    if (typeof doneCb === 'function') { try { doneCb(); } catch (e) { } }
                     return;
                 }
                 if (err && err.message && err.message.indexOf('RATE_LIMITED') === 0) {
                     var w = parseInt(String(err.message).split(':')[1], 10) || 60;
                     dualRenderSplitOcrError(side, idx, 'Terlalu cepat Label ' + idx + ' - tunggu ' + w + ' detik.');
-                    if (typeof doneCb === 'function') { try { doneCb(); } catch (e) {} }
+                    if (typeof doneCb === 'function') { try { doneCb(); } catch (e) { } }
                     return;
                 }
                 dualPollSplitOcr(side, idx, filename, attempt + 1, doneCb);
@@ -3611,7 +4051,7 @@
         var inReviewSplit = (dualSide === 'done') || !!(dualResultCardEl && !dualResultCardEl.classList.contains('hidden'));
         // Pastikan loader mati + section Back tampil di semua status terminal (hanya di alur mini lama).
         if (side === 'back') {
-            try { dualHideBackLoading(); } catch (e) {}
+            try { dualHideBackLoading(); } catch (e) { }
             if (dualBackMiniEl && !inReviewSplit) dualBackMiniEl.classList.remove('hidden');
         }
         var cap = splitGetCap(side, idx);
@@ -3634,7 +4074,7 @@
         // Penanda checklist: ekstraksi selesai dan tampil di box.
         splitSetCheck(side, idx, true);
         refreshSplitView(side);
-        try { console.log('[OCR Split] ' + side + '-' + idx + ' cleaned_text:', cleaned); } catch (e) {}
+        try { console.log('[OCR Split] ' + side + '-' + idx + ' cleaned_text:', cleaned); } catch (e) { }
         if (side === 'front' && doneFront1 && doneFront2) {
             dualSetBadge(dualFrontBadgeEl, 'success', 'success');
             if (!inReviewSplit) {
@@ -3659,13 +4099,14 @@
         }
         // Paritas Front: Back done TIDAK auto ke Result — tunggu klik Next (dualGoToResult).
         dualUpdateSaveState();
+        refScheduleDraftSave();
     }
 
     function dualRenderSplitOcrError(side, idx, message) {
         var inReviewErr = (dualSide === 'done') || !!(dualResultCardEl && !dualResultCardEl.classList.contains('hidden'));
         // Pastikan loader mati + section Back tampil hanya jika sedang di alur mini lama.
         if (side === 'back') {
-            try { dualHideBackLoading(); } catch (e) {}
+            try { dualHideBackLoading(); } catch (e) { }
             if (dualBackMiniEl && !inReviewErr) dualBackMiniEl.classList.remove('hidden');
         }
         splitSetDone(side, idx, false);
@@ -3697,7 +4138,7 @@
         var inReviewOld = (dualSide === 'done') || !!(dualResultCardEl && !dualResultCardEl.classList.contains('hidden'));
         // Pastikan loader mati + section Back tampil di jalur lama juga (hanya bila bukan di Review 2 Sisi).
         if (side === 'back') {
-            try { dualHideBackLoading(); } catch (e) {}
+            try { dualHideBackLoading(); } catch (e) { }
             if (dualBackMiniEl && !inReviewOld) dualBackMiniEl.classList.remove('hidden');
         }
         var dataFilename = data.original_filename || data.filename || '';
@@ -3748,13 +4189,13 @@
             dualSetProcessUI('front', true);
         } else {
             dualBackDone = false;
-            try { dualHideBackLoading(); } catch (e) {}
+            try { dualHideBackLoading(); } catch (e) { }
             if (dualBackTextEl) dualBackTextEl.textContent = message;
             if (dualBackOcrEl) dualBackOcrEl.textContent = message;
             dualSetBadge(dualBackBadgeEl, 'failed', 'failed');
             dualShowSaveFeedback('Back: ' + message + ' - koreksi rotasi lalu Proses ulang atau Retake.', true);
             dualShowBackMiniFeedback(message + ' - koreksi rotasi lalu Proses ulang.', true);
-            if (lastCaptureBack) { try { dualShowBackMini(lastCaptureBack); } catch (e) {} }
+            if (lastCaptureBack) { try { dualShowBackMini(lastCaptureBack); } catch (e) { } }
             dualSetRotateUI('back', true);
             dualSetProcessUI('back', true);
             if (dualFrontMiniEl) dualFrontMiniEl.classList.add('hidden');
@@ -3763,11 +4204,11 @@
             if (dualFrontImgEl && lastCaptureFront) dualFrontImgEl.src = lastCaptureFront.url;
             if (dualBackImgEl && lastCaptureBack) dualBackImgEl.src = lastCaptureBack.url;
             if (dualFrontTextEl && pendingOcrFront) dualFrontTextEl.textContent = pendingOcrFront.cleaned_text || '-';
-            if (typeof dualUpdateResultMeta === 'function') { try { dualUpdateResultMeta(); } catch (e) {} }
+            if (typeof dualUpdateResultMeta === 'function') { try { dualUpdateResultMeta(); } catch (e) { } }
             dualSetStageInfo('back');
             dualSide = dualFrontDone ? 'done' : 'back';
             if (dualResultCardEl && dualResultCardEl.scrollIntoView) {
-                try { dualResultCardEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+                try { dualResultCardEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { }
             }
         }
         dualUpdateSaveState();
@@ -3776,13 +4217,13 @@
     function dualGoToBack() {
         if (!lastCaptureFront) { dualShowMiniFeedback('Capture Front terlebih dahulu.', true); return; }
         dualSide = 'back';
-        try { dualHideBackLoading(); } catch (e) {}
-        try { dualHideBackMini(); } catch (e) {}
+        try { dualHideBackLoading(); } catch (e) { }
+        try { dualHideBackMini(); } catch (e) { }
         if (dualFrontMiniEl) dualFrontMiniEl.classList.add('hidden');
         if (dualResultCardEl) dualResultCardEl.classList.add('hidden');
         dualSetStageInfo('back');
         dualApplyStageToCamera();
-        try { startCamera(); } catch (e) {}
+        try { startCamera(); } catch (e) { }
         if (lastCaptureBack && dualBackImgEl) dualBackImgEl.src = lastCaptureBack.url;
     }
 
@@ -3793,9 +4234,9 @@
 
     function dualEnterDualResult() {
         dualSide = 'done';
-        try { stopCamera(); } catch (e) {}
-        try { dualHideBackLoading(); } catch (e) {}
-        try { dualHideBackMini(); } catch (e) {}
+        try { stopCamera(); } catch (e) { }
+        try { dualHideBackLoading(); } catch (e) { }
+        try { dualHideBackMini(); } catch (e) { }
         if (dualFrontMiniEl) dualFrontMiniEl.classList.add('hidden');
         if (resultCard) resultCard.classList.add('hidden');
         if (scanHeader) scanHeader.classList.add('hidden');
@@ -3837,28 +4278,28 @@
         dualUpdateSaveState();
         dualUpdateProcessAllState();
         if (dualResultCardEl && dualResultCardEl.scrollIntoView) {
-            try { dualResultCardEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+            try { dualResultCardEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { }
         }
     }
 
     function dualRetake(side) {
-        try { dualHideBackLoading(); } catch (e) {}
+        try { dualHideBackLoading(); } catch (e) { }
         var oldFn = (side === 'front' ? (lastCaptureFront && lastCaptureFront.filename) : (lastCaptureBack && lastCaptureBack.filename)) || '';
         try {
             if (side === 'front' && dualOcrAbortFront) dualOcrAbortFront.abort();
             if (side === 'back' && dualOcrAbortBack) dualOcrAbortBack.abort();
-        } catch (e) {}
+        } catch (e) { }
         if (side === 'front') dualOcrAbortFront = null; else dualOcrAbortBack = null;
         if (oldFn) {
             var token = '';
-            try { token = sessionStorage.getItem('label_inspection_token'); } catch (e) {}
+            try { token = sessionStorage.getItem('label_inspection_token'); } catch (e) { }
             if (token) {
                 fetch('/api/ocr/retake-cleanup', {
                     method: 'POST',
                     headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'Accept': 'application/json' },
                     body: JSON.stringify({ filename: oldFn })
                 }).then(function (r) { return r.json(); })
-                    .catch(function (e) {});
+                    .catch(function (e) { });
             }
         }
         splitAbortAll(side);
@@ -3871,7 +4312,7 @@
                     headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'Accept': 'application/json' },
                     body: JSON.stringify({ filename: sc.filename })
                 }).then(function (r) { return r.json(); })
-                    .catch(function (e) {});
+                    .catch(function (e) { });
             }
         });
         splitRevokeSide(side);
@@ -3914,7 +4355,8 @@
         }
         dualApplyStageToCamera();
         dualUpdateSaveState();
-        try { startCamera(); } catch (e) {}
+        refScheduleDraftSave();
+        try { startCamera(); } catch (e) { }
     }
 
     function dualAppendOcr(fd, ocr) {
@@ -3958,20 +4400,20 @@
             },
             body: fd
         })
-        .then(function (res) {
-            if (res.status === 401) throw new Error('UNAUTHORIZED');
-            var ct = res.headers.get('content-type') || '';
-            if (!res.ok) {
-                if (ct.indexOf('application/json') !== -1) {
-                    return res.json().then(function (d) { throw new Error((d && d.message) || ('HTTP ' + res.status)); });
+            .then(function (res) {
+                if (res.status === 401) throw new Error('UNAUTHORIZED');
+                var ct = res.headers.get('content-type') || '';
+                if (!res.ok) {
+                    if (ct.indexOf('application/json') !== -1) {
+                        return res.json().then(function (d) { throw new Error((d && d.message) || ('HTTP ' + res.status)); });
+                    }
+                    throw new Error('Server error (HTTP ' + res.status + ')');
                 }
-                throw new Error('Server error (HTTP ' + res.status + ')');
-            }
-            if (ct.indexOf('application/json') === -1) {
-                throw new Error('Respon server bukan format JSON yang valid');
-            }
-            return res.json();
-        });
+                if (ct.indexOf('application/json') === -1) {
+                    throw new Error('Respon server bukan format JSON yang valid');
+                }
+                return res.json();
+            });
     }
 
     function dualSetSaving(busy, text) {
@@ -4002,7 +4444,7 @@
             return;
         }
         var token = '';
-        try { token = sessionStorage.getItem('label_inspection_token'); } catch (e) {}
+        try { token = sessionStorage.getItem('label_inspection_token'); } catch (e) { }
         if (!token) { dualShowSaveFeedback('Sesi telah berakhir. Silakan login kembali.', true); return; }
 
         var effectiveSetKey = dualSheetCount > 1 ? dualEnsureSetKey() : null;
@@ -4013,8 +4455,8 @@
                 [
                     { key: 'front1', capKey: 'splitFrontA', ocrKey: 'ocrFront1', refKey: 'refFront1', label: 'Front Label 1' },
                     { key: 'front2', capKey: 'splitFrontB', ocrKey: 'ocrFront2', refKey: 'refFront2', label: 'Front Label 2' },
-                    { key: 'back1',  capKey: 'splitBackA',  ocrKey: 'ocrBack1',  refKey: 'refBack1',  label: 'Back Label 1' },
-                    { key: 'back2',  capKey: 'splitBackB',  ocrKey: 'ocrBack2',  refKey: 'refBack2',  label: 'Back Label 2' }
+                    { key: 'back1', capKey: 'splitBackA', ocrKey: 'ocrBack1', refKey: 'refBack1', label: 'Back Label 1' },
+                    { key: 'back2', capKey: 'splitBackB', ocrKey: 'ocrBack2', refKey: 'refBack2', label: 'Back Label 2' }
                 ].forEach(function (spec) {
                     queue.push({
                         sheetNo: sheetNo,
@@ -4078,7 +4520,7 @@
                 }).then(function (r) { return r.json(); })
                 : activateReferences(allIds, token);
             return actPromise.then(function () { return savedIds; }, function (actErr) {
-                try { console.warn('[REF] dual activate safety-net gagal, lanjut (server sudah auto-activate)', actErr); } catch (e) {}
+                try { console.warn('[REF] dual activate safety-net gagal, lanjut (server sudah auto-activate)', actErr); } catch (e) { }
                 return savedIds;
             });
         }).then(function (out) {
@@ -4086,12 +4528,13 @@
             dualSetSaving(false);
             var s1f1 = out.s1_front1 || allIds[0];
             var s1b1 = out.s1_back1 || allIds[2] || s1f1;
-            try { sessionStorage.setItem('last_reference_id', String(s1f1 || '')); } catch (e) {}
-            try { sessionStorage.setItem('last_reference_id_back', String(s1b1 || '')); } catch (e) {}
-            try { sessionStorage.setItem('last_reference_id_front2', String(out.s1_front2 || '')); } catch (e) {}
-            try { sessionStorage.setItem('last_reference_id_back2', String(out.s1_back2 || '')); } catch (e) {}
-            try { sessionStorage.setItem('last_reference_set_key', String(effectiveSetKey || '')); } catch (e) {}
-            try { sessionStorage.setItem('dual_base_stamp', String(dualBaseStamp || '')); } catch (e) {}
+            try { sessionStorage.setItem('last_reference_id', String(s1f1 || '')); } catch (e) { }
+            try { sessionStorage.setItem('last_reference_id_back', String(s1b1 || '')); } catch (e) { }
+            try { sessionStorage.setItem('last_reference_id_front2', String(out.s1_front2 || '')); } catch (e) { }
+            try { sessionStorage.setItem('last_reference_id_back2', String(out.s1_back2 || '')); } catch (e) { }
+            try { sessionStorage.setItem('last_reference_set_key', String(effectiveSetKey || '')); } catch (e) { }
+            try { sessionStorage.setItem('dual_base_stamp', String(dualBaseStamp || '')); } catch (e) { }
+            try { refClearSavedDraft(); } catch (e) { }
             if (successTitleEl) successTitleEl.textContent = totalItems + ' Label Tersimpan';
             if (successDescEl) {
                 successDescEl.textContent = dualSheetCount > 1
@@ -4101,7 +4544,7 @@
             showSuccess();
             var target = '/check?ref=' + encodeURIComponent(s1f1) + '&ref_back=' + encodeURIComponent(s1b1);
             if (effectiveSetKey) target += '&set=' + encodeURIComponent(effectiveSetKey);
-            try { window.__refGoCheck = target; } catch (e) {}
+            try { window.__refGoCheck = target; } catch (e) { }
             if (backToScanBtn) {
                 backToScanBtn.disabled = false;
                 backToScanBtn.innerHTML = 'Continue ke Check Label' +
@@ -4115,7 +4558,7 @@
             dualSetSaving(false);
             dualSetStageInfo('dual-ok');
             if (err && err.message === 'UNAUTHORIZED') {
-                try { sessionStorage.removeItem('label_inspection_token'); } catch (e) {}
+                try { sessionStorage.removeItem('label_inspection_token'); } catch (e) { }
                 dualShowSaveFeedback('Sesi telah berakhir. Silakan login kembali.', true);
                 return;
             }
@@ -4151,7 +4594,6 @@
     function refreshChooseList() {
         stopChoosePolling();
         if (chooseRefreshIcon) chooseRefreshIcon.classList.add('animate-spin');
-        chooseSideMapPromise = null;
         return Promise.resolve(fetchChooseList(false, true)).finally(function () {
             if (chooseRefreshIcon) {
                 setTimeout(function () { chooseRefreshIcon.classList.remove('animate-spin'); }, 400);
@@ -4166,27 +4608,24 @@
     }
 
     function revokeChooseBlobs() {
-        chooseBlobUrls.forEach(function (u) { try { URL.revokeObjectURL(u); } catch (e) {} });
+        chooseBlobUrls.forEach(function (u) { try { URL.revokeObjectURL(u); } catch (e) { } });
         chooseBlobUrls = [];
+        chooseImageCache = {};
+        chooseImagePromises = {};
     }
 
     function abortChooseFetch() {
-        if (chooseAbort) { try { chooseAbort.abort(); } catch (e) {} chooseAbort = null; }
+        if (chooseAbort) { try { chooseAbort.abort(); } catch (e) { } chooseAbort = null; }
     }
 
     function openChoosePanel() {
-        if (typeof stopCamera === 'function') { try { stopCamera(); } catch (e) {} }
+        if (typeof stopCamera === 'function') { try { stopCamera(); } catch (e) { } }
         if (menuStep) menuStep.classList.add('hidden');
         if (templateStep) templateStep.classList.add('hidden');
         if (scanStep) scanStep.classList.add('hidden');
         if (choosePanel) choosePanel.classList.remove('hidden');
         if (stepIndicator) stepIndicator.textContent = 'Pilih Reference';
         stopChoosePolling();
-        // Kick off peta sisi lokal paralel (best-effort) + daftar library; grouping menunggu keduanya.
-        try {
-            chooseSideMap = {};
-            chooseSideMapPromise = fetchChooseSideMap(getChooseToken());
-        } catch (e) { chooseSideMapPromise = null; }
         fetchChooseList(false, true);
     }
 
@@ -4202,58 +4641,193 @@
     }
 
     function updateChoosePager() {
-        if (choosePageInfo) choosePageInfo.textContent = chooseTotal > 0
-            ? ('Hal ' + choosePage + ' / ' + chooseTotalPages + ' · ' + chooseTotal + ' item')
-            : '-';
+        if (choosePageInfo) {
+            if (chooseTotal > 0) {
+                choosePageInfo.textContent = chooseTotalPages > 1
+                    ? ('Hal ' + choosePage + ' / ' + chooseTotalPages + ' · ' + chooseSets.length + ' set')
+                    : (chooseSets.length + ' set tersimpan');
+            } else {
+                choosePageInfo.textContent = '-';
+            }
+        }
         if (choosePrev) choosePrev.disabled = choosePage <= 1;
         if (chooseNext) chooseNext.disabled = choosePage >= chooseTotalPages;
     }
 
-    // ===== Peta sisi FRONT/BACK dari data lokal (1 sesi = 1 card, anti campur sesi) =====
-    // Sumber kebenaran sisi: filename lokal berpola -front/-back (ground truth),
-    // BUKAN urutan tampil API library. Best-effort: gagal -> peta kosong -> fallback temporal.
-    function buildChooseSideMap(rows) {
+    function escChooseHtml(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function chooseRowOcrStatus(ref) {
+        if (!ref) return 'missing';
+        var o = ref.ocr_result || ref.ocrResult || {};
+        return o.status || 'unknown';
+    }
+
+    // ===== C3: Grouping Multi-Lembar Utuh (1 Set Template = 1 Entri Master-Detail) =====
+    // Mengelompokkan baris dari /api/references berdasarkan template_set_key (prioritas 1),
+    // session_key / basis filename (prioritas 2), atau baris tunggal lama (prioritas 3).
+    function groupReferencesBySet(rows) {
         var map = {};
+        var order = [];
+
         (rows || []).forEach(function (r) {
-            var refId = r && r.fastapi_ref_id ? String(r.fastapi_ref_id) : '';
-            var fn = r && r.filename ? String(r.filename) : '';
-            if (!refId || !fn) return;
-            var m = fn.match(/-(front|back)(-\d+)?(\.[a-z0-9]+)?$/i);
-            if (!m) return;
-            var basis = '';
-            try { basis = dualBasisOf(fn); } catch (e) { basis = ''; }
-            if (!basis) return;
-            var idx = m[2] ? parseInt(m[2].slice(1), 10) : 1;
+            if (!r) return;
+            var fn = String(r.filename || '');
+            var setKey = r.template_set_key ? String(r.template_set_key).trim() : '';
+            var sessKey = r.session_key ? String(r.session_key).trim() : '';
+            var m = fn.match(/^(.*)-(front|back)(-\d+)?(\.[a-z0-9]+)?$/i);
+            var side = m ? m[2].toLowerCase() : String(r.side || 'single').toLowerCase();
+            var idx = (m && m[3]) ? parseInt(m[3].slice(1), 10) : 1;
             if (idx !== 2) idx = 1;
-            map[refId] = { side: m[1].toLowerCase(), idx: idx, sessionKey: basis, active: !!(r.active) };
+            var sheetNo = Math.max(1, parseInt(r.sheet_no, 10) || 1);
+            var sheetCount = Math.max(sheetNo, parseInt(r.sheet_count, 10) || 1);
+
+            var groupKey = '';
+            var isLegacySingle = false;
+            if (setKey) {
+                groupKey = 'tset:' + setKey;
+            } else if (m || sessKey) {
+                groupKey = 'sess:' + (sessKey || m[1]);
+            } else {
+                groupKey = 'row:' + String(r.id);
+                isLegacySingle = true;
+            }
+
+            if (!map[groupKey]) {
+                map[groupKey] = {
+                    key: groupKey,
+                    templateSetKey: setKey || null,
+                    sessionKey: sessKey || (m ? m[1] : '') || null,
+                    sheetCount: sheetCount,
+                    templateId: r.template_id || '',
+                    templateName: r.template_name || '',
+                    rawName: (r.name && String(r.name).trim() !== '') ? String(r.name).trim() : '',
+                    createdAt: r.created_at || r.updated_at || '',
+                    singleLegacy: isLegacySingle,
+                    allRows: [],
+                    sheets: {}
+                };
+                order.push(groupKey);
+            }
+
+            var grp = map[groupKey];
+            grp.sheetCount = Math.max(grp.sheetCount, sheetCount, sheetNo);
+            if (!grp.templateSetKey && setKey) grp.templateSetKey = setKey;
+            if (!grp.sessionKey && sessKey) grp.sessionKey = sessKey;
+            if (!grp.rawName && r.name && String(r.name).trim() !== '') grp.rawName = String(r.name).trim();
+            if (!grp.templateId && r.template_id) grp.templateId = r.template_id;
+            if (!grp.templateName && r.template_name) grp.templateName = r.template_name;
+            if (grp.singleLegacy && (sheetCount > 1 || m || sessKey)) grp.singleLegacy = false;
+            grp.allRows.push(r);
+
+            if (!grp.sheets[sheetNo]) {
+                grp.sheets[sheetNo] = {
+                    sheetNo: sheetNo,
+                    sessionKey: sessKey || '',
+                    front1: null,
+                    front2: null,
+                    back1: null,
+                    back2: null,
+                    rows: []
+                };
+            }
+            var sh = grp.sheets[sheetNo];
+            sh.rows.push(r);
+            if (!sh.sessionKey && sessKey) sh.sessionKey = sessKey;
+
+            if (side === 'front' || side === 'single') {
+                if (idx === 2 && !sh.front2) sh.front2 = r;
+                else if (idx === 1 && !sh.front1) sh.front1 = r;
+                else if (!sh.front1) sh.front1 = r;
+                else if (!sh.front2) sh.front2 = r;
+            } else if (side === 'back') {
+                if (idx === 2 && !sh.back2) sh.back2 = r;
+                else if (idx === 1 && !sh.back1) sh.back1 = r;
+                else if (!sh.back1) sh.back1 = r;
+                else if (!sh.back2) sh.back2 = r;
+            }
         });
-        return map;
+
+        return order.map(function (k) {
+            var g = map[k];
+            var hasFourSplitAnywhere = g.sheetCount > 1 || g.allRows.some(function (r) {
+                return /-(front|back)-2(\.[a-z0-9]+)?$/i.test(String(r.filename || ''));
+            });
+            var isTrueSingleFile = g.singleLegacy && g.sheetCount === 1 && g.allRows.length === 1;
+            var expectedPerSheet = isTrueSingleFile ? 1 : (hasFourSplitAnywhere ? 4 : 2);
+            g.expectedPerSheet = expectedPerSheet;
+
+            // Tentukan tanggal paling awal di set (saat mulai dibuat)
+            try {
+                var times = g.allRows
+                    .map(function (r) { return r.created_at || r.updated_at || ''; })
+                    .filter(Boolean)
+                    .map(function (ts) { return { raw: ts, ms: new Date(ts).getTime() }; })
+                    .filter(function (o) { return !isNaN(o.ms); });
+                if (times.length) {
+                    times.sort(function (a, b) { return a.ms - b.ms; });
+                    g.createdAt = times[0].raw;
+                }
+            } catch (e) { }
+
+            g.title = g.rawName || g.templateName || (g.allRows[0] && g.allRows[0].filename) || ('Reference #' + (g.allRows[0] ? g.allRows[0].id : '-'));
+
+            // Evaluasi kelengkapan & status OCR per lembar 1..sheetCount
+            var completedSheets = 0;
+            var missingReasons = [];
+            for (var s = 1; s <= g.sheetCount; s++) {
+                if (!g.sheets[s]) {
+                    g.sheets[s] = { sheetNo: s, sessionKey: '', front1: null, front2: null, back1: null, back2: null, rows: [] };
+                }
+                var sh = g.sheets[s];
+                var okSheet = false;
+                if (expectedPerSheet === 1) {
+                    okSheet = !!(sh.front1 || sh.rows[0]);
+                    if (!okSheet) missingReasons.push('Lembar ' + s + ': foto acuan belum ada');
+                } else if (expectedPerSheet === 2) {
+                    okSheet = !!(sh.front1 && sh.back1);
+                    if (!sh.front1) missingReasons.push('Lembar ' + s + ': sisi Depan belum ada');
+                    if (!sh.back1) missingReasons.push('Lembar ' + s + ': sisi Belakang belum ada');
+                } else {
+                    okSheet = !!(sh.front1 && sh.front2 && sh.back1 && sh.back2);
+                    var miss = [];
+                    if (!sh.front1 || !sh.front2) miss.push('Depan ' + [!sh.front1 ? '1' : '', !sh.front2 ? '2' : ''].filter(Boolean).join('&'));
+                    if (!sh.back1 || !sh.back2) miss.push('Belakang ' + [!sh.back1 ? '1' : '', !sh.back2 ? '2' : ''].filter(Boolean).join('&'));
+                    if (miss.length) missingReasons.push('Lembar ' + s + ': ' + miss.join(', ') + ' kosong');
+                }
+                sh.isComplete = okSheet;
+                sh.hasFailedOcr = sh.rows.some(function (r) { return chooseRowOcrStatus(r) === 'failed'; });
+                sh.hasPendingOcr = sh.rows.some(function (r) {
+                    var st = chooseRowOcrStatus(r);
+                    return st !== 'success' && st !== 'failed';
+                });
+                if (okSheet) completedSheets++;
+            }
+
+            g.completedSheets = completedSheets;
+            g.isComplete = completedSheets >= g.sheetCount && missingReasons.length === 0;
+            g.missingReasons = missingReasons;
+            g.hasFailedOcr = g.allRows.some(function (r) { return chooseRowOcrStatus(r) === 'failed'; });
+            g.hasPendingOcr = g.allRows.some(function (r) {
+                var st = chooseRowOcrStatus(r);
+                return st !== 'success' && st !== 'failed';
+            });
+            g.isActive = g.allRows.length > 0 && g.allRows.every(function (r) { return !!r.active; });
+            return g;
+        });
     }
 
-    function fetchChooseSideMap(token) {
-        chooseSideMapPromise = fetch('/api/references?per_page=50', {
-            headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' }
-        }).then(function (res) {
-            if (!res.ok) throw new Error('map HTTP ' + res.status);
-            return res.json();
-        }).then(function (json) {
-            var map = {};
-            try { map = buildChooseSideMap(json.data || []); } catch (e) { map = {}; }
-            chooseSideMap = map;
-            return map;
-        }).catch(function () {
-            chooseSideMap = {};
-            return {};
-        });
-        return chooseSideMapPromise;
-    }
-
-    function fetchChooseList(silent, forceFresh) {
+    function fetchChooseList(silent) {
         abortChooseFetch();
         if (!silent) {
             revokeChooseBlobs();
             setChooseLoading(true);
-            if (chooseGrid) chooseGrid.innerHTML = '';
+            if (chooseWorkspace) chooseWorkspace.classList.add('hidden');
             if (chooseEmpty) chooseEmpty.classList.add('hidden');
         }
         var token = getChooseToken();
@@ -4263,13 +4837,7 @@
             return Promise.reject(new Error('NO_TOKEN'));
         }
 
-        var baseEndpoint = chooseTab === 'mine' ? '/api/references' : '/api/references-library';
-        var perPage = chooseTab === 'mine' ? 32 : CHOOSE_PER_PAGE;
-        var url = baseEndpoint + '?per_page=' + perPage + '&page=' + choosePage + '&q=' + encodeURIComponent(chooseQ);
-        if (silent || forceFresh) {
-            url += '&fresh=1';
-        }
-
+        var url = '/api/references?per_page=' + CHOOSE_PER_PAGE + '&page=' + choosePage + '&q=' + encodeURIComponent(chooseQ);
         try { chooseAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null; }
         catch (e) { chooseAbort = null; }
         var opts = { headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' } };
@@ -4282,77 +4850,21 @@
         }).then(function (json) {
             chooseAbort = null;
             if (!silent) setChooseLoading(false);
-            if (!json.success && chooseTab === 'global') {
-                throw new Error(json.message || 'Library global tidak tersedia');
-            }
-            var cards, page, totalPages, total, mineGroups = null;
-            if (chooseTab === 'mine') {
-                var rows = json.data || [];
-                var meta = json.meta || {};
-                page = meta.current_page || 1;
-                totalPages = meta.last_page || 1;
-                total = (meta.total !== undefined) ? meta.total : rows.length;
-                try { mineGroups = dualGroupMineRows(rows); } catch (e) { mineGroups = null; }
-                cards = rows.map(function (r) {
-                    var ocr = r.ocr_result || r.ocrResult || {};
-                    // Nama popup diutamakan agar hasil simpan langsung terlihat di daftar.
-                    var displayName = (r.name && String(r.name).trim() !== '')
-                        ? String(r.name).trim()
-                        : ((r.template_id || '-') + ' — ' + (r.template_name || r.filename || ('#' + r.id)));
-                    return {
-                        kind: 'mine', id: r.id,
-                        title: displayName,
-                        subtitle: r.filename || '-',
-                        ocrStatus: ocr.status || 'unknown',
-                        createdAt: r.created_at || r.updated_at || '',
-                        active: !!r.active
-                    };
-                });
-            } else {
-                var items = json.items || [];
-                page = json.page || 1;
-                totalPages = json.total_pages || 1;
-                total = (json.total !== undefined) ? json.total : items.length;
-                cards = items.map(function (it) {
-                    return {
-                        kind: 'global', refId: it.ref_id,
-                        title: it.name || it.ref_id,
-                        subtitle: (it.template_id ? it.template_id + ' · ' : '') + (it.excerpt || '').slice(0, 60),
-                        ocrStatus: it.ocr_status || 'unknown',
-                        templateId: it.template_id || '',
-                        thumbUrl: it.thumb_url || null,
-                        createdAt: it.created_at || it.captured_at || it.updated_at || ''
-                    };
-                });
-            }
-            choosePage = page;
-            chooseTotalPages = Math.max(1, totalPages);
-            chooseTotal = total;
-            // Halaman kosong (mis. item terakhir di halaman ini baru dihapus) → mundur 1 halaman.
-            var gotCount = chooseTab === 'mine' ? (json.data || []).length : (json.items || []).length;
-            if (gotCount === 0 && choosePage > 1) {
+            var rows = json.data || [];
+            var meta = json.meta || {};
+            choosePage = meta.current_page || 1;
+            chooseTotalPages = Math.max(1, meta.last_page || 1);
+            chooseTotal = (meta.total !== undefined) ? meta.total : rows.length;
+
+            if (rows.length === 0 && choosePage > 1) {
                 choosePage = choosePage - 1;
                 updateChoosePager();
                 fetchChooseList();
                 return;
             }
-            if (chooseTab === 'mine' && mineGroups && mineGroups.length) {
-                var hasDual = mineGroups.some(function (gr) { return gr.front && gr.back; });
-                if (hasDual) { renderChooseDualMine(mineGroups); updateChoosePager(); return; }
-            }
-            if (chooseTab === 'global') {
-                // 1 sesi = 1 card (FRONT atas + BACK bawah); tunggu peta sisi lokal (best-effort).
-                updateChoosePager();
-                if (!chooseSideMapPromise || forceFresh) {
-                    try { chooseSideMapPromise = fetchChooseSideMap(token); } catch (e) { chooseSideMapPromise = null; }
-                }
-                Promise.resolve(chooseSideMapPromise).then(function () {
-                    try { renderChooseSessionsGlobal(groupGlobalSessions(cards)); }
-                    catch (e) { renderChooseGrid(cards); }
-                });
-                return;
-            }
-            renderChooseGrid(cards);
+
+            chooseSets = groupReferencesBySet(rows);
+            renderChooseMasterDetail();
             updateChoosePager();
         }).catch(function (err) {
             if (err && err.name === 'AbortError') return;
@@ -4361,656 +4873,514 @@
             updateChoosePager();
             if (err && err.message === 'UNAUTHORIZED') {
                 stopChoosePolling();
-                try { sessionStorage.removeItem('label_inspection_token'); } catch (e) {}
+                try { sessionStorage.removeItem('label_inspection_token'); } catch (e) { }
                 showChooseError('Sesi telah berakhir. Silakan login kembali.');
             } else if (!silent) {
-                if (chooseTab === 'global') {
-                    showChooseError((err && err.message) || 'Library tidak tersedia. Coba lagi.');
-                } else {
-                    showChooseError((err && err.message) || 'Gagal memuat daftar. Coba lagi.');
-                }
+                showChooseError((err && err.message) || 'Gagal memuat daftar reference. Coba lagi.');
             }
         });
     }
 
-    // Kelompokkan item library menjadi sesi: 1 sesi = 1 card (FRONT atas + BACK bawah).
-    // Prioritas 1 (eksak): sessionKey SAMA via peta lokal. Prioritas 2 (fallback ketat):
-    // success + template sama + selisih <= 10 detik + berurutan + belum berpasangan
-    // (yang lebih awal = FRONT, sesuai urutan push front-dulu). Sisanya -> single.
-    function groupGlobalSessions(cards) {
-        var sessions = [], byKey = {}, leftovers = [];
-        (cards || []).forEach(function (card) {
-            if (!card) return;
-            var hit = (card.refId && chooseSideMap) ? chooseSideMap[card.refId] : null;
-            card.side = hit ? hit.side : '';
-            card.idx = hit ? (hit.idx === 2 ? 2 : 1) : 1;
-            card.sessionKey = hit ? hit.sessionKey : '';
-            card.activeRef = !!(hit && hit.active);
-            card.active = !!(hit && hit.active);
-            if (hit && hit.sessionKey) {
-                var key = 'ex:' + hit.sessionKey;
-                if (!byKey[key]) { byKey[key] = { key: key, front1: null, front2: null, back1: null, back2: null, front: null, back: null, autoPair: false }; sessions.push(byKey[key]); }
-                var slot = byKey[key];
-                var s = hit.side;
-                var ix = (hit.idx === 2 ? 2 : 1);
-                var placed = false;
-                if (s === 'front') {
-                    if (ix === 1 && !slot.front1) { slot.front1 = card; placed = true; }
-                    else if (ix === 2 && !slot.front2) { slot.front2 = card; placed = true; }
-                    else if (!slot.front1) { slot.front1 = card; placed = true; }
-                    else if (!slot.front2) { slot.front2 = card; placed = true; }
-                } else if (s === 'back') {
-                    if (ix === 1 && !slot.back1) { slot.back1 = card; placed = true; }
-                    else if (ix === 2 && !slot.back2) { slot.back2 = card; placed = true; }
-                    else if (!slot.back1) { slot.back1 = card; placed = true; }
-                    else if (!slot.back2) { slot.back2 = card; placed = true; }
-                }
-                if (!placed) {
-                    // Duplikat sisi tak terduga: render sebagai sesi satu sisi (mate = placeholder).
-                    var dk = 'dup:' + card.refId;
-                    var solo = { key: dk, front1: null, front2: null, back1: null, back2: null, front: null, back: null, autoPair: false };
-                    if (s === 'front') { solo.front1 = card; solo.front = card; } else { solo.back1 = card; solo.back = card; }
-                    sessions.push(solo);
-                } else {
-                    slot.front = slot.front1 || slot.front2 || null;
-                    slot.back = slot.back1 || slot.back2 || null;
-                }
-            } else {
-                leftovers.push(card);
-            }
-        });
-        // Fallback temporal: hanya success + createdAt valid, urut waktu menaik.
-        var pool = leftovers.filter(function (card) {
-            if (!card || card.ocrStatus !== 'success' || !card.createdAt) return false;
-            try { return !isNaN(new Date(card.createdAt).getTime()); } catch (e) { return false; }
-        });
-        var rest = leftovers.filter(function (card) { return pool.indexOf(card) === -1; });
-        pool.sort(function (a, b) {
-            try { return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(); }
-            catch (e) { return 0; }
-        });
-        var used = {};
-        var i, autoCount = 0;
-        for (i = 0; i < pool.length - 1; i++) {
-            if (used[i]) continue;
-            var a = pool[i], b = pool[i + 1], ok = false;
-            try {
-                var ta = new Date(a.createdAt).getTime(), tb = new Date(b.createdAt).getTime();
-                ok = !used[i + 1] && (a.templateId || '') === (b.templateId || '') && (tb - ta) >= 0 && (tb - ta) <= 10000;
-            } catch (e) { ok = false; }
-            if (ok) {
-                used[i] = true; used[i + 1] = true; autoCount++;
-                sessions.push({ key: 'auto:' + a.refId + '+' + b.refId, front1: a, front2: null, back1: b, back2: null, front: a, back: b, autoPair: true });
-            }
+    function chooseSetStatusBadge(set) {
+        if (set.isActive) {
+            return { text: 'Aktif', cls: 'bg-[#E9F7F0] text-[#157F4D] border-[#B7E4CD]' };
         }
-        for (i = 0; i < pool.length; i++) {
-            if (!used[i]) rest.push(pool[i]);
-        }
-        rest.forEach(function (card) { sessions.push({ single: true, card: card }); });
-        return sessions;
-    }
-
-    function chooseCardShell(card) {
-        var wrap = document.createElement('div');
-        wrap.className = 'flex flex-col bg-[#F8F9FA] border border-[#6C757D]/20 rounded-2xl overflow-hidden shadow-sm';
-        function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
-        // Minimalist: header judul + Aktif sejajar, tanpa File/Capture/badge status.
-        // Tanggal sesi kecil rata kanan di bawah gambar sebagai pengganti badge.
-        var captureText = formatChooseDate(card.createdAt);
-        wrap.innerHTML =
-            '<div class="aspect-[4/3] bg-[#E9ECEF] flex items-center justify-center overflow-hidden relative">' +
-                '<span class="choose-img-loading text-xs text-[#6C757D]">Memuat...</span>' +
-                '<img alt="" class="hidden w-full h-full object-contain" />' +
-            '</div>' +
-            '<div class="p-2.5 flex flex-col gap-1 flex-1">' +
-                '<div class="flex items-center gap-2">' +
-                    '<p class="min-w-0 flex-1 text-[13px] font-bold text-[#212529] truncate" title="' + esc(card.title) + '">' + esc(card.title) + '</p>' +
-                    (card.active ? '<span class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold border bg-white text-[#212529] border-emerald-300">Aktif</span>' : '') +
-                '</div>' +
-                '<p class="mt-1 text-[10px] leading-tight text-[#6C757D] truncate text-right" title="' + esc(captureText) + '">' + esc(captureText) + '</p>' +
-                '<div class="mt-2 flex items-center gap-2">' +
-                    '<button type="button" class="choose-use-btn flex-1 min-w-0 inline-flex items-center justify-center px-2 py-1.5 rounded-xl bg-sky-600 text-white text-[13px] font-semibold transition shadow-sm hover:bg-sky-700 disabled:opacity-50 disabled:cursor-not-allowed">Gunakan</button>' +
-                    '<button type="button" title="Hapus capture ini" aria-label="Hapus capture ini" data-act="delete" class="choose-delete-btn inline-flex shrink-0 items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#E04438]/40 text-[#E04438] text-[12px] font-semibold transition hover:bg-[#E04438]/10 disabled:opacity-50 disabled:cursor-not-allowed"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>Delete</button>' +
-                '</div>' +
-            '</div>';
-        return wrap;
-    }
-
-    function dualMineCardShell(group) {
-        var wrap = document.createElement('div');
-        wrap.className = 'flex flex-col bg-[#E9ECEF] border border-[#6C757D]/30 rounded-2xl overflow-hidden shadow-sm p-3';
-        function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
-        var f1 = group.front1 || group.front || null;
-        var f2 = group.front2 || null;
-        var b1 = group.back1 || group.back || null;
-        var b2 = group.back2 || null;
-        var front = f1 || null, back = b1 || null;
-        var tpl = (front && front.template_id) || (back && back.template_id) || '-';
-        var tplName = (front && front.template_name) || (back && back.template_name) || '';
-        // Nama sesi popup diutamakan (front+back berbagi 1 nama sesi).
-        var sessName = (front && front.name && String(front.name).trim() !== '')
-            ? String(front.name).trim()
-            : ((back && back.name && String(back.name).trim() !== '') ? String(back.name).trim() : '');
-        var title = sessName !== '' ? esc(sessName + ' - 2 sisi') : esc(tpl + ' - ' + tplName + ' - 2 sisi');
-        // Minimalist: tanpa File/Capture per sisi. Satu tanggal sesi kecil rata kanan di bawah BACK.
-        // Badge Aktif tampil bila SELURUH belahan sesi active (1 set acuan kompak).
-        var allRefs = (group.allRows && group.allRows.length) ? group.allRows : [f1, f2, b1, b2].filter(function (r) { return !!r; });
-        var sheetCnt = parseInt(group.sheetCount, 10) || 1;
-        var isActive = allRefs.length > 0 && allRefs.every(function (r) { return !!r.active; });
-        var sessDateRaw = front ? (front.created_at || front.updated_at) : (back ? (back.created_at || back.updated_at) : '');
-        var sessDate = esc(formatChooseDate(sessDateRaw));
-        wrap.innerHTML =
-            '<div class="flex items-center gap-1.5">' +
-                '<p class="min-w-0 flex-1 text-sm font-bold text-[#212529] truncate" title="' + title + '">' + title + '</p>' +
-                (sheetCnt > 1 ? '<span class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold border bg-sky-50 text-sky-700 border-sky-300">' + sheetCnt + ' Lembar</span>' : '') +
-                (isActive ? '<span class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold border bg-white text-[#212529] border-emerald-300">Aktif</span>' : '') +
-            '</div>' +
-            '<div class="mt-3 flex flex-col gap-2">' +
-                '<figure class="bg-[#F8F9FA] rounded-xl border border-[#6C757D]/20 p-2 flex flex-col gap-2">' +
-                    '<span class="self-start px-2 py-0.5 rounded-full text-[11px] font-bold border bg-[#0284C7] text-white border-[#0284C7]">FRONT</span>' +
-                    '<div class="grid grid-cols-2 gap-1.5">' +
-                        '<div class="relative bg-[#212529] rounded-lg overflow-hidden flex items-center justify-center min-h-[4rem]"><span class="dual-img-loading text-xs text-[#6C757D]">Memuat...</span><img alt="Front 1" class="hidden w-full h-16 sm:h-20 object-contain" /><span class="absolute top-1 left-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#F8F9FA] border border-[#6C757D]/20 text-[#212529]">1</span></div>' +
-                        '<div class="relative bg-[#212529] rounded-lg overflow-hidden flex items-center justify-center min-h-[4rem]"><span class="dual-img-loading text-xs text-[#6C757D]">Memuat...</span><img alt="Front 2" class="hidden w-full h-16 sm:h-20 object-contain" /><span class="absolute top-1 left-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#F8F9FA] border border-[#6C757D]/20 text-[#212529]">2</span></div>' +
-                    '</div>' +
-                '</figure>' +
-                '<figure class="bg-[#F8F9FA] rounded-xl border border-[#6C757D]/20 p-2 flex flex-col gap-2">' +
-                    '<span class="self-start px-2 py-0.5 rounded-full text-[11px] font-bold border bg-[#0284C7] text-white border-[#0284C7]">BACK</span>' +
-                    '<div class="grid grid-cols-2 gap-1.5">' +
-                        '<div class="relative bg-[#212529] rounded-lg overflow-hidden flex items-center justify-center min-h-[4rem]"><span class="dual-img-loading text-xs text-[#6C757D]">Memuat...</span><img alt="Back 1" class="hidden w-full h-16 sm:h-20 object-contain" /><span class="absolute top-1 left-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#F8F9FA] border border-[#6C757D]/20 text-[#212529]">1</span></div>' +
-                        '<div class="relative bg-[#212529] rounded-lg overflow-hidden flex items-center justify-center min-h-[4rem]"><span class="dual-img-loading text-xs text-[#6C757D]">Memuat...</span><img alt="Back 2" class="hidden w-full h-16 sm:h-20 object-contain" /><span class="absolute top-1 left-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#F8F9FA] border border-[#6C757D]/20 text-[#212529]">2</span></div>' +
-                    '</div>' +
-                    '<p class="text-[10px] leading-tight text-[#6C757D] truncate text-right" title="' + sessDate + '">' + sessDate + '</p>' +
-                '</figure>' +
-            '</div>' +
-            '<div class="mt-3 flex items-center gap-2">' +
-                '<button type="button" class="dual-use-btn flex-1 min-w-0 inline-flex items-center justify-center px-2 py-2 rounded-xl bg-[#0284C7] text-white text-[13px] font-semibold transition shadow-sm hover:bg-[#0369A1] disabled:opacity-50 disabled:cursor-not-allowed">Gunakan</button>' +
-                '<button type="button" title="Hapus capture ini" aria-label="Hapus capture ini" data-act="delete" class="choose-delete-btn inline-flex shrink-0 items-center justify-center gap-1 px-2.5 py-2 rounded-xl border border-[#E04438]/40 text-[#E04438] text-[12px] font-semibold transition hover:bg-[#E04438]/10 disabled:opacity-50 disabled:cursor-not-allowed"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>Delete</button>' +
-            '</div>';
-        return wrap;
-    }
-
-    function renderChooseDualMine(groups) {
-        if (!chooseGrid) return;
-        chooseGrid.innerHTML = '';
-        if (!groups.length) { if (chooseEmpty) chooseEmpty.classList.remove('hidden'); stopChoosePolling(); return; }
-        if (chooseEmpty) chooseEmpty.classList.add('hidden');
-        var token = getChooseToken();
-        var anyPendingOnPage = false;
-        groups.forEach(function (group) {
-            if (group.single) {
-                var r = group.front;
-                var ocr = r.ocr_result || r.ocrResult || {};
-                var singleTitle = (r.name && String(r.name).trim() !== '')
-                    ? String(r.name).trim()
-                    : ((r.template_id || '-') + ' - ' + (r.template_name || r.filename));
-                var singleCard = { kind: 'mine', id: r.id, title: singleTitle, subtitle: r.filename || '-', ocrStatus: ocr.status || 'unknown', createdAt: r.created_at || r.updated_at || '', active: !!r.active };
-                var el = chooseCardShell(singleCard);
-                chooseGrid.appendChild(el);
-                var img = el.querySelector('img');
-                var loading = el.querySelector('.choose-img-loading');
-                var btn = el.querySelector('.choose-use-btn');
-                fetch('/api/references/' + encodeURIComponent(r.id) + '/image', {
-                    headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'image/*' }
-                }).then(function (res) {
-                    if (!res.ok) throw new Error('img');
-                    return res.blob();
-                }).then(function (blob) {
-                    var u = URL.createObjectURL(blob);
-                    chooseBlobUrls.push(u);
-                    img.src = u;
-                    img.classList.remove('hidden');
-                    if (loading) loading.remove();
-                }).catch(function () { if (loading) loading.textContent = 'Gambar tak tersedia'; });
-                btn.addEventListener('click', function () { useMineReference(r.id, btn); });
-                var delBtnDualSolo = el.querySelector('.choose-delete-btn');
-                if (delBtnDualSolo) delBtnDualSolo.addEventListener('click', function () {
-                    openDeleteModal({ files: [{ label: 'File', name: r.filename || '-' }], urls: ['/api/references/' + encodeURIComponent(r.id)] });
-                });
-                if (singleCard.ocrStatus === 'pending') {
-                    btn.disabled = true;
-                    btn.innerHTML = '<span class="inline-flex items-center gap-1.5"><svg class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg> Menunggu OCR...</span>';
-                    anyPendingOnPage = true;
-                }
-                return;
-            }
-            var del = dualMineCardShell(group);
-            chooseGrid.appendChild(del);
-            var imgs = del.querySelectorAll('img');
-            var loadings = del.querySelectorAll('.dual-img-loading');
-            var useBtn = del.querySelector('.dual-use-btn');
-            var gF1 = group.front1 || group.front || null;
-            var gF2 = group.front2 || null;
-            var gB1 = group.back1 || group.back || null;
-            var gB2 = group.back2 || null;
-            var isFourFile = !!(group.front2 || group.back2 || (gF1 && gF2) || (gB1 && gB2) || (gF1 && gF2 && gB1 && gB2));
-            // Heuristik sesi 4-file: ada belahan idx-2 ATAU keempat slot terisi sebagian.
-            // Sesi lama 2-file (tanpa idx) tetap 2 slot agar kompatibel.
-            if (!isFourFile) {
-                var filledCount = [gF1, gF2, gB1, gB2].filter(function (r) { return !!r; }).length;
-                if (filledCount > 2) isFourFile = true;
-            }
-            function loadSide(ref, idx, waitLabel) {
-                if (!ref) { if (loadings[idx]) loadings[idx].textContent = waitLabel || 'Menunggu sisi'; return; }
-                fetch('/api/references/' + encodeURIComponent(ref.id) + '/image', {
-                    headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'image/*' }
-                }).then(function (res) {
-                    if (!res.ok) throw new Error('img');
-                    return res.blob();
-                }).then(function (blob) {
-                    var u = URL.createObjectURL(blob);
-                    chooseBlobUrls.push(u);
-                    imgs[idx].src = u;
-                    imgs[idx].classList.remove('hidden');
-                    if (loadings[idx]) loadings[idx].remove();
-                }).catch(function () { if (loadings[idx]) loadings[idx].textContent = 'Gambar tak tersedia'; });
-            }
-            loadSide(gF1, 0, 'Menunggu sisi FRONT');
-            loadSide(gF2, 1, 'Menunggu sisi FRONT');
-            loadSide(gB1, 2, 'Menunggu sisi BACK');
-            loadSide(gB2, 3, 'Menunggu sisi BACK');
-            function mineOcrStatus(ref) {
-                if (!ref) return 'missing';
-                var o = ref.ocr_result || ref.ocrResult || {};
-                return o.status || 'unknown';
-            }
-            var grpSheetCount = parseInt(group.sheetCount, 10) || 1;
-            var presentMine = (grpSheetCount > 1 && group.allRows && group.allRows.length)
-                ? group.allRows
-                : [gF1, gF2, gB1, gB2].filter(function (r) { return !!r; });
-            var needMine = grpSheetCount > 1 ? (grpSheetCount * 4) : (isFourFile ? 4 : 2);
-            var missingMine = presentMine.length < needMine;
-            // Untuk sesi lama 2-file, kebutuhan = front1+back1.
-            if (grpSheetCount <= 1 && !isFourFile) missingMine = !(gF1 && gB1);
-            var hasFailedMine = presentMine.some(function (r) { return mineOcrStatus(r) === 'failed'; });
-            var hasPendingMine = presentMine.some(function (r) {
-                var s = mineOcrStatus(r);
-                return s !== 'success' && s !== 'failed';
-            });
-            if (hasPendingMine) anyPendingOnPage = true;
-            if (missingMine) { useBtn.disabled = true; useBtn.textContent = 'Menunggu pasangan'; useBtn.title = 'Belahan sesi belum lengkap'; }
-            else if (hasFailedMine) { useBtn.disabled = true; useBtn.textContent = 'OCR Gagal'; useBtn.title = 'OCR gagal — buat scan baru untuk label ini'; }
-            else if (hasPendingMine) {
-                useBtn.disabled = true;
-                useBtn.innerHTML = '<span class="inline-flex items-center gap-1.5"><svg class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg> Menunggu OCR...</span>';
-                useBtn.title = 'OCR masih diproses';
-            }
-            else {
-                useBtn.addEventListener('click', function () {
-                    var dualToken = getChooseToken();
-                    if (!dualToken) return;
-                    useBtn.disabled = true;
-                    useBtn.textContent = 'Mengaktifkan...';
-                    var ids = presentMine.map(function (r) { return r.id; });
-                    if (!ids.length) {
-                        if (group.front) ids.push(group.front.id);
-                        if (group.back) ids.push(group.back.id);
-                    }
-                    var actCall = group.templateSetKey
-                        ? fetch('/api/references/activate', {
-                            method: 'POST',
-                            headers: { 'Authorization': 'Bearer ' + dualToken, 'Content-Type': 'application/json', 'Accept': 'application/json' },
-                            body: JSON.stringify({ template_set_key: group.templateSetKey })
-                        }).then(function (r) { if (!r.ok) throw new Error('Gagal mengaktifkan'); return r.json(); })
-                        : activateReferences(ids, dualToken);
-                    actCall.then(function () {
-                        var refFrontId = (gF1 || group.front).id;
-                        var refBackId = (gB1 || group.back || gF1 || group.front).id;
-                        try { sessionStorage.setItem('last_reference_id', String(refFrontId)); } catch (e) {}
-                        try { sessionStorage.setItem('last_reference_id_back', String(refBackId)); } catch (e) {}
-                        try { sessionStorage.setItem('last_reference_set_key', String(group.templateSetKey || '')); } catch (e) {}
-                        var dst = '/check?ref=' + encodeURIComponent(refFrontId) + '&ref_back=' + encodeURIComponent(refBackId);
-                        if (group.templateSetKey) dst += '&set=' + encodeURIComponent(group.templateSetKey);
-                        window.location.href = dst;
-                    }).catch(function (err) {
-                        useBtn.disabled = false;
-                        useBtn.textContent = 'Gunakan';
-                        showChooseError((err && err.message) || 'Gagal mengaktifkan acuan. Coba lagi.');
-                    });
-                });
-            }
-            var dualDelBtn = del.querySelector('.choose-delete-btn');
-            if (dualDelBtn) dualDelBtn.addEventListener('click', function () {
-                var files = [], urls = [];
-                if (gF1) { files.push({ label: 'FRONT 1', name: gF1.filename || '-' }); }
-                if (gF2) { files.push({ label: 'FRONT 2', name: gF2.filename || '-' }); }
-                if (gB1) { files.push({ label: 'BACK 1', name: gB1.filename || '-' }); }
-                if (gB2) { files.push({ label: 'BACK 2', name: gB2.filename || '-' }); }
-                // Hapus 1 sesi atomik (4 belahan sekaligus) agar tak yatim.
-                // session_key dari baris (fallback basis filename pra-migrasi).
-                var sessKey = group.templateSetKey || (gF1 && gF1.session_key) || (gF2 && gF2.session_key) || (gB1 && gB1.session_key) || (gB2 && gB2.session_key) || (group.front && group.front.session_key) || (group.back && group.back.session_key) || group.basis || '';
-                if (sessKey) {
-                    urls.push('/api/references/session/' + encodeURIComponent(sessKey));
-                } else {
-                    if (gF1) urls.push('/api/references/' + encodeURIComponent(gF1.id));
-                    if (gF2) urls.push('/api/references/' + encodeURIComponent(gF2.id));
-                    if (gB1) urls.push('/api/references/' + encodeURIComponent(gB1.id));
-                    if (gB2) urls.push('/api/references/' + encodeURIComponent(gB2.id));
-                }
-                openDeleteModal({ files: files, urls: urls });
-            });
-        });
-        if (anyPendingOnPage) {
-            startChoosePolling();
-        } else {
-            stopChoosePolling();
-        }
-    }
-
-    function renderChooseGrid(cards) {
-        if (!chooseGrid) return;
-        chooseGrid.innerHTML = '';
-        if (!cards.length) {
-            if (chooseEmpty) chooseEmpty.classList.remove('hidden');
-            stopChoosePolling();
-            return;
-        }
-        if (chooseEmpty) chooseEmpty.classList.add('hidden');
-        var token = getChooseToken();
-        var anyPendingOnPage = false;
-        cards.forEach(function (card) {
-            var el = chooseCardShell(card);
-            chooseGrid.appendChild(el);
-            var img = el.querySelector('img');
-            var loading = el.querySelector('.choose-img-loading');
-            var btn = el.querySelector('.choose-use-btn');
-
-            if (card.kind === 'mine') {
-                // Gambar milik sendiri: fetch auth -> blob (img tag tak bisa kirim Bearer)
-                fetch('/api/references/' + encodeURIComponent(card.id) + '/image', {
-                    headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'image/*' }
-                }).then(function (res) {
-                    if (!res.ok) throw new Error('img');
-                    return res.blob();
-                }).then(function (blob) {
-                    var u = URL.createObjectURL(blob);
-                    chooseBlobUrls.push(u);
-                    img.src = u;
-                    img.classList.remove('hidden');
-                    if (loading) loading.remove();
-                }).catch(function () {
-                    if (loading) loading.textContent = 'Gambar tak tersedia';
-                });
-                btn.addEventListener('click', function () { useMineReference(card.id, btn); });
-                var delBtnMine = el.querySelector('.choose-delete-btn');
-                if (delBtnMine) delBtnMine.addEventListener('click', function () {
-                    openDeleteModal({ files: [{ label: 'File', name: card.subtitle || '-' }], urls: ['/api/references/' + encodeURIComponent(card.id)] });
-                });
-                if (card.ocrStatus === 'failed') {
-                    btn.disabled = true;
-                    btn.textContent = 'OCR Gagal';
-                    btn.title = 'OCR gagal — buat scan baru untuk label ini';
-                } else if (card.ocrStatus === 'pending') {
-                    btn.disabled = true;
-                    btn.innerHTML = '<span class="inline-flex items-center gap-1.5"><svg class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg> Menunggu OCR...</span>';
-                    btn.title = 'OCR masih diproses di latar belakang';
-                    anyPendingOnPage = true;
-                }
-            } else {
-                // Library Global: thumb public FastAPI, langsung <img> (tanpa auth/CORS issue)
-                if (card.thumbUrl) {
-                    img.src = card.thumbUrl;
-                    img.onload = function () { img.classList.remove('hidden'); if (loading) loading.remove(); };
-                    img.onerror = function () { if (loading) loading.textContent = 'Gambar tak tersedia'; };
-                } else if (loading) {
-                    loading.textContent = 'Tanpa pratinjau';
-                }
-                btn.addEventListener('click', function () { useGlobalReference(card, btn); });
-                var delBtnLib = el.querySelector('.choose-delete-btn');
-                if (delBtnLib) delBtnLib.addEventListener('click', function () {
-                    openDeleteModal({ files: [{ label: 'File', name: card.refId || '-' }], urls: ['/api/references-library/' + encodeURIComponent(card.refId)] });
-                });
-                if (card.ocrStatus === 'failed') {
-                    btn.disabled = true;
-                    btn.textContent = 'OCR Gagal';
-                } else if (card.ocrStatus === 'pending') {
-                    btn.disabled = true;
-                    btn.innerHTML = '<span class="inline-flex items-center gap-1.5"><svg class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg> Menunggu OCR...</span>';
-                    btn.title = 'OCR masih diproses di latar belakang';
-                    anyPendingOnPage = true;
-                }
-            }
-        });
-        if (anyPendingOnPage) {
-            startChoosePolling();
-        } else {
-            stopChoosePolling();
-        }
-    }
-
-    // 1 sesi = 1 card: blok FRONT di ATAS, blok BACK di BAWAH (tanpa teks hasil OCR).
-    // Tiap blok berisi 2 thumb berdampingan (Label 1 + Label 2).
-    function globalSessionCardShell(sess) {
-        var wrap = document.createElement('div');
-        wrap.className = 'flex flex-col bg-[#F8F9FA] border border-[#6C757D]/20 rounded-2xl overflow-hidden shadow-sm p-2.5';
-        function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
-        var f1 = sess.front1 || sess.front || null;
-        var f2 = sess.front2 || null;
-        var b1 = sess.back1 || sess.back || null;
-        var b2 = sess.back2 || null;
-        var t = f1 || b1 || f2 || b2 || {};
-        var title = esc((t.templateId ? t.templateId + ' — ' : '') + (t.title || '-'));
-        var earliestRaw = '';
-        try {
-            var times = [f1, f2, b1, b2].filter(function (c) { return c && c.createdAt; }).map(function (c) { return new Date(c.createdAt).getTime(); }).filter(function (v) { return !isNaN(v); });
-            if (times.length) {
-                var minT = Math.min.apply(null, times);
-                var pick = [f1, f2, b1, b2].filter(function (c) { return c && c.createdAt && new Date(c.createdAt).getTime() === minT; })[0];
-                earliestRaw = pick ? pick.createdAt : '';
-            }
-        } catch (e) {}
-        var presentAll = [f1, f2, b1, b2].filter(function (c) { return !!c; });
-        var sessActive = presentAll.length > 0 && presentAll.every(function (c) { return !!(c.activeRef || c.active); });
-        // Minimalist: tanpa File/Capture per sisi, tanpa badge status. Satu tanggal sesi kecil rata kanan di bawah BACK.
-        var sessDate = esc(formatChooseDate(earliestRaw));
-        var isFour = !!(sess.front2 || sess.back2 || presentAll.length > 2);
-        var waitingPair = isFour ? !(f1 && f2 && b1 && b2) : (!f1 || !b1);
-        var sessDateLine = waitingPair ? ('menunggu pasangan · ' + sessDate) : sessDate;
-        function thumbCell(card, label, num) {
-            var numTag = '<span class="absolute top-1 left-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#F8F9FA] border border-[#6C757D]/20 text-[#212529]">' + num + '</span>';
-            if (card && card.thumbUrl) {
-                return '<div class="relative bg-[#212529] rounded-lg overflow-hidden flex items-center justify-center"><span class="choose-img-loading text-xs text-[#6C757D]">Memuat...</span>' +
-                    '<img alt="' + label + ' ' + num + '" src="' + esc(card.thumbUrl) + '" class="choose-side-img hidden w-full h-16 sm:h-20 object-contain" />' + numTag + '</div>';
-            } else if (card) {
-                return '<div class="relative bg-[#212529] rounded-lg flex items-center justify-center h-16 sm:h-20"><span class="text-[11px] text-[#6C757D]">Tanpa pratinjau</span>' + numTag + '</div>';
-            } else {
-                return '<div class="relative rounded-lg border border-dashed border-[#6C757D]/40 flex items-center justify-center h-16 sm:h-20 bg-[#F8F9FA]"><span class="text-[11px] text-[#6C757D]">Menunggu sisi ' + label + '</span>' + numTag + '</div>';
-            }
-        }
-        function sideBlock(label, card1, card2) {
-            var hasAny = !!(card1 || card2);
-            var pillCls = hasAny
-                ? 'bg-[#0284C7] text-white border-[#0284C7]'
-                : 'bg-[#E9ECEF] text-[#6C757D] border-[#6C757D]/30';
-            var html = '<figure class="bg-[#E9ECEF] rounded-xl border border-[#6C757D]/20 p-2 flex flex-col gap-1">' +
-                '<span class="self-start px-2 py-0.5 rounded-full text-[10px] font-bold border ' + pillCls + '">' + label + '</span>';
-            html += '<div class="grid grid-cols-2 gap-1.5">' + thumbCell(card1, label, '1') + thumbCell(card2, label, '2') + '</div>';
-            return html + '</figure>';
-        }
-        wrap.innerHTML =
-            '<div class="flex items-center gap-2">' +
-                '<p class="min-w-0 flex-1 text-[13px] font-bold text-[#212529] truncate" title="' + title + '">' + title + '</p>' +
-                (sessActive ? '<span class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold border bg-white text-[#212529] border-emerald-300">Aktif</span>' : '') +
-            '</div>' +
-            (sess.autoPair ? '<p class="mt-1 text-[10px] leading-tight text-[#6C757D]">Pasangan otomatis · pastikan sesi sama</p>' : '') +
-            '<div class="mt-2 flex flex-col gap-2">' +
-                sideBlock('FRONT', f1, f2) +
-                sideBlock('BACK', b1, b2) +
-            '</div>' +
-            '<p class="mt-2 text-[10px] leading-tight text-[#6C757D] truncate text-right" title="' + esc(sessDateLine) + '">' + esc(sessDateLine) + '</p>' +
-            '<div class="mt-2 flex items-center gap-2">' +
-                '<button type="button" class="choose-use-btn flex-1 min-w-0 inline-flex items-center justify-center px-2 py-1.5 rounded-xl bg-sky-600 text-white text-[13px] font-semibold transition shadow-sm hover:bg-sky-700 disabled:opacity-50 disabled:cursor-not-allowed">Gunakan</button>' +
-                '<button type="button" title="Hapus capture ini" aria-label="Hapus capture ini" data-act="delete" class="choose-delete-btn inline-flex shrink-0 items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#E04438]/40 text-[#E04438] text-[12px] font-semibold transition hover:bg-[#E04438]/10 disabled:opacity-50 disabled:cursor-not-allowed"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>Delete</button>' +
-            '</div>';
-        return wrap;
-    }
-
-    function renderChooseSessionsGlobal(sessions) {
-        if (!chooseGrid) return;
-        chooseGrid.innerHTML = '';
-        if (!sessions.length) {
-            if (chooseEmpty) chooseEmpty.classList.remove('hidden');
-            stopChoosePolling();
-            return;
-        }
-        if (chooseEmpty) chooseEmpty.classList.add('hidden');
-        var anyPendingOnPage = false;
-        sessions.forEach(function (sess) {
-            // Single tak-berpasangan: card tunggal existing (tanpa excerpt) + wiring global existing.
-            if (sess.single) {
-                var card = sess.card;
-                var el = chooseCardShell(card);
-                chooseGrid.appendChild(el);
-                var img = el.querySelector('img');
-                var loading = el.querySelector('.choose-img-loading');
-                var btn = el.querySelector('.choose-use-btn');
-                if (card.thumbUrl) {
-                    img.src = card.thumbUrl;
-                    img.onload = function () { img.classList.remove('hidden'); if (loading) loading.remove(); };
-                    img.onerror = function () { if (loading) loading.textContent = 'Gambar tak tersedia'; };
-                } else if (loading) {
-                    loading.textContent = 'Tanpa pratinjau';
-                }
-                btn.addEventListener('click', function () { useGlobalReference(card, btn); });
-                var delBtnSolo = el.querySelector('.choose-delete-btn');
-                if (delBtnSolo) delBtnSolo.addEventListener('click', function () {
-                    openDeleteModal({ files: [{ label: 'File', name: card.refId || '-' }], urls: ['/api/references-library/' + encodeURIComponent(card.refId)] });
-                });
-                if (card.ocrStatus === 'failed') {
-                    btn.disabled = true;
-                    btn.textContent = 'OCR Gagal';
-                } else if (card.ocrStatus === 'pending') {
-                    btn.disabled = true;
-                    btn.innerHTML = '<span class="inline-flex items-center gap-1.5"><svg class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg> Menunggu OCR...</span>';
-                    btn.title = 'OCR masih diproses di latar belakang';
-                    anyPendingOnPage = true;
-                }
-                return;
-            }
-            var del = globalSessionCardShell(sess);
-            chooseGrid.appendChild(del);
-            var useBtn = del.querySelector('.choose-use-btn');
-            Array.prototype.forEach.call(del.querySelectorAll('img.choose-side-img'), function (im) {
-                var ld = im.parentNode ? im.parentNode.querySelector('.choose-img-loading') : null;
-                // Gambar sudah ada src (thumb public): bila cached dan complete, tampilkan langsung.
-                try {
-                    if (im.complete && im.naturalWidth > 0) { im.classList.remove('hidden'); if (ld) ld.remove(); return; }
-                } catch (e) {}
-                im.onload = function () { im.classList.remove('hidden'); if (ld) ld.remove(); };
-                im.onerror = function () { if (ld) ld.textContent = 'Gambar tak tersedia'; };
-            });
-            var gF1 = sess.front1 || sess.front || null;
-            var gF2 = sess.front2 || null;
-            var gB1 = sess.back1 || sess.back || null;
-            var gB2 = sess.back2 || null;
-            var presentG = [gF1, gF2, gB1, gB2].filter(function (c) { return !!c; });
-            var isFourG = !!(sess.front2 || sess.back2 || presentG.length > 2);
-            var missingG = isFourG ? (presentG.length < 4) : (!(gF1 && gB1));
-            var hasFailedG = presentG.some(function (c) { return (c.ocrStatus || '') === 'failed'; });
-            var hasPendingG = presentG.some(function (c) {
-                var s = c.ocrStatus || '';
-                return s !== 'success' && s !== 'failed';
-            });
-            if (hasPendingG) anyPendingOnPage = true;
-
-            if (!missingG && !hasFailedG && !hasPendingG) {
-                useBtn.addEventListener('click', function () { useGlobalPair(gF1, gF2, gB1, gB2, useBtn); });
-            } else {
-                useBtn.disabled = true;
-                if (missingG) {
-                    useBtn.textContent = 'Menunggu pasangan';
-                } else if (hasFailedG) {
-                    useBtn.textContent = 'OCR Gagal';
-                } else {
-                    useBtn.innerHTML = '<span class="inline-flex items-center gap-1.5"><svg class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg> Menunggu OCR...</span>';
-                    useBtn.title = 'OCR masih diproses di latar belakang';
-                }
-            }
-            var delBtnSess = del.querySelector('.choose-delete-btn');
-            if (delBtnSess) delBtnSess.addEventListener('click', function () {
-                var files = [], urls = [];
-                if (gF1) { files.push({ label: 'FRONT 1', name: gF1.refId || '-' }); urls.push('/api/references-library/' + encodeURIComponent(gF1.refId)); }
-                if (gF2) { files.push({ label: 'FRONT 2', name: gF2.refId || '-' }); urls.push('/api/references-library/' + encodeURIComponent(gF2.refId)); }
-                if (gB1) { files.push({ label: 'BACK 1', name: gB1.refId || '-' }); urls.push('/api/references-library/' + encodeURIComponent(gB1.refId)); }
-                if (gB2) { files.push({ label: 'BACK 2', name: gB2.refId || '-' }); urls.push('/api/references-library/' + encodeURIComponent(gB2.refId)); }
-                openDeleteModal({ files: files, urls: urls });
-            });
-        });
-
-        if (anyPendingOnPage) {
-            startChoosePolling();
-        } else {
-            stopChoosePolling();
-        }
-    }
-
-    // Jalur B sesi: import FRONT 1+2 lalu BACK 1+2 berurutan (dedup server aman),
-    // lalu ke /check?ref=&ref_back=. Tetap TANPA scan/OCR ulang.
-    // session_key bersama agar 4 import terikat 1 sesi (badge Aktif kompak).
-    // Format library lama tanpa idx (2 belahan) tetap jalan: hanya yang ada yang diimport.
-    function useGlobalPair(f1, f2, b1, b2, btn) {
-        // Kompatibel pemanggil lama 3-arg (front, back, btn).
-        if (arguments.length === 3) {
-            btn = b1; b1 = f2; f2 = null; b2 = null;
-        }
-        var front1 = f1 || null, front2 = f2 || null, back1 = b1 || null, back2 = b2 || null;
-        var token = getChooseToken();
-        if (!token || (!front1 && !back1)) return;
-        var libSession = 'lib-' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
-        libSession = libSession.replace(/[^A-Za-z0-9\-_]/g, '').slice(0, 64);
-        function payloadFor(card, side) {
-            var meta = (card.templateId && templateMetaById(card.templateId)) || templateMetaById('M');
+        if (!set.isComplete) {
             return {
-                fastapi_ref_id: card.refId,
-                template_id: meta.id,
-                template_name: meta.name,
-                template_width: meta.width * 10,
-                template_height: meta.height * 10,
-                session_key: libSession,
-                side: side
+                text: set.sheetCount > 1 ? ('Belum lengkap (' + set.completedSheets + '/' + set.sheetCount + ')') : 'Belum lengkap',
+                cls: 'bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]'
             };
         }
-        function postOne(card, side) {
-            return fetch('/api/references/import', {
-                method: 'POST',
-                headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'Accept': 'application/json' },
-                body: JSON.stringify(payloadFor(card, side))
-            }).then(function (res) {
-                if (!res.ok) return res.json().then(function (d) { throw new Error((d && d.message) || 'Gagal menyalin'); });
-                return res.json();
+        if (set.hasFailedOcr) {
+            return { text: 'OCR Gagal', cls: 'bg-[#E04438]/10 text-[#E04438] border-[#E04438]/30' };
+        }
+        if (set.hasPendingOcr) {
+            return { text: 'OCR...', cls: 'bg-[#EFF6FA] text-[#0B6E99] border-[#0B6E99]/30' };
+        }
+        return null;
+    }
+
+    function getSelectedChooseSet() {
+        for (var i = 0; i < chooseSets.length; i++) {
+            if (chooseSets[i].key === chooseSelectedSetKey) return chooseSets[i];
+        }
+        return null;
+    }
+
+    // ===== C4: Render Master-Detail & Lazy Image Cache =====
+    function renderChooseMasterDetail() {
+        if (!chooseList) return;
+        chooseList.innerHTML = '';
+
+        if (!chooseSets.length) {
+            if (chooseWorkspace) chooseWorkspace.classList.add('hidden');
+            if (chooseEmpty) chooseEmpty.classList.remove('hidden');
+            if (chooseSetCount) chooseSetCount.textContent = '0 set';
+            stopChoosePolling();
+            return;
+        }
+
+        if (chooseEmpty) chooseEmpty.classList.add('hidden');
+        if (chooseWorkspace) chooseWorkspace.classList.remove('hidden');
+        if (chooseSetCount) chooseSetCount.textContent = chooseSets.length + ' set';
+
+        // Pertahankan pilihan aktif saat silent polling; jika belum ada, pilih yang Aktif atau item pertama
+        var current = getSelectedChooseSet();
+        if (!current) {
+            var activeSet = null;
+            for (var i = 0; i < chooseSets.length; i++) {
+                if (chooseSets[i].isActive) { activeSet = chooseSets[i]; break; }
+            }
+            current = activeSet || chooseSets[0];
+            chooseSelectedSetKey = current.key;
+            chooseInspActiveTab = '1';
+        }
+
+        var anyPending = false;
+        chooseSets.forEach(function (set) {
+            if (set.hasPendingOcr) anyPending = true;
+            var isSelected = set.key === chooseSelectedSetKey;
+            var badge = chooseSetStatusBadge(set);
+            var dateStr = formatChooseDate(set.createdAt);
+            var sheetLabel = set.sheetCount > 1 ? (set.sheetCount + ' Lembar') : '1 Lembar';
+            var tplTag = set.templateId || '-';
+            var metaLine = sheetLabel + ' · ' + tplTag + (dateStr && dateStr !== '-' ? (' · ' + dateStr) : '');
+
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.setAttribute('role', 'option');
+            btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+            btn.dataset.setKey = set.key;
+            btn.className = 'choose-set-item w-full text-left px-3.5 py-3 transition border-l-[3px] focus:outline-none ' +
+                (isSelected
+                    ? 'bg-[#EFF6FA] border-l-[#0B6E99]'
+                    : 'bg-white border-l-transparent hover:bg-[#F6F7F9]');
+
+            btn.innerHTML =
+                '<div class="flex items-center justify-between gap-2">' +
+                '<p class="min-w-0 flex-1 text-[13px] font-semibold text-[#141A21] truncate" title="' + escChooseHtml(set.title) + '">' + escChooseHtml(set.title) + '</p>' +
+                (badge ? '<span class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold border ' + badge.cls + '">' + escChooseHtml(badge.text) + '</span>' : '') +
+                '</div>' +
+                '<p class="mt-1 text-[11px] text-[#5B6673] truncate tabular-nums">' + escChooseHtml(metaLine) + '</p>';
+
+            btn.addEventListener('click', function () {
+                selectChooseSet(set.key, true);
+            });
+            chooseList.appendChild(btn);
+        });
+
+        renderChooseInspector();
+
+        if (anyPending) startChoosePolling();
+        else stopChoosePolling();
+    }
+
+    function selectChooseSet(setKey, scrollOnMobile) {
+        if (chooseSelectedSetKey !== setKey) {
+            chooseSelectedSetKey = setKey;
+            chooseInspActiveTab = '1';
+        }
+        // Perbarui highlight daftar kiri tanpa rebuild seluruh DOM
+        if (chooseList) {
+            Array.prototype.forEach.call(chooseList.querySelectorAll('.choose-set-item'), function (el) {
+                var active = el.dataset.setKey === chooseSelectedSetKey;
+                el.setAttribute('aria-selected', active ? 'true' : 'false');
+                el.className = 'choose-set-item w-full text-left px-3.5 py-3 transition border-l-[3px] focus:outline-none ' +
+                    (active
+                        ? 'bg-[#EFF6FA] border-l-[#0B6E99]'
+                        : 'bg-white border-l-transparent hover:bg-[#F6F7F9]');
             });
         }
-        var queue = [];
-        if (front1) queue.push({ card: front1, side: 'front', key: 'f1' });
-        if (front2) queue.push({ card: front2, side: 'front', key: 'f2' });
-        if (back1) queue.push({ card: back1, side: 'back', key: 'b1' });
-        if (back2) queue.push({ card: back2, side: 'back', key: 'b2' });
-        if (!queue.length) return;
-        var total = queue.length;
-        if (btn) { btn.disabled = true; btn.textContent = 'Menyalin 1/' + total + '...'; }
-        var chain = Promise.resolve();
-        var out = {};
-        queue.forEach(function (item, i) {
-            chain = chain.then(function () {
-                if (btn) btn.textContent = 'Menyalin ' + (i + 1) + '/' + total + '...';
-                return postOne(item.card, item.side).then(function (j) { out[item.key] = (j.data || {}); });
+        renderChooseInspector();
+        if (scrollOnMobile && chooseInspectorPane && window.innerWidth < 1024) {
+            try { chooseInspectorPane.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (e) { }
+        }
+    }
+
+    function loadChooseRefImage(refId, imgEl, loadingEl) {
+        if (!refId || !imgEl) return;
+        if (chooseImageCache[refId]) {
+            imgEl.src = chooseImageCache[refId];
+            imgEl.classList.remove('hidden');
+            if (loadingEl) loadingEl.classList.add('hidden');
+            return;
+        }
+        var token = getChooseToken();
+        if (!token) {
+            if (loadingEl) loadingEl.textContent = 'Sesi berakhir';
+            return;
+        }
+        if (!chooseImagePromises[refId]) {
+            chooseImagePromises[refId] = fetch('/api/references/' + encodeURIComponent(refId) + '/image', {
+                headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'image/*' }
+            }).then(function (res) {
+                if (!res.ok) throw new Error('img');
+                return res.blob();
+            }).then(function (blob) {
+                var u = URL.createObjectURL(blob);
+                chooseBlobUrls.push(u);
+                chooseImageCache[refId] = u;
+                return u;
+            }).catch(function (err) {
+                delete chooseImagePromises[refId];
+                throw err;
             });
+        }
+        chooseImagePromises[refId].then(function (url) {
+            if (!imgEl.isConnected) return;
+            imgEl.src = url;
+            imgEl.classList.remove('hidden');
+            if (loadingEl) loadingEl.classList.add('hidden');
+        }).catch(function () {
+            if (!imgEl.isConnected) return;
+            if (loadingEl) loadingEl.textContent = 'Gambar tak tersedia';
         });
-        chain.then(function () {
-            var ids = [out.f1, out.f2, out.b1, out.b2].filter(function (d) { return d && d.id; }).map(function (d) { return d.id; });
-            if (!ids.length) throw new Error('Gagal menyalin');
-            if (btn) btn.textContent = 'Mengaktifkan...';
-            return activateReferences(ids, token).then(function () { return out; });
-        }).then(function () {
-            var rf1 = out.f1 || out.f2 || {};
-            var rb1 = out.b1 || out.b2 || {};
-            if (!rf1.id || !rb1.id) throw new Error('Gagal menyalin');
-            try { sessionStorage.setItem('last_reference_id', String(rf1.id)); } catch (e) {}
-            try { sessionStorage.setItem('last_reference_ocr', JSON.stringify(rf1.ocr_result || {})); } catch (e) {}
-            window.location.href = '/check?ref=' + encodeURIComponent(rf1.id) + '&ref_back=' + encodeURIComponent(rb1.id);
+    }
+
+    function renderChooseInspector() {
+        var set = getSelectedChooseSet();
+        if (!set) {
+            if (chooseInspectorEmpty) chooseInspectorEmpty.classList.remove('hidden');
+            if (chooseInspectorBody) chooseInspectorBody.classList.add('hidden');
+            return;
+        }
+        if (chooseInspectorEmpty) chooseInspectorEmpty.classList.add('hidden');
+        if (chooseInspectorBody) chooseInspectorBody.classList.remove('hidden');
+
+        // Header
+        if (chooseInspTitle) {
+            chooseInspTitle.textContent = set.title;
+            chooseInspTitle.title = set.title;
+        }
+        if (chooseInspMeta) {
+            var sheetTxt = set.sheetCount > 1 ? (set.sheetCount + ' Lembar') : '1 Lembar';
+            var tplTxt = set.templateId ? (set.templateId + (set.templateName && set.templateName !== set.title ? ' (' + set.templateName + ')' : '')) : '-';
+            var dtTxt = formatChooseDate(set.createdAt);
+            chooseInspMeta.textContent = sheetTxt + ' · Template: ' + tplTxt + (dtTxt && dtTxt !== '-' ? (' · ' + dtTxt) : '');
+        }
+        if (chooseInspStatus) {
+            var badge = chooseSetStatusBadge(set) || { text: 'Siap dipakai', cls: 'bg-[#EFF6FA] text-[#0B6E99] border-[#0B6E99]/30' };
+            chooseInspStatus.textContent = badge.text;
+            chooseInspStatus.className = 'shrink-0 px-2.5 py-1 rounded-full text-xs font-semibold border ' + badge.cls;
+        }
+
+        // Validasi tab aktif pada set ini
+        if (set.sheetCount <= 1) {
+            chooseInspActiveTab = '1';
+        } else if (chooseInspActiveTab !== 'all') {
+            var nTab = parseInt(chooseInspActiveTab, 10) || 1;
+            if (nTab < 1 || nTab > set.sheetCount) chooseInspActiveTab = '1';
+        }
+
+        // Strip Tab Lembar (L1 | L2 | ... | Semua) — hanya tampil untuk multi-lembar
+        if (chooseInspSheetTabs) {
+            chooseInspSheetTabs.innerHTML = '';
+            if (set.sheetCount > 1) {
+                chooseInspSheetTabs.classList.remove('hidden');
+                for (var s = 1; s <= set.sheetCount; s++) {
+                    (function (sheetNum) {
+                        var sh = set.sheets[sheetNum] || { isComplete: false, hasFailedOcr: false };
+                        var isTabActive = chooseInspActiveTab === String(sheetNum);
+                        var tabBtn = document.createElement('button');
+                        tabBtn.type = 'button';
+                        tabBtn.setAttribute('role', 'tab');
+                        tabBtn.setAttribute('aria-selected', isTabActive ? 'true' : 'false');
+                        tabBtn.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition ' +
+                            (isTabActive
+                                ? 'bg-[#0B6E99] text-white border-[#0B6E99] shadow-xs'
+                                : 'bg-[#F6F7F9] text-[#141A21] border-[#DCE1E7] hover:bg-[#EFF6FA]');
+                        var dot = '';
+                        if (!sh.isComplete) {
+                            dot = '<span class="w-1.5 h-1.5 rounded-full ' + (isTabActive ? 'bg-amber-300' : 'bg-amber-500') + '" title="Lembar belum lengkap"></span>';
+                        } else if (sh.hasFailedOcr) {
+                            dot = '<span class="w-1.5 h-1.5 rounded-full ' + (isTabActive ? 'bg-red-200' : 'bg-[#E04438]') + '" title="OCR gagal"></span>';
+                        }
+                        tabBtn.innerHTML = '<span>L' + sheetNum + '</span>' + dot;
+                        tabBtn.addEventListener('click', function () {
+                            chooseInspActiveTab = String(sheetNum);
+                            renderChooseInspector();
+                        });
+                        chooseInspSheetTabs.appendChild(tabBtn);
+                    })(s);
+                }
+                var allActive = chooseInspActiveTab === 'all';
+                var allBtn = document.createElement('button');
+                allBtn.type = 'button';
+                allBtn.setAttribute('role', 'tab');
+                allBtn.setAttribute('aria-selected', allActive ? 'true' : 'false');
+                allBtn.className = 'inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold border transition ' +
+                    (allActive
+                        ? 'bg-[#0B6E99] text-white border-[#0B6E99] shadow-xs'
+                        : 'bg-white text-[#5B6673] border-[#DCE1E7] hover:bg-[#F6F7F9] hover:text-[#141A21]');
+                allBtn.textContent = 'Semua Lembar';
+                allBtn.addEventListener('click', function () {
+                    chooseInspActiveTab = 'all';
+                    renderChooseInspector();
+                });
+                chooseInspSheetTabs.appendChild(allBtn);
+            } else {
+                chooseInspSheetTabs.classList.add('hidden');
+            }
+        }
+
+        // Render Specimen Stage
+        if (chooseInspStage) {
+            chooseInspStage.innerHTML = '';
+            if (chooseInspActiveTab === 'all' && set.sheetCount > 1) {
+                renderChooseAllSheetsStage(set);
+            } else {
+                var activeNo = parseInt(chooseInspActiveTab, 10) || 1;
+                renderChooseSingleSheetStage(set, activeNo);
+            }
+        }
+
+        // Note / Status footer
+        if (chooseInspNote) {
+            if (!set.isComplete) {
+                chooseInspNote.className = 'mt-3 text-xs font-medium text-[#B45309]';
+                chooseInspNote.textContent = 'Belum lengkap: ' + set.missingReasons.slice(0, 2).join('; ') + (set.missingReasons.length > 2 ? ' (+' + (set.missingReasons.length - 2) + ' lainnya)' : '');
+            } else if (set.hasFailedOcr) {
+                chooseInspNote.className = 'mt-3 text-xs font-medium text-[#E04438]';
+                chooseInspNote.textContent = 'Sebagian hasil OCR gagal — silakan buat ulang acuan ini sebelum digunakan di Check Label.';
+            } else if (set.hasPendingOcr) {
+                chooseInspNote.className = 'mt-3 text-xs font-medium text-[#0B6E99]';
+                chooseInspNote.textContent = 'OCR sedang diproses di latar belakang — tombol Gunakan akan aktif otomatis setelah selesai.';
+            } else {
+                var curNo = parseInt(chooseInspActiveTab, 10) || 1;
+                var curSh = set.sheets[curNo] || { rows: [] };
+                chooseInspNote.className = 'mt-3 text-xs text-[#5B6673]';
+                chooseInspNote.textContent = chooseInspActiveTab === 'all'
+                    ? (set.sheetCount + ' lembar · ' + set.allRows.length + ' label acuan siap dipakai.')
+                    : ('Lembar ' + curNo + ' dari ' + set.sheetCount + ' · ' + curSh.rows.length + ' label acuan · OCR siap.');
+            }
+        }
+
+        // Action buttons
+        if (chooseInspUseBtn) {
+            chooseInspUseBtn.onclick = null;
+            if (!set.isComplete) {
+                chooseInspUseBtn.disabled = true;
+                chooseInspUseBtn.textContent = 'Set Belum Lengkap';
+                chooseInspUseBtn.title = set.missingReasons.join(', ');
+            } else if (set.hasFailedOcr) {
+                chooseInspUseBtn.disabled = true;
+                chooseInspUseBtn.textContent = 'OCR Gagal';
+                chooseInspUseBtn.title = 'OCR gagal pada salah satu label';
+            } else if (set.hasPendingOcr) {
+                chooseInspUseBtn.disabled = true;
+                chooseInspUseBtn.innerHTML = '<span class="inline-flex items-center gap-1.5"><svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg> Menunggu OCR...</span>';
+                chooseInspUseBtn.title = 'OCR masih diproses';
+            } else {
+                chooseInspUseBtn.disabled = false;
+                chooseInspUseBtn.textContent = set.sheetCount > 1
+                    ? ('Gunakan Set (' + set.sheetCount + ' Lembar)')
+                    : 'Gunakan Reference';
+                chooseInspUseBtn.title = 'Aktifkan set acuan ini dan buka Check Label';
+                chooseInspUseBtn.onclick = function () {
+                    activateChooseSet(set, chooseInspUseBtn);
+                };
+            }
+        }
+
+        if (chooseInspDeleteBtn) {
+            chooseInspDeleteBtn.onclick = function () {
+                promptDeleteChooseSet(set);
+            };
+        }
+    }
+
+    function createSpecimenSlotEl(ref, sideLabel, slotNum, heightClass) {
+        var box = document.createElement('div');
+        box.className = 'relative rounded-lg overflow-hidden flex items-center justify-center ' + (heightClass || 'h-40 sm:h-48') + ' ' +
+            (ref ? 'bg-[#11161C] border border-white/10' : 'bg-[#242B33] border border-dashed border-white/20');
+
+        if (slotNum) {
+            var numPill = document.createElement('span');
+            numPill.className = 'absolute top-1.5 left-1.5 z-10 px-1.5 py-0.5 rounded text-[10px] font-bold bg-black/65 text-white/90 border border-white/15 tabular-nums';
+            numPill.textContent = String(slotNum);
+            box.appendChild(numPill);
+        }
+
+        if (!ref) {
+            var miss = document.createElement('span');
+            miss.className = 'text-[11px] text-white/55 px-2 text-center';
+            miss.textContent = 'Belum ada ' + sideLabel + (slotNum ? (' ' + slotNum) : '');
+            box.appendChild(miss);
+            return box;
+        }
+
+        var loader = document.createElement('span');
+        loader.className = 'text-[11px] text-white/60';
+        loader.textContent = 'Memuat...';
+        var img = document.createElement('img');
+        img.alt = sideLabel + (slotNum ? (' ' + slotNum) : '');
+        img.className = 'hidden w-full h-full object-contain';
+        box.appendChild(loader);
+        box.appendChild(img);
+        loadChooseRefImage(ref.id, img, loader);
+        return box;
+    }
+
+    function renderChooseSingleSheetStage(set, sheetNo) {
+        var sh = set.sheets[sheetNo] || { front1: null, front2: null, back1: null, back2: null, rows: [] };
+
+        if (set.expectedPerSheet === 1) {
+            var soloPanel = document.createElement('div');
+            soloPanel.className = 'rounded-xl border border-[#DCE1E7] bg-[#F6F7F9] p-3';
+            soloPanel.innerHTML = '<div class="flex items-center justify-between mb-2"><span class="text-xs font-semibold text-[#5B6673]">Foto Acuan</span></div>';
+            var stage = document.createElement('div');
+            stage.className = 'bg-[#1B2026] rounded-xl p-2.5';
+            stage.appendChild(createSpecimenSlotEl(sh.front1 || sh.rows[0] || null, 'Acuan', '', 'h-56 sm:h-64'));
+            soloPanel.appendChild(stage);
+            chooseInspStage.appendChild(soloPanel);
+            return;
+        }
+
+        var twoSide = document.createElement('div');
+        twoSide.className = 'grid grid-cols-1 sm:grid-cols-2 gap-3';
+        var isSplit = set.expectedPerSheet >= 4 || !!(sh.front2 || sh.back2);
+
+        function buildSideCard(label, r1, r2) {
+            var card = document.createElement('div');
+            card.className = 'rounded-xl border border-[#DCE1E7] bg-[#F6F7F9] p-3 flex flex-col gap-2';
+            var readyCount = isSplit ? ((r1 ? 1 : 0) + (r2 ? 1 : 0)) : (r1 ? 1 : 0);
+            var reqCount = isSplit ? 2 : 1;
+            card.innerHTML =
+                '<div class="flex items-center justify-between">' +
+                '<span class="text-xs font-semibold text-[#141A21]">' + label + '</span>' +
+                '<span class="text-[11px] font-medium ' + (readyCount >= reqCount ? 'text-[#157F4D]' : 'text-[#B45309]') + ' tabular-nums">' + readyCount + '/' + reqCount + '</span>' +
+                '</div>';
+            var stage = document.createElement('div');
+            stage.className = 'bg-[#1B2026] rounded-xl p-2 grid ' + (isSplit ? 'grid-cols-2 gap-2' : 'grid-cols-1');
+            stage.appendChild(createSpecimenSlotEl(r1, label, isSplit ? '1' : '', 'h-44 sm:h-52'));
+            if (isSplit) {
+                stage.appendChild(createSpecimenSlotEl(r2, label, '2', 'h-44 sm:h-52'));
+            }
+            card.appendChild(stage);
+            return card;
+        }
+
+        twoSide.appendChild(buildSideCard('Depan', sh.front1, sh.front2));
+        twoSide.appendChild(buildSideCard('Belakang', sh.back1, sh.back2));
+        chooseInspStage.appendChild(twoSide);
+    }
+
+    function renderChooseAllSheetsStage(set) {
+        var list = document.createElement('div');
+        list.className = 'flex flex-col gap-2.5 max-h-[420px] overflow-y-auto pr-0.5';
+
+        for (var s = 1; s <= set.sheetCount; s++) {
+            (function (sheetNo) {
+                var sh = set.sheets[sheetNo] || { front1: null, front2: null, back1: null, back2: null, isComplete: false };
+                var row = document.createElement('div');
+                row.className = 'rounded-xl border border-[#DCE1E7] bg-[#F6F7F9] p-2.5 cursor-pointer hover:border-[#0B6E99]/50 transition';
+                row.title = 'Klik untuk memperbesar Lembar ' + sheetNo;
+
+                var head = document.createElement('div');
+                head.className = 'flex items-center justify-between gap-2 mb-2';
+                head.innerHTML =
+                    '<span class="text-xs font-semibold text-[#141A21]">Lembar ' + sheetNo + '</span>' +
+                    '<div class="flex items-center gap-2">' +
+                    '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold border ' +
+                    (sh.isComplete ? 'bg-[#E9F7F0] text-[#157F4D] border-[#B7E4CD]' : 'bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]') + '">' +
+                    (sh.isComplete ? 'Lengkap' : 'Belum lengkap') + '</span>' +
+                    '<span class="text-[11px] font-medium text-[#0B6E99]">Lihat detail</span>' +
+                    '</div>';
+                row.appendChild(head);
+
+                var stage = document.createElement('div');
+                stage.className = 'bg-[#1B2026] rounded-lg p-2 grid grid-cols-2 sm:grid-cols-4 gap-1.5';
+                stage.appendChild(createSpecimenSlotEl(sh.front1, 'Depan', 'D1', 'h-24'));
+                if (set.expectedPerSheet >= 4 || sh.front2) {
+                    stage.appendChild(createSpecimenSlotEl(sh.front2, 'Depan', 'D2', 'h-24'));
+                }
+                stage.appendChild(createSpecimenSlotEl(sh.back1, 'Belakang', 'B1', 'h-24'));
+                if (set.expectedPerSheet >= 4 || sh.back2) {
+                    stage.appendChild(createSpecimenSlotEl(sh.back2, 'Belakang', 'B2', 'h-24'));
+                }
+                row.appendChild(stage);
+
+                row.addEventListener('click', function () {
+                    chooseInspActiveTab = String(sheetNo);
+                    renderChooseInspector();
+                });
+                list.appendChild(row);
+            })(s);
+        }
+
+        chooseInspStage.appendChild(list);
+    }
+
+    function activateChooseSet(set, btn) {
+        var token = getChooseToken();
+        if (!token || !set || !set.allRows.length) return;
+        var origLabel = btn ? btn.textContent : 'Gunakan Reference';
+        if (btn) { btn.disabled = true; btn.textContent = 'Mengaktifkan...'; }
+
+        var sheet1 = set.sheets[1] || {};
+        var firstFront = sheet1.front1 || sheet1.front2 || set.allRows[0];
+        var firstBack = sheet1.back1 || sheet1.back2 || firstFront;
+        var ids = set.allRows.map(function (r) { return r.id; });
+        var actKey = set.templateSetKey || set.sessionKey || null;
+
+        var actCall = set.templateSetKey
+            ? fetch('/api/references/activate', {
+                method: 'POST',
+                headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                body: JSON.stringify({ template_set_key: set.templateSetKey })
+            }).then(function (r) {
+                if (!r.ok) return r.json().then(function (d) { throw new Error((d && d.message) || 'Gagal mengaktifkan set'); });
+                return r.json();
+            })
+            : (actKey
+                ? fetch('/api/references/activate', {
+                    method: 'POST',
+                    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                    body: JSON.stringify({ session_key: actKey })
+                }).then(function (r) {
+                    if (!r.ok) return r.json().then(function (d) { throw new Error((d && d.message) || 'Gagal mengaktifkan acuan'); });
+                    return r.json();
+                })
+                : activateReferences(ids, token));
+
+        actCall.then(function () {
+            try { sessionStorage.setItem('last_reference_id', String(firstFront.id)); } catch (e) { }
+            try { sessionStorage.setItem('last_reference_id_back', String(firstBack.id)); } catch (e) { }
+            try { sessionStorage.setItem('last_reference_set_key', String(set.templateSetKey || '')); } catch (e) { }
+            var dst = '/check?ref=' + encodeURIComponent(firstFront.id) + '&ref_back=' + encodeURIComponent(firstBack.id);
+            if (set.templateSetKey) dst += '&set=' + encodeURIComponent(set.templateSetKey);
+            window.location.href = dst;
         }).catch(function (err) {
-            if (btn) { btn.disabled = false; btn.textContent = 'Gunakan'; }
-            showChooseError((err && err.message) || 'Gagal memakai sesi ini. Coba lagi.');
+            if (btn) { btn.disabled = false; btn.textContent = origLabel; }
+            showChooseError((err && err.message) || 'Gagal mengaktifkan acuan. Coba lagi.');
         });
+    }
+
+    function promptDeleteChooseSet(set) {
+        if (!set || !set.allRows.length) return;
+        var files = [];
+        for (var s = 1; s <= set.sheetCount; s++) {
+            var sh = set.sheets[s];
+            if (!sh) continue;
+            var prefix = set.sheetCount > 1 ? ('L' + s + ' · ') : '';
+            if (sh.front1) files.push({ label: prefix + 'Depan 1', name: sh.front1.filename || '-' });
+            if (sh.front2) files.push({ label: prefix + 'Depan 2', name: sh.front2.filename || '-' });
+            if (sh.back1) files.push({ label: prefix + 'Belakang 1', name: sh.back1.filename || '-' });
+            if (sh.back2) files.push({ label: prefix + 'Belakang 2', name: sh.back2.filename || '-' });
+            if (!sh.front1 && !sh.front2 && !sh.back1 && !sh.back2 && sh.rows.length) {
+                sh.rows.forEach(function (r) { files.push({ label: prefix + 'File', name: r.filename || '-' }); });
+            }
+        }
+        var urls = [];
+        var delKey = set.templateSetKey || set.sessionKey || '';
+        if (delKey) {
+            urls.push('/api/references/session/' + encodeURIComponent(delKey));
+        } else {
+            set.allRows.forEach(function (r) {
+                urls.push('/api/references/' + encodeURIComponent(r.id));
+            });
+        }
+        openDeleteModal({ files: files, urls: urls });
     }
 
     // ===== Delete card Choose: popup konfirmasi + hapus DB & daftar =====
@@ -5041,7 +5411,7 @@
         if (deleteModalError) { deleteModalError.textContent = ''; deleteModalError.classList.add('hidden'); }
         setDeleteBusy(false);
         deleteModal.classList.remove('hidden');
-        try { if (deleteModalCancel) deleteModalCancel.focus(); } catch (e) {}
+        try { if (deleteModalCancel) deleteModalCancel.focus(); } catch (e) { }
     }
 
     function closeDeleteModal() {
@@ -5063,12 +5433,12 @@
         if (refnameError) { refnameError.textContent = ''; refnameError.classList.add('hidden'); }
         validateRefname();
         refnameModal.classList.remove('hidden');
-        try { if (refnameInput) refnameInput.focus(); } catch (e) {}
+        try { if (refnameInput) refnameInput.focus(); } catch (e) { }
     }
 
     function closeRefnameModal() {
         if (refnameModal) refnameModal.classList.add('hidden');
-        try { if (dualSaveBtnEl) dualSaveBtnEl.focus(); } catch (e) {}
+        try { if (dualSaveBtnEl) dualSaveBtnEl.focus(); } catch (e) { }
     }
 
     function validateRefname() {
@@ -5083,12 +5453,12 @@
         var v = refnameInput ? refnameInput.value.trim() : '';
         if (v.length < REFNAME_MIN_LEN) {
             if (refnameError) { refnameError.textContent = 'Nama minimal ' + REFNAME_MIN_LEN + ' karakter.'; refnameError.classList.remove('hidden'); }
-            try { if (refnameInput) refnameInput.focus(); } catch (e) {}
+            try { if (refnameInput) refnameInput.focus(); } catch (e) { }
             return;
         }
         if (v.length > REFNAME_MAX_LEN) {
             if (refnameError) { refnameError.textContent = 'Nama maksimal ' + REFNAME_MAX_LEN + ' karakter.'; refnameError.classList.remove('hidden'); }
-            try { if (refnameInput) refnameInput.focus(); } catch (e) {}
+            try { if (refnameInput) refnameInput.focus(); } catch (e) { }
             return;
         }
         pendingRefName = v;
@@ -5157,8 +5527,8 @@
             if (deleteTarget) deleteTarget.force = false;
             if (deleteModal) deleteModal.classList.add('hidden');
             deleteTarget = null;
-            try { chooseSideMapPromise = fetchChooseSideMap(getChooseToken()); } catch (e) {} // peta sisi ikut segar
-            try { fetchChooseList(); } catch (e) {} // refresh daftar dari server (hitungan akurat)
+            chooseSelectedSetKey = null;
+            try { fetchChooseList(); } catch (e) { } // refresh daftar dari server (hitungan akurat)
         }).catch(function (err) {
             setDeleteBusy(false);
             if (err && err.code === 'recently_used') {
@@ -5166,7 +5536,7 @@
                 var info = '';
                 try {
                     if (err.data && err.data.batch_code) info = ' (' + err.data.batch_code + ')';
-                } catch (e) {}
+                } catch (e) { }
                 showDeleteError((err.message || 'Check baru saja memakai acuan ini') + info + ' — tekan Tetap hapus untuk lanjut, riwayat Check tetap tersimpan.');
                 if (deleteModalConfirm) deleteModalConfirm.textContent = 'Tetap hapus';
                 if (deleteTarget) deleteTarget.force = true;
@@ -5178,7 +5548,6 @@
         });
     }
 
-    // Jalur B — pakai milik sendiri: TANPA capture/OCR, langsung ke /check?ref=id
     // Aktivasi acuan (flag active): redirect HANYA bila sukses agar Check tak salah acuan.
     function activateReferences(ids, token) {
         return fetch('/api/references/activate', {
@@ -5187,76 +5556,11 @@
             body: JSON.stringify({ ids: ids })
         }).then(function (res) {
             if (res.status === 401) {
-                try { sessionStorage.removeItem('label_inspection_token'); } catch (e) {}
+                try { sessionStorage.removeItem('label_inspection_token'); } catch (e) { }
                 throw new Error('Sesi telah berakhir. Silakan login kembali.');
             }
             if (!res.ok) return res.json().then(function (d) { throw new Error((d && d.message) || 'Gagal mengaktifkan acuan'); });
             return res.json();
-        });
-    }
-
-    function useMineReference(id, btn) {
-        var token = getChooseToken();
-        if (!token) return;
-        if (btn) { btn.disabled = true; btn.textContent = 'Mengaktifkan...'; }
-        activateReferences([id], token).then(function () {
-            if (btn) btn.textContent = 'Membuka...';
-            return fetch('/api/references/' + encodeURIComponent(id), {
-                headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' }
-            }).then(function (res) {
-                if (!res.ok) throw new Error('fetch');
-                return res.json();
-            });
-        }).then(function (json) {
-            var data = json.data || {};
-            try { sessionStorage.setItem('last_reference_id', String(data.id || id)); } catch (e) {}
-            try { sessionStorage.setItem('last_reference_ocr', JSON.stringify(data.ocr_result || data.ocrResult || {})); } catch (e) {}
-            window.location.href = '/check?ref=' + encodeURIComponent(data.id || id);
-        }).catch(function (err) {
-            if (btn) { btn.disabled = false; btn.textContent = 'Gunakan'; }
-            showChooseError((err && err.message) || 'Gagal membuka reference. Coba lagi.');
-        });
-    }
-
-    function templateMetaById(tid) {
-        for (var i = 0; i < TEMPLATES.length; i++) {
-            if (TEMPLATES[i].id === tid) return TEMPLATES[i];
-        }
-        return null;
-    }
-
-    // Jalur B — pakai dari Library Global: import server-to-server jadi milik
-    // sendiri (dedup otomatis), lalu ke /check?ref=id. Tetap TANPA scan/OCR ulang.
-    function useGlobalReference(card, btn) {
-        var token = getChooseToken();
-        if (!token) return;
-        var meta = (card.templateId && templateMetaById(card.templateId)) || templateMetaById('M');
-        if (btn) { btn.disabled = true; btn.textContent = 'Menyalin...'; }
-        fetch('/api/references/import', {
-            method: 'POST',
-            headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'Accept': 'application/json' },
-            body: JSON.stringify({
-                fastapi_ref_id: card.refId,
-                template_id: meta.id,
-                template_name: meta.name,
-                template_width: meta.width * 10,
-                template_height: meta.height * 10
-            })
-        }).then(function (res) {
-            if (!res.ok) return res.json().then(function (d) { throw new Error((d && d.message) || 'Gagal menyalin'); });
-            return res.json();
-        }).then(function (json) {
-            var data = json.data || {};
-            if (!data.id) throw new Error('Gagal menyalin');
-            if (btn) btn.textContent = 'Mengaktifkan...';
-            return activateReferences([data.id], token).then(function () { return data; });
-        }).then(function (data) {
-            try { sessionStorage.setItem('last_reference_id', String(data.id)); } catch (e) {}
-            try { sessionStorage.setItem('last_reference_ocr', JSON.stringify(data.ocr_result || {})); } catch (e) {}
-            window.location.href = '/check?ref=' + encodeURIComponent(data.id);
-        }).catch(function (err) {
-            if (btn) { btn.disabled = false; btn.textContent = 'Gunakan'; }
-            showChooseError((err && err.message) || 'Gagal memakai item library. Coba lagi.');
         });
     }
 
@@ -5287,12 +5591,34 @@
         chooseBtn = document.getElementById('btn-choose-reference');
         createNewBtn = document.getElementById('btn-create-new-reference');
         backToMenuBtn = document.getElementById('back-to-menu-from-template');
+        refDraftBannerEl = document.getElementById('ref-draft-recovery-banner');
+        refDraftInfoEl = document.getElementById('ref-draft-recovery-info');
+        refDraftRestoreBtnEl = document.getElementById('ref-draft-restore-btn');
+        refDraftDiscardBtnEl = document.getElementById('ref-draft-discard-btn');
+        refDraftStatusPillEl = document.getElementById('ref-draft-status-pill');
+        if (refDraftRestoreBtnEl) refDraftRestoreBtnEl.addEventListener('click', dualRestoreDraft);
+        if (refDraftDiscardBtnEl) refDraftDiscardBtnEl.addEventListener('click', function () {
+            refClearSavedDraft();
+        });
 
         choosePanel = document.getElementById('choose-panel');
         chooseSearch = document.getElementById('choose-search');
         chooseRefreshBtn = document.getElementById('choose-refresh-btn');
         chooseRefreshIcon = document.getElementById('choose-refresh-icon');
-        chooseGrid = document.getElementById('choose-grid');
+        chooseWorkspace = document.getElementById('choose-workspace');
+        chooseList = document.getElementById('choose-list');
+        chooseSetCount = document.getElementById('choose-set-count');
+        chooseInspectorPane = document.getElementById('choose-inspector-pane');
+        chooseInspectorEmpty = document.getElementById('choose-inspector-empty');
+        chooseInspectorBody = document.getElementById('choose-inspector-body');
+        chooseInspTitle = document.getElementById('choose-insp-title');
+        chooseInspMeta = document.getElementById('choose-insp-meta');
+        chooseInspStatus = document.getElementById('choose-insp-status');
+        chooseInspSheetTabs = document.getElementById('choose-insp-sheet-tabs');
+        chooseInspStage = document.getElementById('choose-insp-stage');
+        chooseInspNote = document.getElementById('choose-insp-note');
+        chooseInspUseBtn = document.getElementById('choose-insp-use-btn');
+        chooseInspDeleteBtn = document.getElementById('choose-insp-delete-btn');
         chooseLoading = document.getElementById('choose-loading');
         chooseError = document.getElementById('choose-error');
         chooseEmpty = document.getElementById('choose-empty');
@@ -5331,9 +5657,9 @@
         });
 
         dualCacheElements();
-        if (startBtn) startBtn.addEventListener('click', function () { startCamera(); try { dualApplyStageToCamera(); } catch (e) {} });
+        if (startBtn) startBtn.addEventListener('click', function () { startCamera(); try { dualApplyStageToCamera(); } catch (e) { } });
         if (stopBtn) stopBtn.addEventListener('click', stopCamera);
-        window.addEventListener('pagehide', function () { try { stopCamera(); } catch (e) {} try { dualHideBackLoading(); } catch (e) {} });
+        window.addEventListener('pagehide', function () { try { stopCamera(); } catch (e) { } try { dualHideBackLoading(); } catch (e) { } });
 
         renderTemplates();
 
@@ -5383,7 +5709,7 @@
                 if (_v >= GUIDE_MIN_SIZE && _v <= GUIDE_MAX_SIZE) persistGuideSize(_v);
                 clearTimeout(guideResizeTimer);
                 guideResizeTimer = setTimeout(drawGuide, 150);
-                try { drawGuide(); } catch (e) {}
+                try { drawGuide(); } catch (e) { }
             };
             guideRange.addEventListener('input', function () {
                 if (guideValue) guideValue.textContent = guideRange.value + '%';
@@ -5391,7 +5717,7 @@
                 if (_v2 >= GUIDE_MIN_SIZE && _v2 <= GUIDE_MAX_SIZE) persistGuideSize(_v2);
                 // FIX-GUIDE-SLIDER (CP-073): gambar langsung tiap input agar smooth saat drag;
                 // debounce di bawah sebagai trailing guarantee bila event datang beruntun.
-                try { drawGuide(); } catch (e) {}
+                try { drawGuide(); } catch (e) { }
                 clearTimeout(guideResizeTimer);
                 guideResizeTimer = setTimeout(drawGuide, 150);
             });
@@ -5411,7 +5737,7 @@
             cameraSelectEl.addEventListener('change', function () {
                 var selectedId = this.value;
                 if (!selectedId) return;
-                try { localStorage.setItem(CAMERA_STORAGE_KEY, selectedId); } catch (e) {}
+                try { localStorage.setItem(CAMERA_STORAGE_KEY, selectedId); } catch (e) { }
                 if (activeStream) {
                     activeStream.getTracks().forEach(function (track) { track.stop(); });
                     activeStream = null;
@@ -5423,7 +5749,7 @@
         if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
             navigator.mediaDevices.addEventListener('devicechange', function () {
                 var savedId = null;
-                try { savedId = localStorage.getItem(CAMERA_STORAGE_KEY); } catch (e) {}
+                try { savedId = localStorage.getItem(CAMERA_STORAGE_KEY); } catch (e) { }
                 populateCameraSelect(savedId);
             });
         }
@@ -5435,7 +5761,7 @@
         captureFeedbackEl = document.getElementById('capture-feedback');
         captureFlashEl = document.getElementById('capture-flash');
 
-        if (captureBtn) { try { captureBtn.removeEventListener('click', onCaptureClick); } catch (e) {} captureBtn.addEventListener('click', dualOnCaptureClick); }
+        if (captureBtn) { try { captureBtn.removeEventListener('click', onCaptureClick); } catch (e) { } captureBtn.addEventListener('click', dualOnCaptureClick); }
 
         scanHeader = document.getElementById('scan-header');
         resultCard = document.getElementById('result-card');
@@ -5469,7 +5795,7 @@
         if (dualNextToBackEl) dualNextToBackEl.addEventListener('click', dualGoToBack);
         if (typeof dualNextToResultEl !== 'undefined' && dualNextToResultEl) dualNextToResultEl.addEventListener('click', dualGoToResult);
         // Manual rotate + Proses OCR eksplisit (default horizontal, tanpa auto-OCR).
-        try { dualCacheRotateElements(); } catch (e) {}
+        try { dualCacheRotateElements(); } catch (e) { }
         if (dualRotateFrontLeftEl) dualRotateFrontLeftEl.addEventListener('click', function () { dualRotateSide('front', -90); });
         if (dualRotateFrontRightEl) dualRotateFrontRightEl.addEventListener('click', function () { dualRotateSide('front', 90); });
         if (dualProcessFrontEl) dualProcessFrontEl.addEventListener('click', function () { dualProcessSide('front'); });
@@ -5491,9 +5817,9 @@
         if (backTab1El) backTab1El.addEventListener('click', function () { setSplitTab('back', 1); });
         if (backTab2El) backTab2El.addEventListener('click', function () { setSplitTab('back', 2); });
         // FIX-OCR-COLLAPSE (CP-074) — wiring dropdown Lihat teks/Sembunyikan (null-safe, sekali saja).
-        try { dualOcrToggleWire(); } catch (e) {}
-        try { dualUpdateDegLabels(); singleUpdateRotateUI(); } catch (e) {}
-        try { setSplitTab('front', 1); setSplitTab('back', 1); } catch (e) {}
+        try { dualOcrToggleWire(); } catch (e) { }
+        try { dualUpdateDegLabels(); singleUpdateRotateUI(); } catch (e) { }
+        try { setSplitTab('front', 1); setSplitTab('back', 1); } catch (e) { }
         // STAGE-B: Simpan 2 Label membuka popup nama dulu; confirm memanggil dualSaveBoth(name).
         if (dualSaveBtnEl) dualSaveBtnEl.addEventListener('click', openRefnameModal);
         if (dualPrevSheetBtnEl) dualPrevSheetBtnEl.addEventListener('click', function () {
@@ -5514,9 +5840,9 @@
         })();
         if (backToScanBtn) backToScanBtn.addEventListener('click', function () {
             // OCR MODE: setelah save sukses tombol ini = Continue ke /check
-            try { if (window.__refGoCheck) { window.location.href = window.__refGoCheck; return; } } catch (e) {}
+            try { if (window.__refGoCheck) { window.location.href = window.__refGoCheck; return; } } catch (e) { }
             hideSuccess();
-            if (activeOcrAbort) { try { activeOcrAbort.abort(); } catch (e) {} activeOcrAbort = null; }
+            if (activeOcrAbort) { try { activeOcrAbort.abort(); } catch (e) { } activeOcrAbort = null; }
             activeOcrFilename = null;
             if (ocrPanel) ocrPanel.removeAttribute('data-filename');
             pendingOcrData = null;
@@ -5529,9 +5855,9 @@
             if (saveCaptureBtn) saveCaptureBtn.disabled = true;
             if (resultCard) resultCard.classList.add('hidden');
             if (scanHeader) scanHeader.classList.remove('hidden');
-            try { dualResetAll(); } catch (e) {}
+            try { dualResetAll(); } catch (e) { }
             startCamera();
-            try { dualApplyStageToCamera(); } catch (e) {}
+            try { dualApplyStageToCamera(); } catch (e) { }
         });
 
         // Test button deprecated — tidak ada lagi di DOM, tapi tetap init untuk backward compat
@@ -5547,5 +5873,10 @@
         // if (testCaptureBtn) testCaptureBtn.addEventListener('click', sendToTest);
 
         showReferenceMenu();
+        if (window.App && typeof window.App.onUserLoaded === 'function') {
+            window.App.onUserLoaded(function () {
+                refCheckSavedDraftBanner();
+            });
+        }
     });
 })();

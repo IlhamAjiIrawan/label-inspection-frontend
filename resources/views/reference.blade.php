@@ -54,6 +54,31 @@
 
         {{-- ===================== MENU: Choose vs Create New (Layout Only) ===================== --}}
         <div id="reference-menu-step" class="mt-8">
+            {{-- Banner Pemulihan Draft Lokal (IndexedDB — muncul bila ada draft belum tersimpan < 24 jam) --}}
+            <div id="ref-draft-recovery-banner" class="hidden mb-6 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3.5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div class="flex items-start gap-3">
+                    <span class="mt-0.5 inline-flex items-center justify-center w-8 h-8 rounded-xl bg-amber-100 text-amber-800 shrink-0">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                        </svg>
+                    </span>
+                    <div>
+                        <p class="text-sm font-bold text-amber-950">Draft Reference Belum Tersimpan Ditemukan</p>
+                        <p id="ref-draft-recovery-info" class="text-xs text-amber-900 mt-0.5">-</p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                    <button id="ref-draft-discard-btn" type="button"
+                            class="px-3.5 py-2 rounded-xl border border-amber-400 bg-white text-amber-900 text-xs font-semibold hover:bg-amber-100 transition cursor-pointer">
+                        Buang Draft
+                    </button>
+                    <button id="ref-draft-restore-btn" type="button"
+                            class="px-4 py-2 rounded-xl bg-[#0284C7] text-white text-xs font-semibold shadow-sm hover:bg-[#0369A1] transition cursor-pointer">
+                        Pulihkan Draft
+                    </button>
+                </div>
+            </div>
+
             <h2 class="text-lg font-bold text-[#212529]">What do you want to do?</h2>
             <p class="mt-1 text-sm text-[#6C757D]">Choose an existing reference or create a new one.</p>
 
@@ -113,56 +138,115 @@
 
         </div>
 
-        {{-- ===================== STEP: Choose Label Reference (Jalur B — tanpa scan ulang) ===================== --}}
+        {{-- ===================== STEP: Choose Label Reference (Jalur B — Master-Detail Inspector) ===================== --}}
         <div id="choose-panel" class="hidden mt-8">
             <button id="back-to-menu-from-choose" type="button"
-                    class="px-4 py-2 rounded-xl border border-[#6C757D]/40 text-[#212529] text-sm font-semibold hover:bg-[#F8F9FA] transition">
+                    class="px-4 py-2 rounded-xl border border-[#DCE1E7] bg-white text-[#141A21] text-sm font-semibold hover:bg-[#F6F7F9] transition">
                 &larr; Back to Menu
             </button>
-            <h2 class="mt-4 text-lg font-bold text-[#212529]">Choose Label Reference</h2>
-            <p class="mt-1 text-sm text-[#6C757D]">Pakai reference tersimpan tanpa scan ulang — hemat waktu &amp; OCR.</p>
 
-            <p class="mt-4 text-xs text-[#6C757D]">Daftar label reference tersimpan di Library — pilih untuk dipakai tanpa scan ulang.</p>
+            <div class="mt-4 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2">
+                <div>
+                    <h2 class="text-xl font-bold text-[#141A21] tracking-tight">Choose Label Reference</h2>
+                    <p class="mt-1 text-sm text-[#5B6673]">Pilih set reference tersimpan untuk dipakai langsung di Check Label — tanpa scan ulang.</p>
+                </div>
+            </div>
 
             <div class="mt-4 flex items-center gap-2">
                 <div class="relative flex-1">
+                    <svg class="w-4 h-4 text-[#5B6673] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z"/>
+                    </svg>
                     <input id="choose-search" type="search" autocomplete="off"
-                           placeholder="Cari nama / template / filename..."
-                           class="w-full px-4 py-2.5 rounded-xl bg-[#F8F9FA] border border-[#6C757D]/30 text-sm text-[#212529] placeholder-[#6C757D]/60 focus:outline-none focus:ring-2 focus:ring-sky-300" />
+                           placeholder="Cari nama style / template / filename..."
+                           class="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-[#DCE1E7] text-sm text-[#141A21] placeholder-[#5B6673]/60 focus:outline-none focus:ring-2 focus:ring-[#0B6E99]/30 focus:border-[#0B6E99]" />
                 </div>
                 <button id="choose-refresh-btn" type="button" title="Segarkan status &amp; daftar reference" aria-label="Segarkan status &amp; daftar reference"
-                        class="p-2.5 rounded-xl border border-[#6C757D]/30 bg-[#F8F9FA] hover:bg-[#E9ECEF] text-[#6C757D] hover:text-[#212529] transition flex items-center justify-center shrink-0">
+                        class="p-2.5 rounded-xl border border-[#DCE1E7] bg-white hover:bg-[#F6F7F9] text-[#5B6673] hover:text-[#141A21] transition flex items-center justify-center shrink-0">
                     <svg id="choose-refresh-icon" class="w-5 h-5 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
                     </svg>
                 </button>
             </div>
 
-            <div id="choose-loading" class="hidden mt-6 flex items-center gap-2 text-sm text-[#6C757D]">
-                <svg class="w-4 h-4 animate-spin text-sky-600" fill="none" viewBox="0 0 24 24">
+            <div id="choose-loading" class="hidden mt-5 flex items-center gap-2 text-sm text-[#5B6673]">
+                <svg class="w-4 h-4 animate-spin text-[#0B6E99]" fill="none" viewBox="0 0 24 24">
                     <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
                     <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
                 </svg>
                 Memuat daftar reference...
             </div>
-            <p id="choose-error" class="hidden mt-6 p-4 rounded-xl bg-[#E04438]/10 border border-[#E04438]/30 text-sm text-[#E04438]"></p>
+            <p id="choose-error" class="hidden mt-4 p-3.5 rounded-xl bg-[#E04438]/10 border border-[#E04438]/30 text-sm text-[#E04438]"></p>
 
-            <div id="choose-grid" class="mt-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3"></div>
-
-            <p id="choose-empty" class="hidden mt-4 text-sm text-[#6C757D] bg-[#E9ECEF] border border-[#6C757D]/20 rounded-xl px-4 py-3">
-                Belum ada reference. Buat baru lewat <span class="font-semibold text-[#212529]">Create New Label Reference</span>.
+            <p id="choose-empty" class="hidden mt-4 text-sm text-[#5B6673] bg-white border border-[#DCE1E7] rounded-2xl px-4 py-4">
+                Belum ada reference tersimpan. Buat baru lewat <span class="font-semibold text-[#141A21]">Create New Label Reference</span>.
             </p>
 
-            <div class="mt-4 flex items-center justify-between gap-3">
-                <button id="choose-prev" type="button"
-                        class="px-4 py-2 rounded-xl border border-[#6C757D]/40 text-[#212529] text-sm font-semibold hover:bg-[#F8F9FA] transition disabled:opacity-50 disabled:cursor-not-allowed">
-                    &larr; Prev
-                </button>
-                <span id="choose-page-info" class="text-xs font-medium text-[#6C757D]">-</span>
-                <button id="choose-next" type="button"
-                        class="px-4 py-2 rounded-xl border border-[#6C757D]/40 text-[#212529] text-sm font-semibold hover:bg-[#F8F9FA] transition disabled:opacity-50 disabled:cursor-not-allowed">
-                    Next &rarr;
-                </button>
+            {{-- Workspace Master-Detail: Daftar Set di Kiri + Inspector Preview Lembar di Kanan --}}
+            <div id="choose-workspace" class="hidden mt-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                {{-- Panel Kiri: Daftar Set (1 Set = 1 Baris) --}}
+                <aside id="choose-master-pane" class="lg:col-span-4 bg-white border border-[#DCE1E7] rounded-2xl overflow-hidden">
+                    <div class="px-4 py-3 bg-[#F6F7F9] border-b border-[#DCE1E7] flex items-center justify-between gap-2">
+                        <span class="text-xs font-semibold text-[#5B6673]">Daftar set reference</span>
+                        <span id="choose-set-count" class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white border border-[#DCE1E7] text-[#141A21] tabular-nums">0 set</span>
+                    </div>
+
+                    <div id="choose-list" role="listbox" aria-label="Daftar set reference"
+                         class="divide-y divide-[#EEF1F4] max-h-[360px] lg:max-h-[540px] overflow-y-auto"></div>
+
+                    <div class="px-3 py-2.5 bg-[#F6F7F9] border-t border-[#DCE1E7] flex items-center justify-between gap-2">
+                        <button id="choose-prev" type="button"
+                                class="px-3 py-1.5 rounded-lg border border-[#DCE1E7] bg-white text-[#141A21] text-xs font-semibold hover:bg-[#EFF6FA] transition disabled:opacity-45 disabled:cursor-not-allowed">
+                            &larr; Prev
+                        </button>
+                        <span id="choose-page-info" class="text-[11px] font-medium text-[#5B6673] tabular-nums text-center">-</span>
+                        <button id="choose-next" type="button"
+                                class="px-3 py-1.5 rounded-lg border border-[#DCE1E7] bg-white text-[#141A21] text-xs font-semibold hover:bg-[#EFF6FA] transition disabled:opacity-45 disabled:cursor-not-allowed">
+                            Next &rarr;
+                        </button>
+                    </div>
+                </aside>
+
+                {{-- Panel Kanan: Inspector Preview Multi-Lembar --}}
+                <section id="choose-inspector-pane" aria-live="polite"
+                         class="lg:col-span-8 bg-white border border-[#DCE1E7] rounded-2xl p-4 sm:p-5">
+                    <div id="choose-inspector-empty" class="py-16 text-center text-sm text-[#5B6673]">
+                        Pilih salah satu set reference di daftar kiri untuk melihat pratinjau lembar.
+                    </div>
+
+                    <div id="choose-inspector-body" class="hidden">
+                        <div class="flex flex-wrap items-start justify-between gap-3">
+                            <div class="min-w-0 flex-1">
+                                <h3 id="choose-insp-title" class="text-lg font-bold text-[#141A21] truncate">-</h3>
+                                <p id="choose-insp-meta" class="mt-0.5 text-xs text-[#5B6673]"></p>
+                            </div>
+                            <span id="choose-insp-status"
+                                  class="shrink-0 px-2.5 py-1 rounded-full text-xs font-semibold border"></span>
+                        </div>
+
+                        {{-- Strip pemilih lembar (hanya muncul bila sheet_count > 1) --}}
+                        <div id="choose-insp-sheet-tabs" class="hidden mt-4 flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Pilih lembar reference"></div>
+
+                        {{-- Panggung foto specimen Depan & Belakang / Semua Lembar --}}
+                        <div id="choose-insp-stage" class="mt-4"></div>
+
+                        <p id="choose-insp-note" class="mt-3 text-xs text-[#5B6673]"></p>
+
+                        <div class="mt-5 pt-4 border-t border-[#EEF1F4] flex flex-wrap items-center justify-between gap-2.5">
+                            <button id="choose-insp-use-btn" type="button"
+                                    class="flex-1 sm:flex-none min-w-[200px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#0B6E99] hover:bg-[#08587B] text-white text-sm font-semibold transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed">
+                                Gunakan Reference
+                            </button>
+                            <button id="choose-insp-delete-btn" type="button" title="Hapus set reference ini"
+                                    class="choose-delete-btn inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#DCE1E7] text-[#5B6673] hover:text-[#E04438] hover:border-[#E04438]/40 hover:bg-[#E04438]/5 text-xs font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                                </svg>
+                                <span>Hapus Set</span>
+                            </button>
+                        </div>
+                    </div>
+                </section>
             </div>
 
             {{-- Modal konfirmasi hapus card Choose (popup modern-minimalist, tanpa halaman baru) --}}
@@ -250,7 +334,10 @@
             </div>
 
             <div id="dual-sheet-stepper-wrap" class="hidden flex flex-wrap items-center justify-between gap-2 bg-[#E9ECEF] border border-[#6C757D]/30 rounded-2xl px-4 py-2.5">
-                <span id="dual-sheet-progress-label" class="text-xs font-bold text-[#212529]">Lembar 1 dari 2</span>
+                <div class="flex flex-wrap items-center gap-2">
+                    <span id="dual-sheet-progress-label" class="text-xs font-bold text-[#212529]">Lembar 1 dari 2</span>
+                    <span id="ref-draft-status-pill" class="hidden px-2.5 py-0.5 rounded-full bg-white border border-emerald-300 text-[11px] font-semibold text-emerald-700">Draft tersimpan otomatis</span>
+                </div>
                 <div id="dual-sheet-stepper" class="flex flex-wrap items-center gap-1.5 text-xs font-semibold"></div>
             </div>
 

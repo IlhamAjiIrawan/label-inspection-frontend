@@ -740,11 +740,12 @@ class ReferenceController extends Controller
                 $w->where('name', 'like', $like)
                   ->orWhere('template_name', 'like', $like)
                   ->orWhere('filename', 'like', $like)
-                  ->orWhere('template_id', 'like', $like);
+                  ->orWhere('template_id', 'like', $like)
+                  ->orWhere('template_set_key', 'like', $like);
             });
         }
 
-        $refs = $query->latest()->paginate($perPage);
+        $refs = $query->latest()->orderByDesc('id')->paginate($perPage);
 
         $pageItems = collect($refs->items());
         // Lengkapi saudara set/sesi multi-lembar yang terpotong batas paginasi agar kartu Choose selalu utuh.

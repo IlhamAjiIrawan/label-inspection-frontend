@@ -1855,6 +1855,15 @@
         resBackImg2El = document.getElementById('dual-res-back-img-2');
         resBackBadge2El = document.getElementById('dual-res-back-badge-2');
         resBackText2El = document.getElementById('dual-res-back-text-2');
+        [['front', 1], ['front', 2], ['back', 1], ['back', 2]].forEach(function (pair) {
+            var b = document.getElementById('dual-mark-blank-' + pair[0] + '-' + pair[1]);
+            if (b && !b.dataset.blankBound) {
+                b.dataset.blankBound = '1';
+                b.addEventListener('click', function () {
+                    dualMarkSplitBlank(pair[0], pair[1]);
+                });
+            }
+        });
     }
 
     // Belah sisi PANJANG canvas final tepat di tengah (tanpa hardcode sumbu).
@@ -4046,6 +4055,36 @@
         return false;
     }
 
+    function isSplitBlankText(cleaned) {
+        return String(cleaned || '').trim().toLowerCase() === 'none';
+    }
+
+    function formatSplitOcrDisplayText(cleaned) {
+        if (isSplitBlankText(cleaned)) return 'Label Kosong (Valid — tidak ada teks)';
+        return cleaned || '-';
+    }
+
+    function dualMarkSplitBlank(side, idx) {
+        var cap = splitGetCap(side, idx);
+        if (!cap) {
+            dualShowSaveFeedback('Crop ' + side.toUpperCase() + ' Label ' + idx + ' belum tersedia — proses deteksi terlebih dahulu.', true);
+            return;
+        }
+        var ac = splitGetAbort(side, idx);
+        if (ac) { try { ac.abort(); } catch (e) { } splitSetAbort(side, idx, null); }
+        var blankPayload = {
+            original_filename: cap.filename,
+            status: 'success',
+            cleaned_text: 'none',
+            raw_text: '',
+            lines: [],
+            engine: 'manual_blank',
+            is_blank: true,
+            empty_reason: 'blank_label_manual'
+        };
+        dualRenderSplitOcrResult(side, idx, blankPayload);
+    }
+
     function dualRenderSplitOcrResult(side, idx, data) {
         if (!data) return;
         var inReviewSplit = (dualSide === 'done') || !!(dualResultCardEl && !dualResultCardEl.classList.contains('hidden'));
@@ -4063,14 +4102,17 @@
             dualRenderSplitOcrError(side, idx, 'OCR kosong Label ' + idx + ' - gambar terlalu gelap. Coba Retake sisi ini.');
             return;
         }
+        var isBlank = isSplitBlankText(cleaned) || !!data.is_blank;
+        var displayTxt = formatSplitOcrDisplayText(cleaned);
+        var badgeLabel = isBlank ? ('Label ' + idx + ' · Kosong (Valid)') : ('Label ' + idx + ' · ' + (data.status || 'success'));
         splitSetOcr(side, idx, data);
         splitSetDone(side, idx, true);
         splitSetAbort(side, idx, null);
         var els = splitPanelEls(side, idx);
-        if (els.mini.ocr) els.mini.ocr.textContent = cleaned || '-';
-        if (els.res.text) els.res.text.textContent = cleaned || '-';
-        dualSetSplitBadge(els.mini.badge, 'success', 'Label ' + idx + ' · ' + (data.status || 'success'));
-        dualSetSplitBadge(els.res.badge, 'success', 'Label ' + idx + ' · ' + (data.status || 'success'));
+        if (els.mini.ocr) els.mini.ocr.textContent = displayTxt;
+        if (els.res.text) els.res.text.textContent = displayTxt;
+        dualSetSplitBadge(els.mini.badge, 'success', badgeLabel);
+        dualSetSplitBadge(els.res.badge, 'success', badgeLabel);
         // Penanda checklist: ekstraksi selesai dan tampil di box.
         splitSetCheck(side, idx, true);
         refreshSplitView(side);
@@ -4262,10 +4304,11 @@
             var ocr = splitGetOcr(side, idx);
             var els = splitPanelEls(side, idx);
             if (cap && els.res.img) els.res.img.src = cap.url;
-            if (els.res.text) els.res.text.textContent = ocr ? (ocr.cleaned_text || '-') : '-';
+            if (els.res.text) els.res.text.textContent = ocr ? formatSplitOcrDisplayText(ocr.cleaned_text || ocr.cleanedText) : '-';
             var done = splitGetDone(side, idx);
+            var isBlk = ocr && (isSplitBlankText(ocr.cleaned_text || ocr.cleanedText) || !!ocr.is_blank);
             dualSetSplitBadge(els.res.badge, done ? 'success' : 'idle',
-                'Label ' + idx + ' · ' + (done ? (ocr && ocr.status ? ocr.status : 'success') : 'idle'));
+                done ? (isBlk ? ('Label ' + idx + ' · Kosong (Valid)') : ('Label ' + idx + ' · ' + (ocr && ocr.status ? ocr.status : 'success'))) : ('Label ' + idx + ' · idle'));
         });
 
         dualUpdateResultMeta();

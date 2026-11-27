@@ -781,11 +781,25 @@
                                     <div class="bg-[#212529] rounded-xl overflow-hidden flex items-center justify-center min-h-[9rem] p-2">
                                         <img id="dual-res-front-img-1" alt="Crop Label 1 sisi depan" class="h-32 sm:h-36 w-auto max-w-full mx-auto object-contain" />
                                     </div>
+                                    <div class="flex items-center justify-between gap-1.5 flex-wrap">
+                                        <span id="dual-res-front-badge-1" class="px-2 py-0.5 rounded-full text-[11px] font-semibold border bg-[#E9ECEF] text-[#6C757D] border-[#6C757D]/30">Label 1 · idle</span>
+                                        <button id="dual-mark-blank-front-1" type="button" title="Tandai label ini memang kosong"
+                                                class="px-2 py-0.5 rounded-lg border border-[#6C757D]/30 bg-white text-[11px] font-medium text-[#6C757D] hover:bg-[#E9ECEF] hover:text-[#212529] transition disabled:opacity-45 disabled:cursor-not-allowed">
+                                            Tandai Kosong
+                                        </button>
+                                    </div>
                                     <pre id="dual-res-front-text-1" class="bg-white border border-[#6C757D]/20 rounded-lg p-3 text-sm text-[#212529] whitespace-pre-wrap break-words min-h-[5rem] max-h-40 overflow-auto">-</pre>
                                 </div>
                                 <div class="flex flex-col gap-1.5">
                                     <div class="bg-[#212529] rounded-xl overflow-hidden flex items-center justify-center min-h-[9rem] p-2">
                                         <img id="dual-res-front-img-2" alt="Crop Label 2 sisi depan" class="h-32 sm:h-36 w-auto max-w-full mx-auto object-contain" />
+                                    </div>
+                                    <div class="flex items-center justify-between gap-1.5 flex-wrap">
+                                        <span id="dual-res-front-badge-2" class="px-2 py-0.5 rounded-full text-[11px] font-semibold border bg-[#E9ECEF] text-[#6C757D] border-[#6C757D]/30">Label 2 · idle</span>
+                                        <button id="dual-mark-blank-front-2" type="button" title="Tandai label ini memang kosong"
+                                                class="px-2 py-0.5 rounded-lg border border-[#6C757D]/30 bg-white text-[11px] font-medium text-[#6C757D] hover:bg-[#E9ECEF] hover:text-[#212529] transition disabled:opacity-45 disabled:cursor-not-allowed">
+                                            Tandai Kosong
+                                        </button>
                                     </div>
                                     <pre id="dual-res-front-text-2" class="bg-white border border-[#6C757D]/20 rounded-lg p-3 text-sm text-[#212529] whitespace-pre-wrap break-words min-h-[5rem] max-h-40 overflow-auto">-</pre>
                                 </div>
@@ -834,11 +848,25 @@
                                     <div class="bg-[#212529] rounded-xl overflow-hidden flex items-center justify-center min-h-[9rem] p-2">
                                         <img id="dual-res-back-img-1" alt="Crop Label 1 sisi belakang" class="h-32 sm:h-36 w-auto max-w-full mx-auto object-contain" />
                                     </div>
+                                    <div class="flex items-center justify-between gap-1.5 flex-wrap">
+                                        <span id="dual-res-back-badge-1" class="px-2 py-0.5 rounded-full text-[11px] font-semibold border bg-[#E9ECEF] text-[#6C757D] border-[#6C757D]/30">Label 1 · idle</span>
+                                        <button id="dual-mark-blank-back-1" type="button" title="Tandai label ini memang kosong"
+                                                class="px-2 py-0.5 rounded-lg border border-[#6C757D]/30 bg-white text-[11px] font-medium text-[#6C757D] hover:bg-[#E9ECEF] hover:text-[#212529] transition disabled:opacity-45 disabled:cursor-not-allowed">
+                                            Tandai Kosong
+                                        </button>
+                                    </div>
                                     <pre id="dual-res-back-text-1" class="bg-white border border-[#6C757D]/20 rounded-lg p-3 text-sm text-[#212529] whitespace-pre-wrap break-words min-h-[5rem] max-h-40 overflow-auto">-</pre>
                                 </div>
                                 <div class="flex flex-col gap-1.5">
                                     <div class="bg-[#212529] rounded-xl overflow-hidden flex items-center justify-center min-h-[9rem] p-2">
                                         <img id="dual-res-back-img-2" alt="Crop Label 2 sisi belakang" class="h-32 sm:h-36 w-auto max-w-full mx-auto object-contain" />
+                                    </div>
+                                    <div class="flex items-center justify-between gap-1.5 flex-wrap">
+                                        <span id="dual-res-back-badge-2" class="px-2 py-0.5 rounded-full text-[11px] font-semibold border bg-[#E9ECEF] text-[#6C757D] border-[#6C757D]/30">Label 2 · idle</span>
+                                        <button id="dual-mark-blank-back-2" type="button" title="Tandai label ini memang kosong"
+                                                class="px-2 py-0.5 rounded-lg border border-[#6C757D]/30 bg-white text-[11px] font-medium text-[#6C757D] hover:bg-[#E9ECEF] hover:text-[#212529] transition disabled:opacity-45 disabled:cursor-not-allowed">
+                                            Tandai Kosong
+                                        </button>
                                     </div>
                                     <pre id="dual-res-back-text-2" class="bg-white border border-[#6C757D]/20 rounded-lg p-3 text-sm text-[#212529] whitespace-pre-wrap break-words min-h-[5rem] max-h-40 overflow-auto">-</pre>
                                 </div>

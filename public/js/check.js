@@ -2141,12 +2141,20 @@
             if (diffCountEl) diffCountEl.textContent = diffs.length + ' perbedaan';
 
             if (diffs.length === 0) {
-                if (verdict === 'PASS') {
+                if (verdict === 'PASS' && sim && sim.reason === 'blank_match') {
+                    diffContainer.innerHTML = '<div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-700 flex items-center gap-2"><svg class="w-4 h-4 shrink-0 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg><span>Acuan adalah label kosong dan hasil Check juga kosong — cocok (Valid).</span></div>';
+                } else if (verdict === 'PASS') {
                     diffContainer.innerHTML = '<div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-700 flex items-center gap-2"><svg class="w-4 h-4 shrink-0 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg><span>Semua baris teks cocok sempurna dengan label acuan referensi.</span></div>';
                 } else {
                     diffContainer.innerHTML = '<div class="p-3 rounded-xl bg-[#F8F9FA] border border-[#6C757D]/15 text-xs text-[#6C757D]">Tidak ada perbedaan spesifik per baris atau teks belum siap.</div>';
                 }
             } else {
+                if (sim && sim.reason === 'unexpected_text_on_blank') {
+                    var blankWarn = document.createElement('div');
+                    blankWarn.className = 'p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 font-medium';
+                    blankWarn.textContent = 'Acuan seharusnya label kosong, tetapi terdeteksi teks pada label Check (cek kemungkinan salah cetak atau terbalik).';
+                    diffContainer.appendChild(blankWarn);
+                }
                 diffs.forEach(function (d) {
                     var item = document.createElement('div');
                     item.className = 'p-2.5 rounded-xl border text-xs flex flex-col gap-1 ';
@@ -2172,10 +2180,17 @@
         var refTextEl = document.getElementById('check-sim-modal-ref-text');
         var slotTextEl = document.getElementById('check-sim-modal-slot-text');
         if (refTextEl) {
-            refTextEl.textContent = (cap && cap.reference_excerpt) ? cap.reference_excerpt : '(Teks acuan referensi)';
+            if (sim && (sim.reason === 'blank_match' || sim.reason === 'unexpected_text_on_blank')) {
+                refTextEl.textContent = '(Label acuan kosong — tidak ada teks)';
+            } else {
+                refTextEl.textContent = (cap && cap.reference_excerpt) ? cap.reference_excerpt : '(Teks acuan referensi)';
+            }
         }
         if (slotTextEl) {
-            slotTextEl.textContent = (cap && (cap.cleaned_text || cap.raw_text)) ? (cap.cleaned_text || cap.raw_text) : '-';
+            var rawSlotTxt = (cap && (cap.cleaned_text || cap.raw_text)) ? String(cap.cleaned_text || cap.raw_text) : '-';
+            slotTextEl.textContent = rawSlotTxt.trim().toLowerCase() === 'none'
+                ? '(Label kosong — tidak ada teks)'
+                : rawSlotTxt;
         }
 
         modal.classList.remove('hidden');
@@ -3856,12 +3871,13 @@
                         checkSplitSetMeta(side, idx, 'OCR empty');
                         return;
                     }
-                    checkSplitSetBadge(side, idx, 'success', 'Label ' + idx + ' · success');
+                    var isBlankSlot = txt.trim().toLowerCase() === 'none';
+                    checkSplitSetBadge(side, idx, 'success', isBlankSlot ? ('Label ' + idx + ' · Kosong') : ('Label ' + idx + ' · success'));
                     checkSplitSetCheck(side, idx, true);
                     checkSplitNavMark(side, idx, true);
                     try { checkOcrLoaderHideIfDone(side); } catch (e) {}
-                    checkSplitSetText(side, idx, txt);
-                    var eng = d.engine ? ('engine ' + d.engine) : 'OCR success';
+                    checkSplitSetText(side, idx, isBlankSlot ? 'Label Kosong (Valid — tidak ada teks)' : txt);
+                    var eng = isBlankSlot ? 'Label kosong (valid)' : (d.engine ? ('engine ' + d.engine) : 'OCR success');
                     checkSplitSetMeta(side, idx, eng);
                     console.log('[CHECK SPLIT] success side=' + side + ' idx=' + idx + ' (' + txt.length + ' char)');
                     return;

@@ -349,8 +349,8 @@ class CheckOcrCallbackController extends Controller
             'similarity.total_diffs' => 'nullable|integer|min:0|max:1000',
             'similarity.gemini_diffs' => 'nullable|array|max:50',
             'similarity.gemini_diffs.*.id' => 'nullable|integer|min:1',
-            'similarity.gemini_diffs.*.teks_acuan' => 'nullable|string|max:500',
-            'similarity.gemini_diffs.*.teks_check' => 'nullable|string|max:500',
+            'similarity.gemini_diffs.*.teks_acuan' => 'nullable|string|max:10000',
+            'similarity.gemini_diffs.*.teks_check' => 'nullable|string|max:10000',
             'similarity.gemini_diffs.*.severity' => 'nullable|string|in:critical,minor',
             'similarity.gemini_diffs.*.category' => 'nullable|string|max:50',
             // PLAN_IMPROVE_COMPARE_PRECISION_WITH_DIFF_REASON (2026-10-07):
@@ -363,8 +363,8 @@ class CheckOcrCallbackController extends Controller
             'similarity.diff_details.*.type' => 'nullable|string|in:changed,missing,added',
             'similarity.diff_details.*.ref_line_num' => 'nullable|integer|min:1',
             'similarity.diff_details.*.check_line_num' => 'nullable|integer|min:1',
-            'similarity.diff_details.*.ref_text' => 'nullable|string|max:500',
-            'similarity.diff_details.*.check_text' => 'nullable|string|max:500',
+            'similarity.diff_details.*.ref_text' => 'nullable|string|max:10000',
+            'similarity.diff_details.*.check_text' => 'nullable|string|max:10000',
             // PLAN_COMPARE_PARAGRAPH_GLOBAL (2026-10-07): blok laporan kata.
             // Tanpa rules ini $validated memangkas "perbandingan" sehingga
             // browser tak menerimanya. Key lama di atas tidak berubah.
@@ -374,9 +374,9 @@ class CheckOcrCallbackController extends Controller
             'perbandingan.ringkasan_perbandingan.status' => 'nullable|string|in:Selesai,Dilewati',
             'perbandingan.detail_perbedaan' => 'nullable|array|max:20',
             'perbandingan.detail_perbedaan.*.id' => 'nullable|integer|min:1',
-            'perbandingan.detail_perbedaan.*.teks_acuan' => 'nullable|string|max:500',
-            'perbandingan.detail_perbedaan.*.teks_check' => 'nullable|string|max:500',
-            'reference_excerpt' => 'nullable|string|max:500',
+            'perbandingan.detail_perbedaan.*.teks_acuan' => 'nullable|string|max:10000',
+            'perbandingan.detail_perbedaan.*.teks_check' => 'nullable|string|max:10000',
+            'reference_excerpt' => 'nullable|string|max:1000',
         ]);
 
         // 5. LOG TO CONSOLE — INI YANG DIMINTA USER (tahap awal, tampil di php artisan pail)

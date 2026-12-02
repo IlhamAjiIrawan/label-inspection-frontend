@@ -234,4 +234,86 @@ class CheckStorageFlowTest extends TestCase
         // Cleanup
         Storage::disk('local')->delete($capture->image_path);
     }
+
+    public function test_ocr_slot_callback_accepts_long_single_line_diff_details()
+    {
+        $date = now()->format('Ymd');
+
+        $ref = Reference::create([
+            'user_id'         => $this->user->id,
+            'template_id'     => 'TL',
+            'template_name'   => 'Template Long Multilang',
+            'name'            => 'Acuan Long',
+            'template_width'  => 100,
+            'template_height' => 100,
+            'resolution_w'    => 1920,
+            'resolution_h'    => 1080,
+            'filesize'        => 1024,
+            'image_path'      => "reference/{$date}/1/test.jpg",
+            'filename'        => 'test.jpg',
+            'active'          => true,
+        ]);
+
+        $pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+        $img1 = UploadedFile::fake()->createWithContent('slot2.png', base64_decode($pngBase64));
+        $batchCode = 'BATCH-LONG-' . uniqid();
+
+        $res = $this->actingAs($this->user)->postJson('/api/check/captures', [
+            'reference_id' => $ref->id,
+            'batch_code'   => $batchCode,
+            'images'       => [$img1],
+            'filenames'    => ['slot2.png'],
+            'slot_numbers' => [2],
+        ]);
+        $res->assertStatus(201);
+        $sessionId = $res->json('data.session.id');
+        $capture = CheckCapture::where('checking_session_id', $sessionId)->first();
+
+        $longRef = str_repeat('LONG_CARE_TEXT_87_POLYAMID_ ', 40);   // > 1000 chars
+        $longChk = str_repeat('LONG_CARE_TEXT_87_POLIAMID_ ', 40);   // > 1000 chars
+
+        // Kirim WITHOUT Accept: application/json (seperti FastAPI) -> wajib 200, bukan 302 redirect!
+        $cbRes = $this->post('/api/check/ocr/callback', [
+            'event'        => 'slot_completed',
+            'progress'     => '2/4',
+            'batch_code'   => $batchCode,
+            'slot'         => 2,
+            'filename'     => 'slot2.png',
+            'cleaned_text' => $longChk,
+            'raw_text'     => $longChk,
+            'lines'        => [$longChk],
+            'is_empty'     => false,
+            'status'       => 'success',
+            'similarity'   => [
+                'verdict'      => 'PASS',
+                'score'        => 0.969,
+                'threshold'    => 0.85,
+                'diff_details' => [
+                    [
+                        'type'           => 'changed',
+                        'ref_line_num'   => 1,
+                        'check_line_num' => 1,
+                        'ref_text'       => $longRef,
+                        'check_text'     => $longChk,
+                    ],
+                ],
+            ],
+            'perbandingan' => [
+                'ringkasan_perbandingan' => ['total_perbedaan' => 1, 'status' => 'Selesai'],
+                'detail_perbedaan'       => [
+                    ['id' => 1, 'teks_acuan' => $longRef, 'teks_check' => $longChk],
+                ],
+            ],
+        ], [
+            'X-API-Key' => 'dev-local-key',
+        ]);
+
+        $cbRes->assertStatus(200);
+        $capture->refresh();
+        $this->assertSame('success', $capture->ocr_status);
+        $this->assertSame('PASS', $capture->compare_verdict);
+
+        // Cleanup
+        Storage::disk('local')->delete($capture->image_path);
+    }
 }

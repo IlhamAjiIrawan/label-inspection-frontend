@@ -77,10 +77,10 @@ class AiModelSettingController extends Controller
             'offline' => true,
             'data'    => [
                 'active_config' => [
-                    'ocr_profile'          => 'rapidocr_cascade',
+                    'ocr_profile'          => 'rapidocr_multiscript',
                     'ocr_engine'           => 'paddle',
-                    'rapidocr_rec_model'   => 'small',
-                    'ocr_cascade_enabled'  => true,
+                    'rapidocr_rec_model'   => 'multiscript',
+                    'ocr_cascade_enabled'  => false,
                     'compare_profile'      => 'rapidfuzz',
                     'compare_engine'       => 'rapidfuzz',
                     'updated_at'           => null,
@@ -88,13 +88,24 @@ class AiModelSettingController extends Controller
                 ],
                 'ocr_profiles' => [
                     [
+                        'profile'            => 'rapidocr_multiscript',
+                        'name'               => 'RapidOCR Multi-Aksara Cepat (PP-OCRv5)',
+                        'description'        => '1x Deteksi + Smart Script Router PP-OCRv5 ONNX (Latin diakritik, Yunani EL, Sirilik RU/BG/UK/KK, Arab AR).',
+                        'engine'             => 'paddle',
+                        'speed'              => 'Cepat (~2-4 detik / label)',
+                        'recommended'        => true,
+                        'is_active'          => true,
+                        'is_installed'       => true,
+                        'unavailable_reason' => null,
+                    ],
+                    [
                         'profile'            => 'rapidocr_cascade',
                         'name'               => 'RapidOCR Hybrid Cascade',
                         'description'        => 'Model small dengan auto-eskalasi ke medium jika confidence < 0.88.',
                         'engine'             => 'paddle',
                         'speed'              => 'Cepat (~4-6 detik)',
-                        'recommended'        => true,
-                        'is_active'          => true,
+                        'recommended'        => false,
+                        'is_active'          => false,
                         'is_installed'       => true,
                         'unavailable_reason' => null,
                     ],
@@ -198,7 +209,7 @@ class AiModelSettingController extends Controller
     public function update(Request $request)
     {
         $validated = $request->validate([
-            'ocr_profile'     => 'nullable|string|in:rapidocr_cascade,rapidocr_small,rapidocr_medium,surya,vitstr,tesseract',
+            'ocr_profile'     => 'nullable|string|in:rapidocr_multiscript,rapidocr_cascade,rapidocr_small,rapidocr_medium,surya,vitstr,tesseract',
             'compare_profile' => 'nullable|string|in:rapidfuzz,difflib,gemini_flash',
         ]);
 

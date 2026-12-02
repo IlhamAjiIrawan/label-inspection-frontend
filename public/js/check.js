@@ -2002,6 +2002,7 @@
     var checkLastCaps = [];
     // PROGRESSIVE (2026-10-09): flag batch summary yang sudah di-log per batch_code.
     var checkBatchSummaryLogged = {};
+    var checkBatchSummaryGraceTicks = {};
 
     // COMPARE_TEXT_SIMILARITY (2026-09-12 / 2026-11-12): ringkasan verdict ke banner OCR.
     // Menampilkan total PASS/FAIL, % Keberhasilan Batch, dan % Rata-rata Kemiripan Teks
@@ -2196,6 +2197,45 @@
         modal.classList.remove('hidden');
     }
 
+    function checkApplyBatchSummaryDecisions(caps, ocrSummary) {
+        var decisions = (ocrSummary && ocrSummary.compare_summary && Array.isArray(ocrSummary.compare_summary.decisions))
+            ? ocrSummary.compare_summary.decisions
+            : [];
+        if (!decisions.length || !Array.isArray(caps)) return false;
+
+        var bySlot = {};
+        for (var di = 0; di < decisions.length; di++) {
+            var d = decisions[di];
+            if (d && d.slot !== undefined && d.slot !== null) {
+                bySlot[String(d.slot)] = d;
+            }
+        }
+
+        var thr = (ocrSummary.compare_summary && ocrSummary.compare_summary.threshold) || 0.85;
+        var updatedAny = false;
+        for (var i = 0; i < caps.length; i++) {
+            var c = caps[i];
+            if (!c) continue;
+            var hasSlotVerdict = (c.similarity && c.similarity.verdict) ||
+                (c.is_match !== undefined && c.is_match !== null);
+            if (hasSlotVerdict) continue;
+
+            var dec = bySlot[String(c.slot_number)];
+            if (dec && dec.verdict) {
+                c.similarity = {
+                    verdict: dec.verdict,
+                    score: dec.score,
+                    threshold: thr,
+                    from_batch_summary: true
+                };
+                if (!c.side && dec.side) c.side = dec.side;
+                checkRenderSlotVerdict(c.slot_number, dec.verdict, dec.score, c.similarity, c);
+                updatedAny = true;
+            }
+        }
+        return updatedAny;
+    }
+
     function checkFetchLatestSessionStatus(sessionId) {
         var token = checkGetToken();
         var sid = sessionId || checkLastSessionId;
@@ -2230,6 +2270,19 @@
                     checkRenderSlotStatus(slot, c.is_match, c.confidence_score);
                 } else {
                     allDone = false;
+                }
+            }
+
+            var ocrSummary = (j.data && j.data.ocr_batch_summary) || (j.data.session && j.data.session.ocr_batch_summary) || null;
+            if (!allDone && ocrSummary && (ocrSummary.is_final || ocrSummary.overall_status === 'completed')) {
+                checkApplyBatchSummaryDecisions(caps, ocrSummary);
+                allDone = true;
+                for (var ai = 0; ai < caps.length; ai++) {
+                    var ac = caps[ai];
+                    if (!((ac && ac.similarity && ac.similarity.verdict) || (ac && ac.is_match !== undefined && ac.is_match !== null))) {
+                        allDone = false;
+                        break;
+                    }
                 }
             }
 
@@ -2304,25 +2357,31 @@
                 // lama bila summary belum ada (polling per-slot tetap jalan).
                 try {
                     var ocrSummary = j.data.ocr_batch_summary || session.ocr_batch_summary || null;
-                    if (ocrSummary && batchCode && !checkBatchSummaryLogged[batchCode]) {
-                        checkBatchSummaryLogged[batchCode] = true;
+                    if (ocrSummary && batchCode) {
                         var sumOverall = ocrSummary.overall_status || '-';
                         var sumProg = ocrSummary.progress || '-';
                         var sumCombined = (ocrSummary.compare_summary && ocrSummary.compare_summary.combined_overall) || '-';
-                        console.log('[CHECK SUMMARY] batch=' + batchCode + ' SELESAI overall=' + sumOverall +
-                            ' progress=' + sumProg + ' combined=' + sumCombined +
-                            ' completed=' + (ocrSummary.completed_count || 0) +
-                            ' failed=' + (ocrSummary.failed_count || 0));
-                        try { console.log('[CHECK SUMMARY] full', ocrSummary); } catch (e) {}
+                        if (!checkBatchSummaryLogged[batchCode]) {
+                            checkBatchSummaryLogged[batchCode] = true;
+                            checkBatchSummaryGraceTicks[batchCode] = 0;
+                            console.log('[CHECK SUMMARY] batch=' + batchCode + ' SELESAI overall=' + sumOverall +
+                                ' progress=' + sumProg + ' combined=' + sumCombined +
+                                ' completed=' + (ocrSummary.completed_count || 0) +
+                                ' failed=' + (ocrSummary.failed_count || 0));
+                            try { console.log('[CHECK SUMMARY] full', ocrSummary); } catch (e) {}
+                        }
                         var sumBanner = document.getElementById('check-ocr-status');
                         var sumTitle = checkEl.ocrTitle;
                         if (sumBanner) {
-                            sumBanner.className = 'mt-4 p-3 rounded-xl border bg-emerald-50 border-emerald-200 text-sm';
+                            sumBanner.className = 'mt-4 p-3 rounded-xl border bg-emerald-50 border-emerald-200 text-sm flex flex-col items-center gap-2';
                             sumBanner.classList.remove('hidden');
                         }
                         if (sumTitle) {
-                            var baseTitle = sumTitle.textContent || 'processing success';
-                            if (baseTitle.indexOf('SELESAI') === -1) {
+                            var baseTitle = String(sumTitle.textContent || '').trim();
+                            // Jangan pernah menggabungkan "processing..." dengan "SELESAI" — ganti rapi
+                            if (!baseTitle || /^processing/i.test(baseTitle)) {
+                                sumTitle.textContent = 'Menyelesaikan hasil ' + sumProg + ' (' + sumCombined + ')...';
+                            } else if (baseTitle.indexOf('SELESAI') === -1 && baseTitle.indexOf('Inspeksi Selesai') === -1) {
                                 sumTitle.textContent = baseTitle + ' — SELESAI ' + sumProg + ' ' + sumCombined;
                             }
                         }
@@ -2542,6 +2601,28 @@
                 if(loggedCount>=checkSlotCount()) allDone=true; else if(!batchResults) {
                     for(var k=0;k<caps.length;k++){ if(caps[k].cleaned_text===null && caps[k].is_match===undefined) {allDone=false; break;}}
                 }
+                // Fallback anti-stuck: bila batch_completed sudah final tapi ada slot yang
+                // callback per-slotnya tertunda/gagal, beri 1 poll tenggang lalu lengkapi kartu
+                // dari ocrSummary.compare_summary.decisions agar tombol & kartu ikut selesai.
+                try {
+                    var sumCheck = j.data.ocr_batch_summary || session.ocr_batch_summary || null;
+                    if (!allDone && sumCheck && (sumCheck.is_final || sumCheck.overall_status === 'completed') && batchCode) {
+                        checkBatchSummaryGraceTicks[batchCode] = (checkBatchSummaryGraceTicks[batchCode] || 0) + 1;
+                        if (checkBatchSummaryGraceTicks[batchCode] >= 2) {
+                            checkApplyBatchSummaryDecisions(caps, sumCheck);
+                            var readyCount = 0;
+                            for (var rk = 0; rk < caps.length; rk++) {
+                                var rc = caps[rk];
+                                if ((rc.similarity && rc.similarity.verdict) || (rc.is_match !== undefined && rc.is_match !== null)) {
+                                    readyCount++;
+                                }
+                            }
+                            if (readyCount >= checkSlotCount()) {
+                                allDone = true;
+                            }
+                        }
+                    }
+                } catch (e) {}
                 // COMPARE_TEXT_SIMILARITY_PLAN (2026-09-12): ringkasan akhir verdict.
                 // REVIEW_FLOW_COMPARE_FRONT_BACK_PLAN (2026-10-05): breakdown per sisi.
                 // PLAN_GEMINI_API_TEXT_COMPARE (2026-10-07): + breakdown engine

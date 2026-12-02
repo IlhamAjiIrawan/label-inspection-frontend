@@ -123,9 +123,9 @@ class AiModelSettingController extends Controller
                     [
                         'profile'            => 'surya',
                         'name'               => 'Surya OCR (Multilingual Transformer)',
-                        'description'        => 'SegFormer + Transformer untuk 90+ bahasa internasional.',
+                        'description'        => 'SegFormer + Transformer offline untuk multi-aksara ekspor (Latin, Yunani EL, Sirilik RU/BG/KK, Arab AR).',
                         'engine'             => 'surya',
-                        'speed'              => 'Lambat (~15-25 detik)',
+                        'speed'              => 'Lambat di CPU (~20-50 detik / crop)',
                         'recommended'        => false,
                         'is_active'          => false,
                         'is_installed'       => false,

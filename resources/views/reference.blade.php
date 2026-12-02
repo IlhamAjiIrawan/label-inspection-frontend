@@ -410,7 +410,7 @@
                             <span class="text-white text-xs font-semibold tracking-wide">LIVE</span>
                         </div>
 
-                        {{-- Canvas overlay panduan dinonaktifkan untuk evaluasi Pilihan C (Free Placement Auto-Detect) --}}
+                        {{-- Canvas overlay panduan dinonaktifkan untuk evaluasi (Free Placement Auto-Detect) --}}
                         <canvas id="guide-overlay" aria-hidden="true"
                                 class="hidden pointer-events-none absolute inset-0 w-full h-full"></canvas>
 
@@ -427,7 +427,7 @@
                              class="pointer-events-none absolute inset-0 bg-white opacity-0 transition-opacity duration-150"></div>
                     </div>
 
-                    {{-- Slider panduan manual disembunyikan untuk Pilihan C --}}
+                    {{-- Slider panduan manual disembunyikan --}}
                     <div class="hidden mt-4 items-center gap-3">
                         <label for="guide-size-range" class="text-sm font-medium text-[#212529] whitespace-nowrap">Frame size</label>
                         <input id="guide-size-range" type="range" min="20" max="100" step="1" value="100"
@@ -438,7 +438,7 @@
                     <div class="mt-3 p-3 rounded-xl bg-sky-50 border border-sky-200 flex items-center gap-2.5">
                         <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-sky-600 text-white text-xs font-bold shrink-0">✓</span>
                         <div class="text-xs text-sky-900 leading-relaxed">
-                            <strong class="font-semibold">Mode Snap &amp; Auto-Detect (Pilihan C):</strong> Tidak perlu memilih ukuran atau mengepaskan kotak manual. Posisikan label pakaian di area kamera, lalu tekan <strong>Capture Label</strong>. Sistem OpenCV akan mendeteksi dan memotong Label 1 &amp; Label 2 secara otomatis.
+                            <strong class="font-semibold">Mode Snap &amp; Auto-Detect :</strong> Tidak perlu memilih ukuran atau mengepaskan kotak manual. Posisikan label pakaian di area kamera, lalu tekan <strong>Capture Label</strong>. Sistem OpenCV akan mendeteksi dan memotong Label 1 &amp; Label 2 secara otomatis.
                         </div>
                     </div>
 

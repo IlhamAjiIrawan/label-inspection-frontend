@@ -2057,15 +2057,6 @@
         }
     }
 
-    var checkSimModalState = {
-        filterMode: 'all',
-        refRows: [],
-        slotRows: [],
-        refEmptyMsg: '',
-        slotEmptyMsg: '',
-        hasDiffRows: false
-    };
-
     function checkEscapeHtml(str) {
         return String(str == null ? '' : str)
             .replace(/&/g, '&amp;')
@@ -2201,148 +2192,6 @@
             refHtml: refParts.length ? refParts.join(' ') : '<span class="italic text-[#6C757D]">(kosong)</span>',
             checkHtml: checkParts.length ? checkParts.join(' ') : '<span class="italic text-[#6C757D]">(kosong)</span>'
         };
-    }
-
-    function checkBuildComparisonRows(refText, slotText, diffs) {
-        var rRawLines = String(refText || '').split(/\r?\n/);
-        var sRawLines = String(slotText || '').split(/\r?\n/);
-        var refNonEmpty = [];
-        var slotNonEmpty = [];
-        rRawLines.forEach(function (ln) { var t = ln.trim(); if (t) refNonEmpty.push(t); });
-        sRawLines.forEach(function (ln) { var t = ln.trim(); if (t) slotNonEmpty.push(t); });
-
-        var refDiffByNum = {};
-        var slotDiffByNum = {};
-        (diffs || []).forEach(function (d) {
-            if (!d) return;
-            if (d.ref_line_num != null) refDiffByNum[d.ref_line_num] = d;
-            if (d.check_line_num != null) slotDiffByNum[d.check_line_num] = d;
-        });
-
-        var refRows = refNonEmpty.map(function (txt, idx) {
-            var lineNo = idx + 1;
-            var d = refDiffByNum[lineNo] || null;
-            var status = d ? d.type : 'matched';
-            var html = checkEscapeHtml(txt);
-            if (d && d.type === 'changed' && d.check_text) {
-                html = checkRenderInlineWordDiff(txt, d.check_text).refHtml;
-            } else if (status === 'missing') {
-                html = '<span class="text-rose-900 font-medium">' + checkEscapeHtml(txt) + '</span>';
-            }
-            return { lineNo: lineNo, status: status, html: html };
-        });
-
-        var slotRows = slotNonEmpty.map(function (txt, idx) {
-            var lineNo = idx + 1;
-            var d = slotDiffByNum[lineNo] || null;
-            var status = d ? d.type : 'matched';
-            var html = checkEscapeHtml(txt);
-            if (d && d.type === 'changed' && d.ref_text) {
-                html = checkRenderInlineWordDiff(d.ref_text, txt).checkHtml;
-            } else if (status === 'added') {
-                html = '<span class="text-sky-900 font-medium">' + checkEscapeHtml(txt) + '</span>';
-            }
-            return { lineNo: lineNo, status: status, html: html };
-        });
-
-        return { refRows: refRows, slotRows: slotRows };
-    }
-
-    function checkRenderComparisonSide(container, rows, sideKind, emptyMsg, filterMode) {
-        if (!container) return;
-        container.innerHTML = '';
-        if (emptyMsg) {
-            var emptyDiv = document.createElement('div');
-            emptyDiv.className = 'p-2 text-[11px] italic text-[#6C757D]';
-            emptyDiv.textContent = emptyMsg;
-            container.appendChild(emptyDiv);
-            return;
-        }
-        var visible = (filterMode === 'diff')
-            ? rows.filter(function (r) { return r.status !== 'matched'; })
-            : rows;
-        if (visible.length === 0) {
-            var note = document.createElement('div');
-            note.className = 'p-2.5 rounded-lg bg-white border border-[#6C757D]/15 text-[11px] text-[#6C757D] italic';
-            note.textContent = (filterMode === 'diff')
-                ? (sideKind === 'ref'
-                    ? 'Tidak ada baris berbeda pada sisi Acuan (cek sisi Hasil Scan bila ada baris tambahan).'
-                    : 'Tidak ada baris berbeda pada sisi Hasil Scan (cek sisi Acuan bila ada baris hilang).')
-                : '-';
-            container.appendChild(note);
-            return;
-        }
-        visible.forEach(function (r) {
-            var rowEl = document.createElement('div');
-            rowEl.setAttribute('data-sim-side', sideKind);
-            rowEl.setAttribute('data-sim-line', String(r.lineNo));
-            var cls = 'flex items-start gap-2 px-2 py-1 rounded-lg border text-[11px] leading-relaxed break-words ';
-            if (r.status === 'changed') cls += 'bg-amber-50 border-amber-200';
-            else if (r.status === 'missing') cls += 'bg-rose-50 border-rose-200';
-            else if (r.status === 'added') cls += 'bg-sky-50 border-sky-200';
-            else cls += 'bg-white/70 border-transparent text-[#212529]';
-            rowEl.className = cls;
-
-            var numEl = document.createElement('span');
-            numEl.className = 'shrink-0 w-5 text-right select-none text-[10px] font-semibold text-[#6C757D] pt-0.5 tabular-nums';
-            numEl.textContent = String(r.lineNo);
-
-            var txtEl = document.createElement('div');
-            txtEl.className = 'flex-1 min-w-0 whitespace-pre-wrap break-words';
-            txtEl.innerHTML = r.html;
-
-            rowEl.appendChild(numEl);
-            rowEl.appendChild(txtEl);
-            container.appendChild(rowEl);
-        });
-    }
-
-    function checkUpdateSimFilterUI() {
-        var btnDiff = document.getElementById('check-sim-modal-filter-diff');
-        var btnAll = document.getElementById('check-sim-modal-filter-all');
-        var diffCount = checkSimModalState.refRows.filter(function (r) { return r.status !== 'matched'; }).length
-            + checkSimModalState.slotRows.filter(function (r) { return r.status === 'added'; }).length;
-        var allCount = Math.max(checkSimModalState.refRows.length, checkSimModalState.slotRows.length);
-        var activeCls = 'px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer bg-[#0284C7] text-white shadow-xs';
-        var idleCls = 'px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer text-[#6C757D] hover:text-[#212529]';
-
-        if (btnDiff) {
-            btnDiff.textContent = 'Hanya yang Berbeda (' + diffCount + ')';
-            btnDiff.className = checkSimModalState.filterMode === 'diff' ? activeCls : idleCls;
-            btnDiff.disabled = !checkSimModalState.hasDiffRows;
-            if (!checkSimModalState.hasDiffRows) btnDiff.className += ' opacity-50 cursor-not-allowed';
-        }
-        if (btnAll) {
-            btnAll.textContent = 'Semua Teks' + (allCount ? ' (' + allCount + ')' : '');
-            btnAll.className = checkSimModalState.filterMode === 'all' ? activeCls : idleCls;
-        }
-        var refTextEl = document.getElementById('check-sim-modal-ref-text');
-        var slotTextEl = document.getElementById('check-sim-modal-slot-text');
-        checkRenderComparisonSide(refTextEl, checkSimModalState.refRows, 'ref', checkSimModalState.refEmptyMsg, checkSimModalState.filterMode);
-        checkRenderComparisonSide(slotTextEl, checkSimModalState.slotRows, 'slot', checkSimModalState.slotEmptyMsg, checkSimModalState.filterMode);
-    }
-
-    function checkFocusComparisonLine(refLineNum, checkLineNum) {
-        var pairs = [
-            { side: 'ref', line: refLineNum, containerId: 'check-sim-modal-ref-text' },
-            { side: 'slot', line: checkLineNum, containerId: 'check-sim-modal-slot-text' }
-        ];
-        pairs.forEach(function (p) {
-            if (!p.line) return;
-            var box = document.getElementById(p.containerId);
-            if (!box) return;
-            var target = box.querySelector('[data-sim-side="' + p.side + '"][data-sim-line="' + p.line + '"]');
-            if (!target && checkSimModalState.filterMode !== 'all') {
-                checkSimModalState.filterMode = 'all';
-                checkUpdateSimFilterUI();
-                target = box.querySelector('[data-sim-side="' + p.side + '"][data-sim-line="' + p.line + '"]');
-            }
-            if (target) {
-                target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-                target.classList.add('ring-2', 'ring-[#0284C7]');
-                setTimeout(function () { target.classList.remove('ring-2', 'ring-[#0284C7]'); }, 1400);
-            }
-        });
     }
 
     function checkCloseSimilarityDetailModal() {
@@ -2523,7 +2372,7 @@
             }
         }
 
-        // Diff details (per baris, dengan inline highlight + klik untuk lompat ke baris)
+        // Diff details (per baris, dengan inline highlight)
         var diffContainer = document.getElementById('check-sim-modal-diff-container');
         var diffCountEl = document.getElementById('check-sim-modal-diff-count');
         var diffs = (sim && sim.diff_details && Array.isArray(sim.diff_details)) ? sim.diff_details : [];
@@ -2548,62 +2397,31 @@
                 }
                 diffs.forEach(function (d) {
                     var item = document.createElement('div');
-                    item.className = 'p-2.5 rounded-xl border border-l-4 text-xs flex flex-col gap-1 cursor-pointer hover:ring-2 hover:ring-sky-300 transition ';
-                    if (d && d.ref_line_num != null) item.setAttribute('data-ref-line', String(d.ref_line_num));
-                    if (d && d.check_line_num != null) item.setAttribute('data-check-line', String(d.check_line_num));
-                    item.title = 'Klik untuk sorot baris ini pada Komparasi Teks Lengkap';
+                    item.className = 'p-2.5 rounded-xl border border-l-4 text-xs flex flex-col gap-1 ';
 
                     if (d.type === 'changed') {
                         var inlineRow = checkRenderInlineWordDiff(d.ref_text || '', d.check_text || '');
                         item.className += 'bg-amber-50/70 border-amber-200 border-l-amber-500 text-amber-900';
-                        item.innerHTML = '<div class="flex items-center justify-between gap-1.5 font-semibold text-[11px] text-amber-800">' +
-                            '<span class="inline-flex items-center gap-1.5"><span class="px-1.5 py-0.5 rounded bg-amber-200 text-amber-900 text-[10px] font-bold">CHANGED</span> Baris ' + checkEscapeHtml(d.ref_line_num || '?') + ' → ' + checkEscapeHtml(d.check_line_num || '?') + '</span>' +
-                            '<span class="text-[10px] font-normal text-[#6C757D]">Klik untuk fokus</span></div>' +
+                        item.innerHTML = '<div class="flex items-center gap-1.5 font-semibold text-[11px] text-amber-800">' +
+                            '<span class="px-1.5 py-0.5 rounded bg-amber-200 text-amber-900 text-[10px] font-bold">CHANGED</span> Baris ' + checkEscapeHtml(d.ref_line_num || '?') + ' → ' + checkEscapeHtml(d.check_line_num || '?') + '</div>' +
                             '<div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] mt-0.5">' +
                             '<div class="text-[#6C757D]">Acuan: <span class="font-mono text-[#212529] break-words">' + inlineRow.refHtml + '</span></div>' +
                             '<div class="text-[#6C757D]">Check: <span class="font-mono text-[#212529] break-words">' + inlineRow.checkHtml + '</span></div></div>';
                     } else if (d.type === 'missing') {
                         item.className += 'bg-rose-50/70 border-rose-200 border-l-rose-500 text-rose-900';
-                        item.innerHTML = '<div class="flex items-center justify-between gap-1.5 font-semibold text-[11px] text-[#E04438]">' +
-                            '<span class="inline-flex items-center gap-1.5"><span class="px-1.5 py-0.5 rounded bg-rose-200 text-rose-800 text-[10px] font-bold">MISSING</span> Baris ' + checkEscapeHtml(d.ref_line_num || '?') + ' (tidak ada di scan)</span>' +
-                            '<span class="text-[10px] font-normal text-[#6C757D]">Klik untuk fokus</span></div>' +
+                        item.innerHTML = '<div class="flex items-center gap-1.5 font-semibold text-[11px] text-[#E04438]">' +
+                            '<span class="px-1.5 py-0.5 rounded bg-rose-200 text-rose-800 text-[10px] font-bold">MISSING</span> Baris ' + checkEscapeHtml(d.ref_line_num || '?') + ' (tidak ada di scan)</div>' +
                             '<div class="text-[11px] font-mono text-rose-900 font-medium mt-0.5 break-words">"' + checkEscapeHtml(d.ref_text || '') + '"</div>';
                     } else if (d.type === 'added') {
                         item.className += 'bg-sky-50/70 border-sky-200 border-l-sky-500 text-sky-900';
-                        item.innerHTML = '<div class="flex items-center justify-between gap-1.5 font-semibold text-[11px] text-[#0284C7]">' +
-                            '<span class="inline-flex items-center gap-1.5"><span class="px-1.5 py-0.5 rounded bg-sky-200 text-sky-800 text-[10px] font-bold">ADDED</span> Baris ' + checkEscapeHtml(d.check_line_num || '?') + ' (tambahan di scan)</span>' +
-                            '<span class="text-[10px] font-normal text-[#6C757D]">Klik untuk fokus</span></div>' +
+                        item.innerHTML = '<div class="flex items-center gap-1.5 font-semibold text-[11px] text-[#0284C7]">' +
+                            '<span class="px-1.5 py-0.5 rounded bg-sky-200 text-sky-800 text-[10px] font-bold">ADDED</span> Baris ' + checkEscapeHtml(d.check_line_num || '?') + ' (tambahan di scan)</div>' +
                             '<div class="text-[11px] font-mono text-sky-900 font-medium mt-0.5 break-words">"' + checkEscapeHtml(d.check_text || '') + '"</div>';
                     }
                     diffContainer.appendChild(item);
                 });
             }
         }
-
-        // Komparasi Teks Lengkap (baris bernomor + highlight + filter mode)
-        var isBlankRef = !!(sim && (sim.reason === 'blank_match' || sim.reason === 'unexpected_text_on_blank'));
-        var refRaw = isBlankRef ? '' : ((cap && cap.reference_excerpt) ? String(cap.reference_excerpt) : '');
-        var rawSlotTxt = (cap && (cap.cleaned_text || cap.raw_text)) ? String(cap.cleaned_text || cap.raw_text) : '';
-        var isBlankSlot = rawSlotTxt.trim().toLowerCase() === 'none';
-        var slotRaw = isBlankSlot ? '' : rawSlotTxt;
-
-        var built = checkBuildComparisonRows(refRaw, slotRaw, diffs);
-        var hasDiffRows = built.refRows.some(function (r) { return r.status !== 'matched'; })
-            || built.slotRows.some(function (r) { return r.status !== 'matched'; });
-
-        checkSimModalState.refRows = built.refRows;
-        checkSimModalState.slotRows = built.slotRows;
-        checkSimModalState.refEmptyMsg = isBlankRef
-            ? '(Label acuan kosong — tidak ada teks)'
-            : (!refRaw ? '(Teks acuan referensi tidak tersedia)' : '');
-        checkSimModalState.slotEmptyMsg = isBlankSlot
-            ? '(Label kosong — tidak ada teks)'
-            : (!slotRaw ? '-' : '');
-        checkSimModalState.hasDiffRows = hasDiffRows;
-        // Default: saat ada perbedaan (terutama FAIL), tampilkan "Hanya yang Berbeda" jika ada baris cocok yang bisa diringkas.
-        var totalMaxLines = Math.max(built.refRows.length, built.slotRows.length);
-        checkSimModalState.filterMode = (hasDiffRows && diffs.length < totalMaxLines) ? 'diff' : 'all';
-        checkUpdateSimFilterUI();
 
         modal.classList.remove('hidden');
     }
@@ -5759,33 +5577,8 @@
         var simModal = document.getElementById('check-similarity-modal');
         var simClose1 = document.getElementById('check-sim-modal-close');
         var simClose2 = document.getElementById('check-sim-modal-close-btn');
-        var simFilterDiff = document.getElementById('check-sim-modal-filter-diff');
-        var simFilterAll = document.getElementById('check-sim-modal-filter-all');
-        var simDiffList = document.getElementById('check-sim-modal-diff-container');
         if (simClose1) simClose1.addEventListener('click', checkCloseSimilarityDetailModal);
         if (simClose2) simClose2.addEventListener('click', checkCloseSimilarityDetailModal);
-        if (simFilterDiff) {
-            simFilterDiff.addEventListener('click', function () {
-                if (!checkSimModalState.hasDiffRows) return;
-                checkSimModalState.filterMode = 'diff';
-                checkUpdateSimFilterUI();
-            });
-        }
-        if (simFilterAll) {
-            simFilterAll.addEventListener('click', function () {
-                checkSimModalState.filterMode = 'all';
-                checkUpdateSimFilterUI();
-            });
-        }
-        if (simDiffList) {
-            simDiffList.addEventListener('click', function (e) {
-                var card = e.target.closest('[data-ref-line],[data-check-line]');
-                if (!card) return;
-                var rL = card.getAttribute('data-ref-line');
-                var cL = card.getAttribute('data-check-line');
-                checkFocusComparisonLine(rL ? parseInt(rL, 10) : null, cL ? parseInt(cL, 10) : null);
-            });
-        }
         if (simModal) {
             simModal.addEventListener('click', function (e) {
                 if (e.target === simModal) checkCloseSimilarityDetailModal();

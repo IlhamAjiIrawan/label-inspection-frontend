@@ -1017,45 +1017,16 @@
                             <span>Analisis Perbedaan Teks (Per Baris)</span>
                             <span id="check-sim-modal-diff-count" class="text-[11px] font-normal text-[#6C757D]">0 perbedaan</span>
                         </h4>
-                        <div id="check-sim-modal-diff-container" class="space-y-2 max-h-60 overflow-y-auto pr-1">
+                        <div id="check-sim-modal-diff-container" class="space-y-2 max-h-80 overflow-y-auto pr-1">
                             {{-- Dynamically populated --}}
                         </div>
                     </div>
-
-                    {{-- Komparasi Teks Lengkap (Acuan vs Hasil Scan) + Filter Mode --}}
-                    <div class="pt-2 border-t border-[#6C757D]/15">
-                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2.5">
-                            <div class="flex items-center gap-2 flex-wrap">
-                                <h4 class="text-xs font-bold uppercase tracking-wide text-[#6C757D]">Komparasi Teks Lengkap</h4>
-                                <div class="inline-flex items-center gap-1.5 text-[10px] text-[#6C757D]">
-                                    <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-400"></span>Berubah</span>
-                                    <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-rose-500"></span>Hilang</span>
-                                    <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-sky-500"></span>Tambahan</span>
-                                </div>
-                            </div>
-                            <div class="inline-flex rounded-lg border border-[#6C757D]/25 bg-[#F8F9FA] p-0.5 self-start sm:self-auto" role="group" aria-label="Filter komparasi teks">
-                                <button id="check-sim-modal-filter-diff" type="button" data-filter="diff"
-                                        class="px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer">
-                                    Hanya yang Berbeda
-                                </button>
-                                <button id="check-sim-modal-filter-all" type="button" data-filter="all"
-                                        class="px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer">
-                                    Semua Teks
-                                </button>
-                            </div>
-                        </div>
-                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div>
-                                <h5 class="text-xs font-semibold text-[#212529] mb-1">Teks Acuan (Reference)</h5>
-                                <div id="check-sim-modal-ref-text" class="p-2 rounded-xl bg-[#F8F9FA] border border-[#6C757D]/15 text-[11px] text-[#212529] font-mono max-h-56 overflow-y-auto space-y-1">-</div>
-                            </div>
-                            <div>
-                                <h5 class="text-xs font-semibold text-[#212529] mb-1">Teks Hasil Scan (OCR)</h5>
-                                <div id="check-sim-modal-slot-text" class="p-2 rounded-xl bg-[#F8F9FA] border border-[#6C757D]/15 text-[11px] text-[#212529] font-mono max-h-56 overflow-y-auto space-y-1">-</div>
-                            </div>
-                        </div>
-                    </div>
                 </div>
+                    <div class="inline-flex items-center gap-1.5 text-[10px] text-[#6C757D]">
+                        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-400"></span>Berubah</span>
+                        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-rose-500"></span>Hilang</span>
+                        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-sky-500"></span>Tambahan</span>
+                    </div>
 
                 {{-- Modal Footer --}}
                 <div class="px-5 py-3 border-t border-[#6C757D]/15 bg-[#F8F9FA] flex justify-end">

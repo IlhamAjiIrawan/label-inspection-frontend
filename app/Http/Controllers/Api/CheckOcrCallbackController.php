@@ -296,6 +296,7 @@ class CheckOcrCallbackController extends Controller
             'raw_text' => 'nullable|string',
             'lines' => 'nullable|array',
             'lines.*' => 'nullable|string',
+            'bold_lines' => 'nullable|array',
             'is_empty' => 'required|boolean',
             'empty_reason' => 'nullable|string|max:255',
             'status' => 'required|string|in:success,failed,pending,error',
@@ -336,6 +337,13 @@ class CheckOcrCallbackController extends Controller
             // punct_ignored_count = jumlah diff punct-only yang difilter.
             'similarity.numeric_diff' => 'nullable|boolean',
             'similarity.punct_ignored_count' => 'nullable|integer|min:0|max:1000',
+            // Fase 1 Bold Compare (Mode warn/fail — aditif).
+            'similarity.bold_diff' => 'nullable|boolean',
+            'similarity.bold_compare_mode' => 'nullable|string|in:off,warn,fail',
+            'similarity.bold_missing' => 'nullable|array|max:50',
+            'similarity.bold_missing.*' => 'nullable|string|max:255',
+            'similarity.bold_extra' => 'nullable|array|max:50',
+            'similarity.bold_extra.*' => 'nullable|string|max:255',
             // CONTENT-GATE (2026-10-09): jumlah kata tak-terjelaskan (beda konten
             // sungguhan, verdict FAIL + reason content_mismatch). Aditif.
             'similarity.unexplained_orphans' => 'nullable|integer|min:0|max:1000',

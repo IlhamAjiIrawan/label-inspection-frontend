@@ -999,8 +999,26 @@
                         </div>
                     </div>
 
-                    {{-- Peringatan & Info Tambahan (numeric_diff, content_mismatch, punct_ignored_count, engine) --}}
+                    {{-- Peringatan & Info Tambahan (numeric_diff, bold_diff, content_mismatch, punct_ignored_count, engine) --}}
                     <div id="check-sim-modal-flags" class="hidden space-y-2"></div>
+
+                    {{-- Analisis Perbedaan Ketebalan Huruf (Bold: Acuan vs Hasil Scan) --}}
+                    <div id="check-sim-modal-bold-wrap" class="hidden">
+                        <div class="flex items-center justify-between gap-2 mb-2">
+                            <h4 class="text-xs font-semibold text-[#212529]">Perbedaan Ketebalan Huruf (Bold)</h4>
+                            <span id="check-sim-modal-bold-count" class="text-[11px] font-medium text-[#6C757D]">0 perbedaan</span>
+                        </div>
+                        <div class="rounded-xl border border-[#6C757D]/20 overflow-hidden bg-white">
+                            <div class="grid grid-cols-12 gap-2 px-3 py-1.5 bg-[#F8F9FA] border-b border-[#6C757D]/15 text-[11px] font-semibold text-[#6C757D]">
+                                <div class="col-span-3">Jenis</div>
+                                <div class="col-span-4 sm:col-span-5">Acuan (Reference)</div>
+                                <div class="col-span-5 sm:col-span-4">Hasil Scan (Check)</div>
+                            </div>
+                            <div id="check-sim-modal-bold-container" class="divide-y divide-[#6C757D]/10 max-h-52 overflow-y-auto">
+                                {{-- Dynamically populated --}}
+                            </div>
+                        </div>
+                    </div>
 
                     {{-- Ringkasan Perbedaan Kata / Semantik (gemini_diffs / perbandingan) --}}
                     <div id="check-sim-modal-word-diff-wrap" class="hidden">
@@ -1022,11 +1040,6 @@
                         </div>
                     </div>
                 </div>
-                    <div class="inline-flex items-center gap-1.5 text-[10px] text-[#6C757D]">
-                        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-400"></span>Berubah</span>
-                        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-rose-500"></span>Hilang</span>
-                        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-sky-500"></span>Tambahan</span>
-                    </div>
 
                 {{-- Modal Footer --}}
                 <div class="px-5 py-3 border-t border-[#6C757D]/15 bg-[#F8F9FA] flex justify-end">

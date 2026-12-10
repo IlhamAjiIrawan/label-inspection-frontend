@@ -134,6 +134,10 @@ class CheckOcrClient
         if (!empty($referenceTexts)) {
             $payload['reference_texts'] = $referenceTexts;
         }
+        $referenceBoldLines = self::buildReferenceBoldLinesMap($session, $captures->count());
+        if (!empty($referenceBoldLines)) {
+            $payload['reference_bold_lines'] = $referenceBoldLines;
+        }
 
         Log::info('[CHECK] OCR request POST', [
             'batch_code' => $session->batch_code,
@@ -463,6 +467,66 @@ class CheckOcrClient
             return [1 => $quad['f1'], 2 => $quad['f2'], 3 => $quad['b1'], 4 => $quad['b2']];
         } catch (\Exception $e) {
             Log::warning('[CHECK] buildReferenceTextsMap gagal — fallback acuan lama', [
+                'session_id' => $session->id ?? null,
+                'error' => $e->getMessage(),
+            ]);
+            return null;
+        }
+    }
+
+    /**
+     * Bangun map bold_lines acuan per slot {1: [...], ..., 4: [...]} untuk komparasi bold (Mode warn/fail).
+     *
+     * Mengambil `external_response.bold_lines` dari `reference_ocr_results` milik 4 belahan acuan.
+     * Return null jika acuan lama belum punya data `bold_lines` (backward-compatible).
+     *
+     * @param  \App\Models\CheckingSession  $session
+     * @return array<int,array>|null
+     */
+    public static function buildReferenceBoldLinesMap($session, int $slotCount): ?array
+    {
+        try {
+            if ($slotCount !== 4) {
+                return null;
+            }
+            $ref = $session->reference ?? null;
+            if (!$ref) {
+                return null;
+            }
+            $sk = trim((string) ($ref->session_key ?? ''));
+            $refSheetNo = (int) ($ref->sheet_no ?? 1);
+            if ($sk === '') {
+                return null;
+            }
+            $siblings = \App\Models\Reference::where('user_id', $session->user_id)
+                ->where('session_key', $sk)
+                ->where('sheet_no', $refSheetNo)
+                ->orderBy('id')
+                ->with('ocrResult')
+                ->get();
+            if ($siblings->count() < 2) {
+                return null;
+            }
+            $map = [];
+            $hasAny = false;
+            foreach ($siblings as $sib) {
+                $cls = self::classifyReferencePiece((string) ($sib->filename ?? ''), $sib->side ?? null);
+                if (!$cls || !$sib->ocrResult) {
+                    continue;
+                }
+                $ext = $sib->ocrResult->external_response;
+                $bl = (is_array($ext) && isset($ext['bold_lines']) && is_array($ext['bold_lines']))
+                    ? $ext['bold_lines']
+                    : [];
+                $slotIdx = ($cls['side'] === 'front' ? 0 : 2) + (int) $cls['idx'];
+                $map[$slotIdx] = $bl;
+                if (!empty($bl)) {
+                    $hasAny = true;
+                }
+            }
+            return $hasAny ? $map : null;
+        } catch (\Exception $e) {
+            Log::warning('[CHECK] buildReferenceBoldLinesMap gagal (diabaikan)', [
                 'session_id' => $session->id ?? null,
                 'error' => $e->getMessage(),
             ]);

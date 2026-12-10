@@ -1695,7 +1695,12 @@
             }
             if (scoreTarget && extra && extra.threshold) {
                 var thrPct = Math.round(extra.threshold * 100);
-                scoreTarget.textContent = 'Target ≥' + thrPct + '%';
+                var targetTxt = 'Target ≥' + thrPct + '%';
+                if (extra.bold_diff) {
+                    targetTxt += ' · Cek bold';
+                    scoreTarget.className = 'text-[10px] font-semibold text-amber-700';
+                }
+                scoreTarget.textContent = targetTxt;
             }
         }
     }
@@ -2270,7 +2275,13 @@
             }
         }
 
-        // Peringatan & Info Tambahan (numeric_diff, content_mismatch, punct_ignored_count, engine)
+        // Peringatan & Info Tambahan (numeric_diff, bold_diff, content_mismatch, punct_ignored_count, engine)
+        var missingBoldArr = (sim && Array.isArray(sim.bold_missing)) ? sim.bold_missing : [];
+        var extraBoldArr = (sim && Array.isArray(sim.bold_extra)) ? sim.bold_extra : [];
+        var hasBoldDiff = !!(sim && (sim.bold_diff || missingBoldArr.length > 0 || extraBoldArr.length > 0));
+        var boldMode = (sim && sim.bold_compare_mode) ? String(sim.bold_compare_mode).toLowerCase() : 'warn';
+        var isBoldStrictFail = (boldMode === 'fail' || (sim && sim.reason === 'bold_mismatch'));
+
         var flagsEl = document.getElementById('check-sim-modal-flags');
         if (flagsEl) {
             flagsEl.innerHTML = '';
@@ -2278,43 +2289,181 @@
             if (sim && sim.numeric_diff) {
                 hasFlag = true;
                 var numBanner = document.createElement('div');
-                numBanner.className = 'p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-900 flex items-start gap-2';
+                numBanner.className = 'p-2.5 rounded-xl bg-amber-50 border border-amber-300 border-l-4 border-l-amber-500 text-xs text-amber-900 flex items-start gap-2';
                 numBanner.innerHTML = '<span class="px-1.5 py-0.5 rounded bg-amber-200 text-amber-900 text-[10px] font-bold shrink-0 mt-0.5">ANGKA</span>' +
                     '<span>Perbedaan menyentuh <strong>digit angka/desimal/kode</strong> — wajib verifikasi manual pada label fisik.</span>';
                 flagsEl.appendChild(numBanner);
+            }
+            if (hasBoldDiff) {
+                hasFlag = true;
+                var boldBanner = document.createElement('div');
+                boldBanner.className = isBoldStrictFail
+                    ? 'p-2.5 rounded-xl bg-rose-50 border border-rose-200 border-l-4 border-l-[#E04438] text-xs text-rose-900 flex items-start gap-2'
+                    : 'p-2.5 rounded-xl bg-amber-50 border border-amber-300 border-l-4 border-l-amber-500 text-xs text-amber-900 flex items-start gap-2';
+                var boldTag = document.createElement('span');
+                boldTag.className = isBoldStrictFail
+                    ? 'px-1.5 py-0.5 rounded bg-rose-200 text-rose-900 text-[10px] font-bold shrink-0 mt-0.5'
+                    : 'px-1.5 py-0.5 rounded bg-amber-200 text-amber-900 text-[10px] font-bold shrink-0 mt-0.5';
+                boldTag.textContent = 'BOLD';
+                var boldMsg = document.createElement('span');
+                var summaryStats = [];
+                if (missingBoldArr.length > 0) summaryStats.push(missingBoldArr.length + ' hilang bold');
+                if (extraBoldArr.length > 0) summaryStats.push(extraBoldArr.length + ' bold tambahan');
+                var statSuffix = summaryStats.length > 0 ? ' (' + summaryStats.join(', ') + ')' : '';
+                boldMsg.textContent = isBoldStrictFail
+                    ? 'Ketebalan huruf (Bold) tidak sesuai dengan Acuan' + statSuffix + ' — status FAIL.'
+                    : 'Terdapat perbedaan ketebalan huruf (Bold)' + statSuffix + ' — verifikasi langsung pada label fisik.';
+                boldBanner.appendChild(boldTag);
+                boldBanner.appendChild(boldMsg);
+                flagsEl.appendChild(boldBanner);
             }
             if (sim && (sim.reason === 'content_mismatch' || (verdict === 'FAIL' && Number(sim.unexplained_orphans || 0) > 0))) {
                 hasFlag = true;
                 var orpCount = Number(sim.unexplained_orphans || 0);
                 var cmBanner = document.createElement('div');
-                cmBanner.className = 'p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-start gap-2';
+                cmBanner.className = 'p-2.5 rounded-xl bg-rose-50 border border-rose-200 border-l-4 border-l-[#E04438] text-xs text-rose-900 flex items-start gap-2';
                 cmBanner.innerHTML = '<span class="px-1.5 py-0.5 rounded bg-rose-200 text-rose-900 text-[10px] font-bold shrink-0 mt-0.5">KONTEN</span>' +
                     '<span>Terdeteksi <strong>' + (orpCount > 0 ? orpCount + ' kata' : 'kata') + ' tidak cocok</strong> yang mengubah arti label (misal beda ukuran/kode), walaupun skor kemiripan terlihat tinggi.</span>';
                 flagsEl.appendChild(cmBanner);
             }
             var metaBadges = [];
             if (sim && sim.compare_engine) {
-                metaBadges.push('Engine: ' + checkEscapeHtml(sim.compare_engine));
+                metaBadges.push({ text: 'Engine: ' + sim.compare_engine, tone: 'neutral' });
+            }
+            if (sim && sim.bold_compare_mode && sim.bold_compare_mode !== 'off') {
+                metaBadges.push({
+                    text: hasBoldDiff ? ('Bold: Berbeda (mode ' + boldMode + ')') : 'Bold: Cocok',
+                    tone: hasBoldDiff ? (isBoldStrictFail ? 'fail' : 'warn') : 'pass'
+                });
             }
             if (sim && Number(sim.punct_ignored_count || 0) > 0) {
-                metaBadges.push(Number(sim.punct_ignored_count) + ' perbedaan tanda baca/spasi diabaikan');
+                metaBadges.push({ text: Number(sim.punct_ignored_count) + ' perbedaan tanda baca/spasi diabaikan', tone: 'neutral' });
             }
             if (sim && (sim.critical_count != null || sim.minor_count != null)) {
-                metaBadges.push('Critical: ' + (sim.critical_count != null ? sim.critical_count : 0) + ' · Minor: ' + (sim.minor_count != null ? sim.minor_count : 0));
+                metaBadges.push({ text: 'Critical: ' + (sim.critical_count != null ? sim.critical_count : 0) + ' · Minor: ' + (sim.minor_count != null ? sim.minor_count : 0), tone: 'neutral' });
             }
             if (metaBadges.length > 0) {
                 hasFlag = true;
                 var infoRow = document.createElement('div');
                 infoRow.className = 'flex flex-wrap items-center gap-1.5';
-                metaBadges.forEach(function (txt) {
+                metaBadges.forEach(function (b) {
                     var pill = document.createElement('span');
-                    pill.className = 'px-2 py-0.5 rounded-full bg-[#F8F9FA] border border-[#6C757D]/20 text-[10px] font-medium text-[#6C757D]';
-                    pill.textContent = txt;
+                    if (b.tone === 'pass') {
+                        pill.className = 'px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-semibold text-emerald-700';
+                    } else if (b.tone === 'warn') {
+                        pill.className = 'px-2 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-[10px] font-semibold text-amber-800';
+                    } else if (b.tone === 'fail') {
+                        pill.className = 'px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-[10px] font-semibold text-rose-700';
+                    } else {
+                        pill.className = 'px-2 py-0.5 rounded-full bg-[#F8F9FA] border border-[#6C757D]/20 text-[10px] font-medium text-[#6C757D]';
+                    }
+                    pill.textContent = b.text;
                     infoRow.appendChild(pill);
                 });
                 flagsEl.appendChild(infoRow);
             }
             flagsEl.classList.toggle('hidden', !hasFlag);
+        }
+
+        // Section Khusus: Perbedaan Ketebalan Huruf (Bold) — Acuan vs Hasil Scan
+        var boldWrap = document.getElementById('check-sim-modal-bold-wrap');
+        var boldContainer = document.getElementById('check-sim-modal-bold-container');
+        var boldCountEl = document.getElementById('check-sim-modal-bold-count');
+        if (boldWrap && boldContainer) {
+            boldContainer.innerHTML = '';
+            var totalBoldDiffs = missingBoldArr.length + extraBoldArr.length;
+            if (hasBoldDiff && totalBoldDiffs > 0) {
+                boldWrap.classList.remove('hidden');
+                if (boldCountEl) boldCountEl.textContent = totalBoldDiffs + ' perbedaan';
+
+                var appendBoldRow = function (kind, rawToken) {
+                    var tok = String(rawToken || '').trim();
+                    var isPrefix = /^[A-Z0-9]{2,6}:$/i.test(tok);
+                    var scopeLabel = isPrefix ? 'Prefix' : 'Baris';
+                    var row = document.createElement('div');
+                    row.className = 'grid grid-cols-12 gap-2 px-3 py-2 items-center text-xs ' +
+                        (kind === 'missing' ? 'bg-rose-50/35' : 'bg-sky-50/35');
+
+                    // Kolom 1: Jenis
+                    var colType = document.createElement('div');
+                    colType.className = 'col-span-3 flex flex-col items-start gap-0.5';
+                    var typeBadge = document.createElement('span');
+                    typeBadge.className = kind === 'missing'
+                        ? 'px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200 text-[10px] font-bold'
+                        : 'px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 border border-sky-200 text-[10px] font-bold';
+                    typeBadge.textContent = kind === 'missing' ? 'Hilang Bold' : 'Bold Tambahan';
+                    var scopeNote = document.createElement('span');
+                    scopeNote.className = 'text-[10px] text-[#6C757D]';
+                    scopeNote.textContent = scopeLabel;
+                    colType.appendChild(typeBadge);
+                    colType.appendChild(scopeNote);
+
+                    // Kolom 2: Acuan (Reference)
+                    var colRef = document.createElement('div');
+                    colRef.className = 'col-span-4 sm:col-span-5 min-w-0';
+                    var refBox = document.createElement('div');
+                    refBox.className = 'flex items-center gap-1.5 flex-wrap';
+                    if (kind === 'missing') {
+                        var refTagB = document.createElement('span');
+                        refTagB.className = 'inline-flex items-center justify-center w-4 h-4 rounded bg-[#212529] text-white text-[10px] font-extrabold shrink-0';
+                        refTagB.textContent = 'B';
+                        refTagB.title = 'Teks dicetak tebal (Bold)';
+                        var refTxtB = document.createElement('span');
+                        refTxtB.className = 'font-extrabold text-[#212529] break-words';
+                        refTxtB.textContent = tok;
+                        refBox.appendChild(refTagB);
+                        refBox.appendChild(refTxtB);
+                    } else {
+                        var refTagR = document.createElement('span');
+                        refTagR.className = 'px-1.5 py-0.5 rounded bg-[#E9ECEF] text-[#6C757D] text-[10px] font-medium shrink-0';
+                        refTagR.textContent = 'Reguler';
+                        var refTxtR = document.createElement('span');
+                        refTxtR.className = 'font-normal text-[#6C757D] break-words';
+                        refTxtR.textContent = tok;
+                        refBox.appendChild(refTagR);
+                        refBox.appendChild(refTxtR);
+                    }
+                    colRef.appendChild(refBox);
+
+                    // Kolom 3: Hasil Scan (Check)
+                    var colChk = document.createElement('div');
+                    colChk.className = 'col-span-5 sm:col-span-4 min-w-0';
+                    var chkBox = document.createElement('div');
+                    chkBox.className = 'flex items-center gap-1.5 flex-wrap';
+                    if (kind === 'missing') {
+                        var chkTagR = document.createElement('span');
+                        chkTagR.className = 'px-1.5 py-0.5 rounded bg-rose-100/80 text-rose-800 text-[10px] font-medium shrink-0';
+                        chkTagR.textContent = 'Reguler / Hilang';
+                        var chkTxtR = document.createElement('span');
+                        chkTxtR.className = 'font-normal text-[#6C757D] break-words';
+                        chkTxtR.textContent = tok;
+                        chkBox.appendChild(chkTagR);
+                        chkBox.appendChild(chkTxtR);
+                    } else {
+                        var chkTagB = document.createElement('span');
+                        chkTagB.className = 'inline-flex items-center justify-center w-4 h-4 rounded bg-[#0284C7] text-white text-[10px] font-extrabold shrink-0';
+                        chkTagB.textContent = 'B';
+                        chkTagB.title = 'Terdeteksi tebal (Bold) di Check';
+                        var chkTxtB = document.createElement('span');
+                        chkTxtB.className = 'font-extrabold text-[#212529] break-words';
+                        chkTxtB.textContent = tok;
+                        chkBox.appendChild(chkTagB);
+                        chkBox.appendChild(chkTxtB);
+                    }
+                    colChk.appendChild(chkBox);
+
+                    row.appendChild(colType);
+                    row.appendChild(colRef);
+                    row.appendChild(colChk);
+                    boldContainer.appendChild(row);
+                };
+
+                missingBoldArr.forEach(function (tok) { appendBoldRow('missing', tok); });
+                extraBoldArr.forEach(function (tok) { appendBoldRow('extra', tok); });
+            } else {
+                boldWrap.classList.add('hidden');
+                if (boldCountEl) boldCountEl.textContent = '0 perbedaan';
+            }
         }
 
         // Ringkasan Kata / Semantik (gemini_diffs atau cap.perbandingan.detail_perbedaan)
@@ -2383,6 +2532,10 @@
             if (diffs.length === 0) {
                 if (verdict === 'PASS' && sim && sim.reason === 'blank_match') {
                     diffContainer.innerHTML = '<div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-700 flex items-center gap-2"><svg class="w-4 h-4 shrink-0 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg><span>Acuan adalah label kosong dan hasil Check juga kosong — cocok (Valid).</span></div>';
+                } else if (verdict === 'FAIL' && isBoldStrictFail) {
+                    diffContainer.innerHTML = '<div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2"><svg class="w-4 h-4 shrink-0 text-[#E04438]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg><span>Semua baris teks cocok, tetapi status <strong>FAIL</strong> karena perbedaan ketebalan huruf (Bold) pada tabel di atas.</span></div>';
+                } else if (verdict === 'PASS' && hasBoldDiff) {
+                    diffContainer.innerHTML = '<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center gap-2"><svg class="w-4 h-4 shrink-0 text-amber-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg><span>Semua baris teks cocok, namun ada perbedaan ketebalan huruf (Bold) — periksa tabel di atas.</span></div>';
                 } else if (verdict === 'PASS') {
                     diffContainer.innerHTML = '<div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-700 flex items-center gap-2"><svg class="w-4 h-4 shrink-0 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg><span>Semua baris teks cocok sempurna dengan label acuan referensi.</span></div>';
                 } else {
@@ -2812,6 +2965,9 @@
                             // walau verdict PASS — flag aditif dari FastAPI.
                             if (sim.numeric_diff) {
                                 console.warn('[CHECK COMPARE] slot ' + slot + ' ada perbedaan ANGKA (desimal/kode) — verifikasi manual nilai di label fisik');
+                            }
+                            if (sim.bold_diff) {
+                                console.warn('[CHECK COMPARE] slot ' + slot + ' ada perbedaan BOLD (mode warn) — hilang:', sim.bold_missing || [], 'tambahan:', sim.bold_extra || []);
                             }
                             if (sim.punct_ignored_count > 0) {
                                 console.log('[CHECK COMPARE] slot ' + slot + ' ' + sim.punct_ignored_count + ' perbedaan tanda baca/spasi diabaikan (toleransi)');

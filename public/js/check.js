@@ -2378,81 +2378,27 @@
 
                 var appendBoldRow = function (kind, rawToken) {
                     var tok = String(rawToken || '').trim();
-                    var isPrefix = /^[A-Z0-9]{2,6}:$/i.test(tok);
-                    var scopeLabel = isPrefix ? 'Prefix' : 'Baris';
                     var row = document.createElement('div');
-                    row.className = 'grid grid-cols-12 gap-2 px-3 py-2 items-center text-xs ' +
-                        (kind === 'missing' ? 'bg-rose-50/35' : 'bg-sky-50/35');
+                    row.className = 'grid grid-cols-2 gap-3 px-3 py-2 items-center text-xs';
 
-                    // Kolom 1: Jenis
-                    var colType = document.createElement('div');
-                    colType.className = 'col-span-3 flex flex-col items-start gap-0.5';
-                    var typeBadge = document.createElement('span');
-                    typeBadge.className = kind === 'missing'
-                        ? 'px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200 text-[10px] font-bold'
-                        : 'px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 border border-sky-200 text-[10px] font-bold';
-                    typeBadge.textContent = kind === 'missing' ? 'Hilang Bold' : 'Bold Tambahan';
-                    var scopeNote = document.createElement('span');
-                    scopeNote.className = 'text-[10px] text-[#6C757D]';
-                    scopeNote.textContent = scopeLabel;
-                    colType.appendChild(typeBadge);
-                    colType.appendChild(scopeNote);
-
-                    // Kolom 2: Acuan (Reference)
                     var colRef = document.createElement('div');
-                    colRef.className = 'col-span-4 sm:col-span-5 min-w-0';
-                    var refBox = document.createElement('div');
-                    refBox.className = 'flex items-center gap-1.5 flex-wrap';
-                    if (kind === 'missing') {
-                        var refTagB = document.createElement('span');
-                        refTagB.className = 'inline-flex items-center justify-center w-4 h-4 rounded bg-[#212529] text-white text-[10px] font-extrabold shrink-0';
-                        refTagB.textContent = 'B';
-                        refTagB.title = 'Teks dicetak tebal (Bold)';
-                        var refTxtB = document.createElement('span');
-                        refTxtB.className = 'font-extrabold text-[#212529] break-words';
-                        refTxtB.textContent = tok;
-                        refBox.appendChild(refTagB);
-                        refBox.appendChild(refTxtB);
-                    } else {
-                        var refTagR = document.createElement('span');
-                        refTagR.className = 'px-1.5 py-0.5 rounded bg-[#E9ECEF] text-[#6C757D] text-[10px] font-medium shrink-0';
-                        refTagR.textContent = 'Reguler';
-                        var refTxtR = document.createElement('span');
-                        refTxtR.className = 'font-normal text-[#6C757D] break-words';
-                        refTxtR.textContent = tok;
-                        refBox.appendChild(refTagR);
-                        refBox.appendChild(refTxtR);
-                    }
-                    colRef.appendChild(refBox);
+                    colRef.className = 'min-w-0';
+                    var refTxt = document.createElement('span');
+                    refTxt.className = kind === 'missing'
+                        ? 'font-bold text-[#212529] break-words'
+                        : 'font-normal text-[#6C757D] break-words';
+                    refTxt.textContent = tok;
+                    colRef.appendChild(refTxt);
 
-                    // Kolom 3: Hasil Scan (Check)
                     var colChk = document.createElement('div');
-                    colChk.className = 'col-span-5 sm:col-span-4 min-w-0';
-                    var chkBox = document.createElement('div');
-                    chkBox.className = 'flex items-center gap-1.5 flex-wrap';
-                    if (kind === 'missing') {
-                        var chkTagR = document.createElement('span');
-                        chkTagR.className = 'px-1.5 py-0.5 rounded bg-rose-100/80 text-rose-800 text-[10px] font-medium shrink-0';
-                        chkTagR.textContent = 'Reguler / Hilang';
-                        var chkTxtR = document.createElement('span');
-                        chkTxtR.className = 'font-normal text-[#6C757D] break-words';
-                        chkTxtR.textContent = tok;
-                        chkBox.appendChild(chkTagR);
-                        chkBox.appendChild(chkTxtR);
-                    } else {
-                        var chkTagB = document.createElement('span');
-                        chkTagB.className = 'inline-flex items-center justify-center w-4 h-4 rounded bg-[#0284C7] text-white text-[10px] font-extrabold shrink-0';
-                        chkTagB.textContent = 'B';
-                        chkTagB.title = 'Terdeteksi tebal (Bold) di Check';
-                        var chkTxtB = document.createElement('span');
-                        chkTxtB.className = 'font-extrabold text-[#212529] break-words';
-                        chkTxtB.textContent = tok;
-                        chkBox.appendChild(chkTagB);
-                        chkBox.appendChild(chkTxtB);
-                    }
-                    colChk.appendChild(chkBox);
+                    colChk.className = 'min-w-0';
+                    var chkTxt = document.createElement('span');
+                    chkTxt.className = kind === 'missing'
+                        ? 'font-normal text-[#6C757D] break-words'
+                        : 'font-bold text-[#212529] break-words';
+                    chkTxt.textContent = tok;
+                    colChk.appendChild(chkTxt);
 
-                    row.appendChild(colType);
                     row.appendChild(colRef);
                     row.appendChild(colChk);
                     boldContainer.appendChild(row);

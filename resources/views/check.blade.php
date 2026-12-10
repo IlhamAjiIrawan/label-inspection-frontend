@@ -1009,10 +1009,9 @@
                             <span id="check-sim-modal-bold-count" class="text-[11px] font-medium text-[#6C757D]">0 perbedaan</span>
                         </div>
                         <div class="rounded-xl border border-[#6C757D]/20 overflow-hidden bg-white">
-                            <div class="grid grid-cols-12 gap-2 px-3 py-1.5 bg-[#F8F9FA] border-b border-[#6C757D]/15 text-[11px] font-semibold text-[#6C757D]">
-                                <div class="col-span-3">Jenis</div>
-                                <div class="col-span-4 sm:col-span-5">Acuan (Reference)</div>
-                                <div class="col-span-5 sm:col-span-4">Hasil Scan (Check)</div>
+                            <div class="grid grid-cols-2 gap-3 px-3 py-1.5 bg-[#F8F9FA] border-b border-[#6C757D]/15 text-[11px] font-semibold text-[#6C757D]">
+                                <div>Acuan (Reference)</div>
+                                <div>Hasil Scan (Check)</div>
                             </div>
                             <div id="check-sim-modal-bold-container" class="divide-y divide-[#6C757D]/10 max-h-52 overflow-y-auto">
                                 {{-- Dynamically populated --}}

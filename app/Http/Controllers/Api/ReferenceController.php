@@ -114,6 +114,7 @@ class ReferenceController extends Controller
             'cleaned_text'              => 'nullable|string',
             'raw_text'                  => 'nullable|string',
             'lines'                     => 'nullable',
+            'bold_lines'                => 'nullable',
             'engine'                    => 'nullable|string|max:50',
             'language'                  => 'nullable|string|max:20',
             'ocr_filename'              => 'nullable|string|max:255',
@@ -132,6 +133,23 @@ class ReferenceController extends Controller
             $lines = json_last_error() === JSON_ERROR_NONE ? $decoded : null;
         } elseif (!is_array($lines) && $lines !== null) {
             $lines = null;
+        }
+
+        // Handle bold_lines: bisa string JSON, array, atau fallback cache ocr:bold:{ocr_filename}
+        $boldLines = $validated['bold_lines'] ?? null;
+        if (is_string($boldLines)) {
+            $decodedBold = json_decode($boldLines, true);
+            $boldLines = (json_last_error() === JSON_ERROR_NONE && is_array($decodedBold)) ? $decodedBold : null;
+        } elseif (!is_array($boldLines)) {
+            $boldLines = null;
+        }
+        if ($boldLines === null && !empty($validated['ocr_filename'])) {
+            try {
+                $cachedBold = Cache::get('ocr:bold:' . $validated['ocr_filename']);
+                if (is_array($cachedBold)) {
+                    $boldLines = $cachedBold;
+                }
+            } catch (\Exception $e) {}
         }
 
         $file = $request->file('image');
@@ -163,7 +181,7 @@ class ReferenceController extends Controller
         }
 
         try {
-            DB::transaction(function () use ($validated, &$path, $fileBytes, $ext, $date, $request, $lines, $sessionKey, $templateSetKey, $side, $sheetNo, $sheetCount, &$reference, &$ocrResult) {
+            DB::transaction(function () use ($validated, &$path, $fileBytes, $ext, $date, $request, $lines, $boldLines, $sessionKey, $templateSetKey, $side, $sheetNo, $sheetCount, &$reference, &$ocrResult) {
                 // CP-016: cleanup pending stale >5 menit milik user (hemat storage, anti leak) — best effort, jangan gagalkan store
                 try {
                     ReferenceOcrResult::where('user_id', $request->user()->id)
@@ -271,15 +289,16 @@ class ReferenceController extends Controller
                             'file_size_bytes'         => $validated['filesize'],
                             'processing_time_seconds' => $validated['processing_time_seconds'] ?? null,
                             'processed_at'            => $processedAt,
-                            'external_response'       => [
+                            'external_response'       => array_filter([
                                 'filename'          => $validated['ocr_filename'] ?? null,
                                 'original_filename' => $validated['filename'],
                                 'cleaned_text'      => $cleaned,
                                 'raw_text'          => $validated['raw_text'] ?? null,
                                 'lines'             => $lines,
+                                'bold_lines'        => $boldLines,
                                 'engine'            => $validated['engine'] ?? 'tesseract',
                                 'saved_via'         => 'store_transaction',
-                            ],
+                            ], fn($v) => $v !== null),
                         ]
                     );
 

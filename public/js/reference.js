@@ -1338,6 +1338,7 @@
             if (pendingOcrData.cleaned_text) fd.append('cleaned_text', pendingOcrData.cleaned_text);
             if (pendingOcrData.raw_text) fd.append('raw_text', pendingOcrData.raw_text);
             if (pendingOcrData.lines) fd.append('lines', JSON.stringify(pendingOcrData.lines));
+            if (Array.isArray(pendingOcrData.bold_lines)) fd.append('bold_lines', JSON.stringify(pendingOcrData.bold_lines));
             if (pendingOcrData.engine) fd.append('engine', pendingOcrData.engine);
             if (pendingOcrData.language) fd.append('language', pendingOcrData.language);
             if (pendingOcrData.ocr_filename || pendingOcrData.filename) fd.append('ocr_filename', pendingOcrData.ocr_filename || pendingOcrData.filename);
@@ -4444,6 +4445,7 @@
         if (ocr.cleaned_text) fd.append('cleaned_text', ocr.cleaned_text);
         if (ocr.raw_text) fd.append('raw_text', ocr.raw_text);
         if (ocr.lines) fd.append('lines', JSON.stringify(ocr.lines));
+        if (Array.isArray(ocr.bold_lines)) fd.append('bold_lines', JSON.stringify(ocr.bold_lines));
         if (ocr.engine) fd.append('engine', ocr.engine);
         if (ocr.language) fd.append('language', ocr.language);
         if (ocr.ocr_filename || ocr.filename) fd.append('ocr_filename', ocr.ocr_filename || ocr.filename);

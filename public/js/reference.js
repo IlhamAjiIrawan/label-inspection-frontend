@@ -2057,16 +2057,48 @@
         refreshSplitView(side);
     }
 
+    function renderSplitOcrWithBold(el, displayTxt, boldLines) {
+        if (!el) return;
+        if (!Array.isArray(boldLines) || boldLines.length === 0) {
+            el.textContent = displayTxt;
+            return;
+        }
+        while (el.firstChild) el.removeChild(el.firstChild);
+        for (var i = 0; i < boldLines.length; i++) {
+            var row = boldLines[i] || {};
+            var lineText = String(row.text || '');
+            if (row.is_bold) {
+                var st = document.createElement('strong');
+                st.className = 'font-bold';
+                st.textContent = lineText;
+                el.appendChild(st);
+            } else if (row.bold_prefix && lineText.indexOf(row.bold_prefix) === 0) {
+                var sp = document.createElement('strong');
+                sp.className = 'font-bold';
+                sp.textContent = row.bold_prefix;
+                el.appendChild(sp);
+                el.appendChild(document.createTextNode(lineText.slice(row.bold_prefix.length)));
+            } else {
+                el.appendChild(document.createTextNode(lineText));
+            }
+            if (i < boldLines.length - 1) {
+                el.appendChild(document.createTextNode('\n'));
+            }
+        }
+    }
+
     function refreshSplitView(side) {
         var els = splitTabEls(side);
         if (!els.view) return;
         var idx = splitActiveTab(side);
         var store = splitPanelEls(side, idx).mini.ocr;
         var txt = store && store.textContent ? store.textContent : '';
+        var ocr = splitGetOcr(side, idx);
+        var boldLines = (ocr && Array.isArray(ocr.bold_lines) && !isSplitBlankText(ocr.cleaned_text || ocr.cleanedText)) ? ocr.bold_lines : null;
         if (!txt || txt === 'Menunggu split...') {
             els.view.textContent = 'Pilih Label 1 / Label 2 untuk melihat hasil ekstraksi.';
         } else {
-            els.view.textContent = txt;
+            renderSplitOcrWithBold(els.view, txt, boldLines);
         }
     }
 
@@ -4109,8 +4141,9 @@
         splitSetDone(side, idx, true);
         splitSetAbort(side, idx, null);
         var els = splitPanelEls(side, idx);
+        var boldLines = (!isBlank && Array.isArray(data.bold_lines)) ? data.bold_lines : null;
         if (els.mini.ocr) els.mini.ocr.textContent = displayTxt;
-        if (els.res.text) els.res.text.textContent = displayTxt;
+        if (els.res.text) renderSplitOcrWithBold(els.res.text, displayTxt, boldLines);
         dualSetSplitBadge(els.mini.badge, 'success', badgeLabel);
         dualSetSplitBadge(els.res.badge, 'success', badgeLabel);
         // Penanda checklist: ekstraksi selesai dan tampil di box.
@@ -4304,7 +4337,11 @@
             var ocr = splitGetOcr(side, idx);
             var els = splitPanelEls(side, idx);
             if (cap && els.res.img) els.res.img.src = cap.url;
-            if (els.res.text) els.res.text.textContent = ocr ? formatSplitOcrDisplayText(ocr.cleaned_text || ocr.cleanedText) : '-';
+            if (els.res.text) {
+                var resTxt = ocr ? formatSplitOcrDisplayText(ocr.cleaned_text || ocr.cleanedText) : '-';
+                var resBold = (ocr && !isSplitBlankText(ocr.cleaned_text || ocr.cleanedText) && Array.isArray(ocr.bold_lines)) ? ocr.bold_lines : null;
+                renderSplitOcrWithBold(els.res.text, resTxt, resBold);
+            }
             var done = splitGetDone(side, idx);
             var isBlk = ocr && (isSplitBlankText(ocr.cleaned_text || ocr.cleanedText) || !!ocr.is_blank);
             dualSetSplitBadge(els.res.badge, done ? 'success' : 'idle',

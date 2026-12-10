@@ -192,6 +192,7 @@ class OcrCallbackController extends Controller
             'raw_text'                => 'nullable|string',
             'lines'                   => 'nullable|array',
             'lines.*'                 => 'nullable|string',
+            'bold_lines'              => 'nullable|array',
             'status'                  => 'required|string|in:success,failed,error,processing',
             'engine'                  => 'nullable|string|max:50',
             'language'                => 'nullable|string|max:20',
@@ -388,6 +389,7 @@ class OcrCallbackController extends Controller
             'raw_text'            => 'nullable|string',
             'lines'               => 'nullable|array',
             'lines.*'             => 'nullable|string',
+            'bold_lines'          => 'nullable|array',
             'status'              => 'required|string|in:success,failed,error,processing',
             'is_empty'            => 'nullable|boolean',
             'empty_reason'        => 'nullable|string|max:255',
@@ -473,6 +475,9 @@ class OcrCallbackController extends Controller
             'engine'         => $validated['engine'] ?? $row->engine,
             'processed_at'   => $processedAt,
         ]);
+        if (isset($validated['bold_lines']) && is_array($validated['bold_lines'])) {
+            \Illuminate\Support\Facades\Cache::put('ocr:bold:' . $saved, $validated['bold_lines'], now()->addHours(12));
+        }
 
         Log::info($isNone ? '[CHECK SPLIT CALLBACK] no text detected (none)' : '[CHECK SPLIT CALLBACK] cleaned_text saved', [
             'saved' => $saved, 'row_id' => $row->id,

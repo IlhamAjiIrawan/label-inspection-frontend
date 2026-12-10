@@ -274,6 +274,9 @@ class CheckSplitOcrController extends Controller
                         'processed_at' => isset($body['processed_at']) ? \Carbon\Carbon::parse($body['processed_at']) : now(),
                     ]);
                     $row->refresh();
+                    if (isset($body['bold_lines']) && is_array($body['bold_lines']) && $row->saved_filename) {
+                        \Illuminate\Support\Facades\Cache::put('ocr:bold:' . $row->saved_filename, $body['bold_lines'], now()->addHours(12));
+                    }
                     return response()->json(['success' => true, 'source' => 'external', 'data' => $this->rowToData($row)], 200);
                 }
                 return response()->json(['success' => true, 'source' => 'external', 'data' => $body], 200);
@@ -394,6 +397,7 @@ class CheckSplitOcrController extends Controller
             'request_id'         => $row->request_id,
             'cleaned_text'       => $row->cleaned_text,
             'lines'              => $row->lines ?? [],
+            'bold_lines'         => $row->saved_filename ? \Illuminate\Support\Facades\Cache::get('ocr:bold:' . $row->saved_filename, []) : [],
             'status'             => $row->status,
             'is_empty'           => (bool) $row->is_empty,
             'engine'             => $row->engine,

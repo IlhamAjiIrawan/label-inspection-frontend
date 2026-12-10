@@ -3716,6 +3716,7 @@
     var checkSplitSaved = { front: { 1: null, 2: null }, back: { 1: null, 2: null } };
     var checkSplitTimers = { front: { 1: null, 2: null }, back: { 1: null, 2: null } };
     var checkSplitTexts = { front: { 1: '', 2: '' }, back: { 1: '', 2: '' } };
+    var checkSplitBoldLines = { front: { 1: [], 2: [] }, back: { 1: [], 2: [] } };
     var checkSession1Tab = 1;
     // PLAN_CHECKING_LABEL_BACK_SIDE_OCR B2: tab aktif card Sesi 2 BACK (cermin Sesi 1).
     var checkSession2Tab = 1;
@@ -3905,12 +3906,43 @@
         });
     }
 
-    function checkSplitSetText(side, idx, text) {
+    function checkRenderOcrWithBold(el, displayTxt, boldLines) {
+        if (!el) return;
+        if (!Array.isArray(boldLines) || boldLines.length === 0) {
+            el.textContent = displayTxt;
+            return;
+        }
+        while (el.firstChild) el.removeChild(el.firstChild);
+        for (var i = 0; i < boldLines.length; i++) {
+            var row = boldLines[i] || {};
+            var lineText = String(row.text || '');
+            if (row.is_bold) {
+                var st = document.createElement('strong');
+                st.className = 'font-bold';
+                st.textContent = lineText;
+                el.appendChild(st);
+            } else if (row.bold_prefix && lineText.indexOf(row.bold_prefix) === 0) {
+                var sp = document.createElement('strong');
+                sp.className = 'font-bold';
+                sp.textContent = row.bold_prefix;
+                el.appendChild(sp);
+                el.appendChild(document.createTextNode(lineText.slice(row.bold_prefix.length)));
+            } else {
+                el.appendChild(document.createTextNode(lineText));
+            }
+            if (i < boldLines.length - 1) {
+                el.appendChild(document.createTextNode('\n'));
+            }
+        }
+    }
+
+    function checkSplitSetText(side, idx, text, boldLines) {
         checkSplitTexts[side][idx] = text;
+        checkSplitBoldLines[side][idx] = Array.isArray(boldLines) ? boldLines : [];
         var ids = checkSplitTextIds(side, idx);
         ids.forEach(function (id) {
             var el = document.getElementById(id);
-            if (el) el.textContent = text;
+            if (el) checkRenderOcrWithBold(el, text, checkSplitBoldLines[side][idx]);
         });
         if (side === 'front') checkSession1RenderTab();
         // PLAN_CHECKING_LABEL_BACK_SIDE_OCR B3: teks BACK tampil di view Sesi 2 (cermin FRONT).
@@ -3937,7 +3969,9 @@
         if (t2) t2.className = checkSession1Tab === 2 ? active : idle;
         if (view) {
             var txt = checkSplitTexts.front[checkSession1Tab] || '';
-            view.textContent = txt !== '' ? txt : 'Hasil ekstraksi akan tampil di sini setelah proses OCR (tahap berikutnya).';
+            var bl1 = checkSplitBoldLines.front[checkSession1Tab] || [];
+            if (txt !== '') checkRenderOcrWithBold(view, txt, bl1);
+            else view.textContent = 'Hasil ekstraksi akan tampil di sini setelah proses OCR (tahap berikutnya).';
         }
     }
 
@@ -3951,7 +3985,9 @@
         if (t2) t2.className = checkSession2Tab === 2 ? active : idle;
         if (view) {
             var txt = checkSplitTexts.back[checkSession2Tab] || '';
-            view.textContent = txt !== '' ? txt : 'Hasil ekstraksi akan tampil di sini setelah proses OCR (tahap berikutnya).';
+            var bl2 = checkSplitBoldLines.back[checkSession2Tab] || [];
+            if (txt !== '') checkRenderOcrWithBold(view, txt, bl2);
+            else view.textContent = 'Hasil ekstraksi akan tampil di sini setelah proses OCR (tahap berikutnya).';
         }
     }
 
@@ -4186,7 +4222,7 @@
                     checkSplitSetCheck(side, idx, true);
                     checkSplitNavMark(side, idx, true);
                     try { checkOcrLoaderHideIfDone(side); } catch (e) {}
-                    checkSplitSetText(side, idx, isBlankSlot ? 'Label Kosong (Valid — tidak ada teks)' : txt);
+                    checkSplitSetText(side, idx, isBlankSlot ? 'Label Kosong (Valid — tidak ada teks)' : txt, isBlankSlot ? [] : (d.bold_lines || []));
                     var eng = isBlankSlot ? 'Label kosong (valid)' : (d.engine ? ('engine ' + d.engine) : 'OCR success');
                     checkSplitSetMeta(side, idx, eng);
                     console.log('[CHECK SPLIT] success side=' + side + ' idx=' + idx + ' (' + txt.length + ' char)');

@@ -954,7 +954,7 @@
 
         {{-- Modal Rincian Kemiripan Label (Detail Comparison Modal) --}}
         <div id="check-similarity-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-[#212529]/60 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="check-sim-modal-title">
-            <div class="relative w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-[#6C757D]/20 overflow-hidden flex flex-col max-h-[90vh] my-auto">
+            <div class="relative w-full max-w-3xl bg-white rounded-2xl shadow-2xl border border-[#6C757D]/20 overflow-hidden flex flex-col max-h-[90vh] my-auto">
                 {{-- Modal Header --}}
                 <div class="px-5 py-4 border-b border-[#6C757D]/15 flex items-center justify-between bg-[#F8F9FA]">
                     <div class="flex items-center gap-2.5">
@@ -999,26 +999,60 @@
                         </div>
                     </div>
 
+                    {{-- Peringatan & Info Tambahan (numeric_diff, content_mismatch, punct_ignored_count, engine) --}}
+                    <div id="check-sim-modal-flags" class="hidden space-y-2"></div>
+
+                    {{-- Ringkasan Perbedaan Kata / Semantik (gemini_diffs / perbandingan) --}}
+                    <div id="check-sim-modal-word-diff-wrap" class="hidden">
+                        <h4 class="text-xs font-bold uppercase tracking-wide text-[#6C757D] mb-2 flex items-center justify-between gap-2">
+                            <span id="check-sim-modal-word-diff-title">Ringkasan Kata / Bagian Berbeda</span>
+                            <span id="check-sim-modal-word-diff-meta" class="text-[11px] font-normal text-[#6C757D]"></span>
+                        </h4>
+                        <div id="check-sim-modal-word-diff-container" class="space-y-1.5 max-h-48 overflow-y-auto pr-1"></div>
+                    </div>
+
                     {{-- Perbedaan Baris (Diff Details) --}}
                     <div>
                         <h4 class="text-xs font-bold uppercase tracking-wide text-[#6C757D] mb-2 flex items-center justify-between">
-                            <span>Analisis Perbedaan Teks</span>
+                            <span>Analisis Perbedaan Teks (Per Baris)</span>
                             <span id="check-sim-modal-diff-count" class="text-[11px] font-normal text-[#6C757D]">0 perbedaan</span>
                         </h4>
-                        <div id="check-sim-modal-diff-container" class="space-y-2 max-h-56 overflow-y-auto pr-1">
+                        <div id="check-sim-modal-diff-container" class="space-y-2 max-h-60 overflow-y-auto pr-1">
                             {{-- Dynamically populated --}}
                         </div>
                     </div>
 
-                    {{-- Komparasi Teks Lengkap (Acuan vs Hasil Scan) --}}
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-                        <div>
-                            <h5 class="text-xs font-semibold text-[#212529] mb-1">Teks Acuan (Reference)</h5>
-                            <pre id="check-sim-modal-ref-text" class="p-3 rounded-xl bg-[#F8F9FA] border border-[#6C757D]/15 text-[11px] text-[#212529] font-mono whitespace-pre-wrap break-words max-h-40 overflow-y-auto">-</pre>
+                    {{-- Komparasi Teks Lengkap (Acuan vs Hasil Scan) + Filter Mode --}}
+                    <div class="pt-2 border-t border-[#6C757D]/15">
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2.5">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <h4 class="text-xs font-bold uppercase tracking-wide text-[#6C757D]">Komparasi Teks Lengkap</h4>
+                                <div class="inline-flex items-center gap-1.5 text-[10px] text-[#6C757D]">
+                                    <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-400"></span>Berubah</span>
+                                    <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-rose-500"></span>Hilang</span>
+                                    <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-sky-500"></span>Tambahan</span>
+                                </div>
+                            </div>
+                            <div class="inline-flex rounded-lg border border-[#6C757D]/25 bg-[#F8F9FA] p-0.5 self-start sm:self-auto" role="group" aria-label="Filter komparasi teks">
+                                <button id="check-sim-modal-filter-diff" type="button" data-filter="diff"
+                                        class="px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer">
+                                    Hanya yang Berbeda
+                                </button>
+                                <button id="check-sim-modal-filter-all" type="button" data-filter="all"
+                                        class="px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer">
+                                    Semua Teks
+                                </button>
+                            </div>
                         </div>
-                        <div>
-                            <h5 class="text-xs font-semibold text-[#212529] mb-1">Teks Hasil Scan (OCR)</h5>
-                            <pre id="check-sim-modal-slot-text" class="p-3 rounded-xl bg-[#F8F9FA] border border-[#6C757D]/15 text-[11px] text-[#212529] font-mono whitespace-pre-wrap break-words max-h-40 overflow-y-auto">-</pre>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                                <h5 class="text-xs font-semibold text-[#212529] mb-1">Teks Acuan (Reference)</h5>
+                                <div id="check-sim-modal-ref-text" class="p-2 rounded-xl bg-[#F8F9FA] border border-[#6C757D]/15 text-[11px] text-[#212529] font-mono max-h-56 overflow-y-auto space-y-1">-</div>
+                            </div>
+                            <div>
+                                <h5 class="text-xs font-semibold text-[#212529] mb-1">Teks Hasil Scan (OCR)</h5>
+                                <div id="check-sim-modal-slot-text" class="p-2 rounded-xl bg-[#F8F9FA] border border-[#6C757D]/15 text-[11px] text-[#212529] font-mono max-h-56 overflow-y-auto space-y-1">-</div>
+                            </div>
                         </div>
                     </div>
                 </div>

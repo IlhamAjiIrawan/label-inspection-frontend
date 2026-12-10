@@ -2057,6 +2057,294 @@
         }
     }
 
+    var checkSimModalState = {
+        filterMode: 'all',
+        refRows: [],
+        slotRows: [],
+        refEmptyMsg: '',
+        slotEmptyMsg: '',
+        hasDiffRows: false
+    };
+
+    function checkEscapeHtml(str) {
+        return String(str == null ? '' : str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function checkComputeLcsOps(aList, bList, normFn) {
+        var m = aList.length;
+        var n = bList.length;
+        if (m === 0 && n === 0) return [];
+        if (m === 0) {
+            return bList.map(function (b) { return { type: 'ins', aItem: null, bItem: b }; });
+        }
+        if (n === 0) {
+            return aList.map(function (a) { return { type: 'del', aItem: a, bItem: null }; });
+        }
+        // Guard untuk string/baris terlalu panjang agar UI modal tetap instan.
+        if (m * n > 25000) {
+            var fallback = [];
+            aList.forEach(function (a) { fallback.push({ type: 'del', aItem: a, bItem: null }); });
+            bList.forEach(function (b) { fallback.push({ type: 'ins', aItem: null, bItem: b }); });
+            return fallback;
+        }
+        var dp = [];
+        var i, j;
+        for (i = 0; i <= m; i++) {
+            dp[i] = new Array(n + 1);
+            for (j = 0; j <= n; j++) dp[i][j] = 0;
+        }
+        for (i = m - 1; i >= 0; i--) {
+            var aKey = normFn ? normFn(aList[i]) : aList[i];
+            for (j = n - 1; j >= 0; j--) {
+                var bKey = normFn ? normFn(bList[j]) : bList[j];
+                if (aKey === bKey) dp[i][j] = 1 + dp[i + 1][j + 1];
+                else dp[i][j] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1];
+            }
+        }
+        var ops = [];
+        i = 0; j = 0;
+        while (i < m && j < n) {
+            var ak = normFn ? normFn(aList[i]) : aList[i];
+            var bk = normFn ? normFn(bList[j]) : bList[j];
+            if (ak === bk) {
+                ops.push({ type: 'equal', aItem: aList[i], bItem: bList[j] });
+                i++; j++;
+            } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+                ops.push({ type: 'del', aItem: aList[i], bItem: null });
+                i++;
+            } else {
+                ops.push({ type: 'ins', aItem: null, bItem: bList[j] });
+                j++;
+            }
+        }
+        while (i < m) { ops.push({ type: 'del', aItem: aList[i], bItem: null }); i++; }
+        while (j < n) { ops.push({ type: 'ins', aItem: null, bItem: bList[j] }); j++; }
+        return ops;
+    }
+
+    function checkHighlightCharPair(refWord, checkWord) {
+        var rw = String(refWord || '');
+        var cw = String(checkWord || '');
+        if (!rw || !cw || rw.length > 40 || cw.length > 40) {
+            return {
+                refHtml: '<span class="bg-rose-200/80 text-rose-900 rounded px-0.5 line-through decoration-rose-600/70">' + checkEscapeHtml(rw) + '</span>',
+                checkHtml: '<span class="bg-amber-200 text-amber-950 font-bold rounded px-0.5 underline decoration-rose-500">' + checkEscapeHtml(cw) + '</span>'
+            };
+        }
+        var ops = checkComputeLcsOps(rw.split(''), cw.split(''), function (ch) { return ch.toUpperCase(); });
+        var eqCount = 0;
+        ops.forEach(function (op) { if (op.type === 'equal') eqCount++; });
+        var maxLen = Math.max(rw.length, cw.length);
+        // Jika kata hampir seluruhnya berbeda, highlight utuh agar mudah dibaca.
+        if (maxLen > 0 && (eqCount / maxLen) < 0.35) {
+            return {
+                refHtml: '<span class="bg-rose-200/80 text-rose-900 rounded px-0.5 line-through decoration-rose-600/70">' + checkEscapeHtml(rw) + '</span>',
+                checkHtml: '<span class="bg-amber-200 text-amber-950 font-bold rounded px-0.5 underline decoration-rose-500">' + checkEscapeHtml(cw) + '</span>'
+            };
+        }
+        var rParts = [], cParts = [];
+        ops.forEach(function (op) {
+            if (op.type === 'equal') {
+                rParts.push(checkEscapeHtml(op.aItem));
+                cParts.push(checkEscapeHtml(op.bItem));
+            } else if (op.type === 'del') {
+                rParts.push('<span class="bg-rose-200 text-rose-900 font-bold rounded-[2px] px-[1px] underline decoration-rose-500">' + checkEscapeHtml(op.aItem) + '</span>');
+            } else {
+                cParts.push('<span class="bg-amber-300 text-amber-950 font-bold rounded-[2px] px-[1px] underline decoration-rose-600">' + checkEscapeHtml(op.bItem) + '</span>');
+            }
+        });
+        return { refHtml: rParts.join(''), checkHtml: cParts.join('') };
+    }
+
+    function checkRenderInlineWordDiff(refStr, checkStr) {
+        var rWords = String(refStr || '').trim() ? String(refStr || '').trim().split(/\s+/) : [];
+        var cWords = String(checkStr || '').trim() ? String(checkStr || '').trim().split(/\s+/) : [];
+        var ops = checkComputeLcsOps(rWords, cWords, function (w) { return w.toUpperCase(); });
+        var refParts = [];
+        var checkParts = [];
+        var idx = 0;
+        while (idx < ops.length) {
+            var op = ops[idx];
+            if (op.type === 'equal') {
+                refParts.push(checkEscapeHtml(op.aItem));
+                checkParts.push(checkEscapeHtml(op.bItem));
+                idx++;
+                continue;
+            }
+            // Kumpulkan del/ins berurutan sebagai satu blok perubahan.
+            var dels = [];
+            var inss = [];
+            while (idx < ops.length && ops[idx].type !== 'equal') {
+                if (ops[idx].type === 'del') dels.push(ops[idx].aItem);
+                else inss.push(ops[idx].bItem);
+                idx++;
+            }
+            if (dels.length === 1 && inss.length === 1) {
+                var pairHtml = checkHighlightCharPair(dels[0], inss[0]);
+                refParts.push(pairHtml.refHtml);
+                checkParts.push(pairHtml.checkHtml);
+            } else {
+                dels.forEach(function (w) {
+                    refParts.push('<span class="bg-rose-200/80 text-rose-900 rounded px-0.5 line-through decoration-rose-600/70">' + checkEscapeHtml(w) + '</span>');
+                });
+                inss.forEach(function (w) {
+                    checkParts.push('<span class="bg-amber-200 text-amber-950 font-bold rounded px-0.5 underline decoration-rose-500">' + checkEscapeHtml(w) + '</span>');
+                });
+            }
+        }
+        return {
+            refHtml: refParts.length ? refParts.join(' ') : '<span class="italic text-[#6C757D]">(kosong)</span>',
+            checkHtml: checkParts.length ? checkParts.join(' ') : '<span class="italic text-[#6C757D]">(kosong)</span>'
+        };
+    }
+
+    function checkBuildComparisonRows(refText, slotText, diffs) {
+        var rRawLines = String(refText || '').split(/\r?\n/);
+        var sRawLines = String(slotText || '').split(/\r?\n/);
+        var refNonEmpty = [];
+        var slotNonEmpty = [];
+        rRawLines.forEach(function (ln) { var t = ln.trim(); if (t) refNonEmpty.push(t); });
+        sRawLines.forEach(function (ln) { var t = ln.trim(); if (t) slotNonEmpty.push(t); });
+
+        var refDiffByNum = {};
+        var slotDiffByNum = {};
+        (diffs || []).forEach(function (d) {
+            if (!d) return;
+            if (d.ref_line_num != null) refDiffByNum[d.ref_line_num] = d;
+            if (d.check_line_num != null) slotDiffByNum[d.check_line_num] = d;
+        });
+
+        var refRows = refNonEmpty.map(function (txt, idx) {
+            var lineNo = idx + 1;
+            var d = refDiffByNum[lineNo] || null;
+            var status = d ? d.type : 'matched';
+            var html = checkEscapeHtml(txt);
+            if (d && d.type === 'changed' && d.check_text) {
+                html = checkRenderInlineWordDiff(txt, d.check_text).refHtml;
+            } else if (status === 'missing') {
+                html = '<span class="text-rose-900 font-medium">' + checkEscapeHtml(txt) + '</span>';
+            }
+            return { lineNo: lineNo, status: status, html: html };
+        });
+
+        var slotRows = slotNonEmpty.map(function (txt, idx) {
+            var lineNo = idx + 1;
+            var d = slotDiffByNum[lineNo] || null;
+            var status = d ? d.type : 'matched';
+            var html = checkEscapeHtml(txt);
+            if (d && d.type === 'changed' && d.ref_text) {
+                html = checkRenderInlineWordDiff(d.ref_text, txt).checkHtml;
+            } else if (status === 'added') {
+                html = '<span class="text-sky-900 font-medium">' + checkEscapeHtml(txt) + '</span>';
+            }
+            return { lineNo: lineNo, status: status, html: html };
+        });
+
+        return { refRows: refRows, slotRows: slotRows };
+    }
+
+    function checkRenderComparisonSide(container, rows, sideKind, emptyMsg, filterMode) {
+        if (!container) return;
+        container.innerHTML = '';
+        if (emptyMsg) {
+            var emptyDiv = document.createElement('div');
+            emptyDiv.className = 'p-2 text-[11px] italic text-[#6C757D]';
+            emptyDiv.textContent = emptyMsg;
+            container.appendChild(emptyDiv);
+            return;
+        }
+        var visible = (filterMode === 'diff')
+            ? rows.filter(function (r) { return r.status !== 'matched'; })
+            : rows;
+        if (visible.length === 0) {
+            var note = document.createElement('div');
+            note.className = 'p-2.5 rounded-lg bg-white border border-[#6C757D]/15 text-[11px] text-[#6C757D] italic';
+            note.textContent = (filterMode === 'diff')
+                ? (sideKind === 'ref'
+                    ? 'Tidak ada baris berbeda pada sisi Acuan (cek sisi Hasil Scan bila ada baris tambahan).'
+                    : 'Tidak ada baris berbeda pada sisi Hasil Scan (cek sisi Acuan bila ada baris hilang).')
+                : '-';
+            container.appendChild(note);
+            return;
+        }
+        visible.forEach(function (r) {
+            var rowEl = document.createElement('div');
+            rowEl.setAttribute('data-sim-side', sideKind);
+            rowEl.setAttribute('data-sim-line', String(r.lineNo));
+            var cls = 'flex items-start gap-2 px-2 py-1 rounded-lg border text-[11px] leading-relaxed break-words ';
+            if (r.status === 'changed') cls += 'bg-amber-50 border-amber-200';
+            else if (r.status === 'missing') cls += 'bg-rose-50 border-rose-200';
+            else if (r.status === 'added') cls += 'bg-sky-50 border-sky-200';
+            else cls += 'bg-white/70 border-transparent text-[#212529]';
+            rowEl.className = cls;
+
+            var numEl = document.createElement('span');
+            numEl.className = 'shrink-0 w-5 text-right select-none text-[10px] font-semibold text-[#6C757D] pt-0.5 tabular-nums';
+            numEl.textContent = String(r.lineNo);
+
+            var txtEl = document.createElement('div');
+            txtEl.className = 'flex-1 min-w-0 whitespace-pre-wrap break-words';
+            txtEl.innerHTML = r.html;
+
+            rowEl.appendChild(numEl);
+            rowEl.appendChild(txtEl);
+            container.appendChild(rowEl);
+        });
+    }
+
+    function checkUpdateSimFilterUI() {
+        var btnDiff = document.getElementById('check-sim-modal-filter-diff');
+        var btnAll = document.getElementById('check-sim-modal-filter-all');
+        var diffCount = checkSimModalState.refRows.filter(function (r) { return r.status !== 'matched'; }).length
+            + checkSimModalState.slotRows.filter(function (r) { return r.status === 'added'; }).length;
+        var allCount = Math.max(checkSimModalState.refRows.length, checkSimModalState.slotRows.length);
+        var activeCls = 'px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer bg-[#0284C7] text-white shadow-xs';
+        var idleCls = 'px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer text-[#6C757D] hover:text-[#212529]';
+
+        if (btnDiff) {
+            btnDiff.textContent = 'Hanya yang Berbeda (' + diffCount + ')';
+            btnDiff.className = checkSimModalState.filterMode === 'diff' ? activeCls : idleCls;
+            btnDiff.disabled = !checkSimModalState.hasDiffRows;
+            if (!checkSimModalState.hasDiffRows) btnDiff.className += ' opacity-50 cursor-not-allowed';
+        }
+        if (btnAll) {
+            btnAll.textContent = 'Semua Teks' + (allCount ? ' (' + allCount + ')' : '');
+            btnAll.className = checkSimModalState.filterMode === 'all' ? activeCls : idleCls;
+        }
+        var refTextEl = document.getElementById('check-sim-modal-ref-text');
+        var slotTextEl = document.getElementById('check-sim-modal-slot-text');
+        checkRenderComparisonSide(refTextEl, checkSimModalState.refRows, 'ref', checkSimModalState.refEmptyMsg, checkSimModalState.filterMode);
+        checkRenderComparisonSide(slotTextEl, checkSimModalState.slotRows, 'slot', checkSimModalState.slotEmptyMsg, checkSimModalState.filterMode);
+    }
+
+    function checkFocusComparisonLine(refLineNum, checkLineNum) {
+        var pairs = [
+            { side: 'ref', line: refLineNum, containerId: 'check-sim-modal-ref-text' },
+            { side: 'slot', line: checkLineNum, containerId: 'check-sim-modal-slot-text' }
+        ];
+        pairs.forEach(function (p) {
+            if (!p.line) return;
+            var box = document.getElementById(p.containerId);
+            if (!box) return;
+            var target = box.querySelector('[data-sim-side="' + p.side + '"][data-sim-line="' + p.line + '"]');
+            if (!target && checkSimModalState.filterMode !== 'all') {
+                checkSimModalState.filterMode = 'all';
+                checkUpdateSimFilterUI();
+                target = box.querySelector('[data-sim-side="' + p.side + '"][data-sim-line="' + p.line + '"]');
+            }
+            if (target) {
+                target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+                target.classList.add('ring-2', 'ring-[#0284C7]');
+                setTimeout(function () { target.classList.remove('ring-2', 'ring-[#0284C7]'); }, 1400);
+            }
+        });
+    }
+
     function checkCloseSimilarityDetailModal() {
         var modal = document.getElementById('check-similarity-modal');
         if (modal) modal.classList.add('hidden');
@@ -2133,12 +2421,114 @@
             }
         }
 
-        // Diff details
+        // Peringatan & Info Tambahan (numeric_diff, content_mismatch, punct_ignored_count, engine)
+        var flagsEl = document.getElementById('check-sim-modal-flags');
+        if (flagsEl) {
+            flagsEl.innerHTML = '';
+            var hasFlag = false;
+            if (sim && sim.numeric_diff) {
+                hasFlag = true;
+                var numBanner = document.createElement('div');
+                numBanner.className = 'p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-900 flex items-start gap-2';
+                numBanner.innerHTML = '<span class="px-1.5 py-0.5 rounded bg-amber-200 text-amber-900 text-[10px] font-bold shrink-0 mt-0.5">ANGKA</span>' +
+                    '<span>Perbedaan menyentuh <strong>digit angka/desimal/kode</strong> — wajib verifikasi manual pada label fisik.</span>';
+                flagsEl.appendChild(numBanner);
+            }
+            if (sim && (sim.reason === 'content_mismatch' || (verdict === 'FAIL' && Number(sim.unexplained_orphans || 0) > 0))) {
+                hasFlag = true;
+                var orpCount = Number(sim.unexplained_orphans || 0);
+                var cmBanner = document.createElement('div');
+                cmBanner.className = 'p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-start gap-2';
+                cmBanner.innerHTML = '<span class="px-1.5 py-0.5 rounded bg-rose-200 text-rose-900 text-[10px] font-bold shrink-0 mt-0.5">KONTEN</span>' +
+                    '<span>Terdeteksi <strong>' + (orpCount > 0 ? orpCount + ' kata' : 'kata') + ' tidak cocok</strong> yang mengubah arti label (misal beda ukuran/kode), walaupun skor kemiripan terlihat tinggi.</span>';
+                flagsEl.appendChild(cmBanner);
+            }
+            var metaBadges = [];
+            if (sim && sim.compare_engine) {
+                metaBadges.push('Engine: ' + checkEscapeHtml(sim.compare_engine));
+            }
+            if (sim && Number(sim.punct_ignored_count || 0) > 0) {
+                metaBadges.push(Number(sim.punct_ignored_count) + ' perbedaan tanda baca/spasi diabaikan');
+            }
+            if (sim && (sim.critical_count != null || sim.minor_count != null)) {
+                metaBadges.push('Critical: ' + (sim.critical_count != null ? sim.critical_count : 0) + ' · Minor: ' + (sim.minor_count != null ? sim.minor_count : 0));
+            }
+            if (metaBadges.length > 0) {
+                hasFlag = true;
+                var infoRow = document.createElement('div');
+                infoRow.className = 'flex flex-wrap items-center gap-1.5';
+                metaBadges.forEach(function (txt) {
+                    var pill = document.createElement('span');
+                    pill.className = 'px-2 py-0.5 rounded-full bg-[#F8F9FA] border border-[#6C757D]/20 text-[10px] font-medium text-[#6C757D]';
+                    pill.textContent = txt;
+                    infoRow.appendChild(pill);
+                });
+                flagsEl.appendChild(infoRow);
+            }
+            flagsEl.classList.toggle('hidden', !hasFlag);
+        }
+
+        // Ringkasan Kata / Semantik (gemini_diffs atau cap.perbandingan.detail_perbedaan)
+        var wordWrap = document.getElementById('check-sim-modal-word-diff-wrap');
+        var wordContainer = document.getElementById('check-sim-modal-word-diff-container');
+        var wordTitle = document.getElementById('check-sim-modal-word-diff-title');
+        var wordMeta = document.getElementById('check-sim-modal-word-diff-meta');
+        if (wordWrap && wordContainer) {
+            wordContainer.innerHTML = '';
+            var gd = (sim && Array.isArray(sim.gemini_diffs) && sim.gemini_diffs.length > 0) ? sim.gemini_diffs : null;
+            var perb = (cap && cap.perbandingan && Array.isArray(cap.perbandingan.detail_perbedaan) && cap.perbandingan.detail_perbedaan.length > 0)
+                ? cap.perbandingan.detail_perbedaan : null;
+
+            if (gd) {
+                wordWrap.classList.remove('hidden');
+                if (wordTitle) wordTitle.textContent = 'Ringkasan Perbedaan Semantik';
+                if (wordMeta) wordMeta.textContent = gd.length + ' temuan';
+                gd.forEach(function (itemDiff) {
+                    var sev = String((itemDiff && itemDiff.severity) || 'minor').toLowerCase();
+                    var cat = (itemDiff && itemDiff.category) ? String(itemDiff.category) : 'perbedaan';
+                    var ta = (itemDiff && itemDiff.teks_acuan != null) ? String(itemDiff.teks_acuan) : '';
+                    var tc = (itemDiff && itemDiff.teks_check != null) ? String(itemDiff.teks_check) : '';
+                    var inline = (ta && tc) ? checkRenderInlineWordDiff(ta, tc) : null;
+
+                    var card = document.createElement('div');
+                    var isCrit = sev === 'critical';
+                    card.className = 'p-2.5 rounded-xl border text-xs flex flex-col gap-1 ' +
+                        (isCrit ? 'bg-rose-50/70 border-rose-200' : 'bg-amber-50/70 border-amber-200');
+                    var badgeCls = isCrit ? 'bg-rose-200 text-rose-900' : 'bg-amber-200 text-amber-900';
+                    card.innerHTML = '<div class="flex items-center gap-1.5 text-[11px] font-semibold">' +
+                        '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ' + badgeCls + '">' + checkEscapeHtml(sev) + '</span>' +
+                        '<span class="text-[#212529]">' + checkEscapeHtml(cat) + '</span></div>' +
+                        '<div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">' +
+                        '<div class="text-[#6C757D]">Acuan: <span class="font-mono text-[#212529]">' + (inline ? inline.refHtml : (ta ? checkEscapeHtml(ta) : '<span class="italic">(tidak ada)</span>')) + '</span></div>' +
+                        '<div class="text-[#6C757D]">Check: <span class="font-mono text-[#212529]">' + (inline ? inline.checkHtml : (tc ? checkEscapeHtml(tc) : '<span class="italic">(tidak ada)</span>')) + '</span></div></div>';
+                    wordContainer.appendChild(card);
+                });
+            } else if (perb) {
+                wordWrap.classList.remove('hidden');
+                if (wordTitle) wordTitle.textContent = 'Ringkasan Kata Berbeda';
+                if (wordMeta) wordMeta.textContent = perb.length + ' perbedaan kata';
+                perb.forEach(function (itemDiff, idx) {
+                    var ta = (itemDiff && itemDiff.teks_acuan != null) ? String(itemDiff.teks_acuan) : '';
+                    var tc = (itemDiff && itemDiff.teks_check != null) ? String(itemDiff.teks_check) : '';
+                    var inline = (ta && tc) ? checkRenderInlineWordDiff(ta, tc) : null;
+                    var card = document.createElement('div');
+                    card.className = 'p-2 rounded-xl border bg-amber-50/60 border-amber-200 text-[11px] flex flex-wrap items-center gap-x-2 gap-y-1';
+                    card.innerHTML = '<span class="font-bold text-amber-800">#' + checkEscapeHtml(itemDiff && itemDiff.id != null ? itemDiff.id : (idx + 1)) + '</span>' +
+                        '<span class="text-[#6C757D]">Acuan:</span> <span class="font-mono text-[#212529]">' + (inline ? inline.refHtml : (ta ? checkEscapeHtml(ta) : '<span class="italic">(tidak ada)</span>')) + '</span>' +
+                        '<span class="text-[#6C757D]">→ Check:</span> <span class="font-mono text-[#212529]">' + (inline ? inline.checkHtml : (tc ? checkEscapeHtml(tc) : '<span class="italic">(tidak ada)</span>')) + '</span>';
+                    wordContainer.appendChild(card);
+                });
+            } else {
+                wordWrap.classList.add('hidden');
+            }
+        }
+
+        // Diff details (per baris, dengan inline highlight + klik untuk lompat ke baris)
         var diffContainer = document.getElementById('check-sim-modal-diff-container');
         var diffCountEl = document.getElementById('check-sim-modal-diff-count');
+        var diffs = (sim && sim.diff_details && Array.isArray(sim.diff_details)) ? sim.diff_details : [];
         if (diffContainer) {
             diffContainer.innerHTML = '';
-            var diffs = (sim && sim.diff_details && Array.isArray(sim.diff_details)) ? sim.diff_details : [];
             if (diffCountEl) diffCountEl.textContent = diffs.length + ' perbedaan';
 
             if (diffs.length === 0) {
@@ -2158,41 +2548,62 @@
                 }
                 diffs.forEach(function (d) {
                     var item = document.createElement('div');
-                    item.className = 'p-2.5 rounded-xl border text-xs flex flex-col gap-1 ';
+                    item.className = 'p-2.5 rounded-xl border border-l-4 text-xs flex flex-col gap-1 cursor-pointer hover:ring-2 hover:ring-sky-300 transition ';
+                    if (d && d.ref_line_num != null) item.setAttribute('data-ref-line', String(d.ref_line_num));
+                    if (d && d.check_line_num != null) item.setAttribute('data-check-line', String(d.check_line_num));
+                    item.title = 'Klik untuk sorot baris ini pada Komparasi Teks Lengkap';
+
                     if (d.type === 'changed') {
-                        item.className += 'bg-amber-50/70 border-amber-200 text-amber-900';
-                        item.innerHTML = '<div class="flex items-center gap-1.5 font-semibold text-[11px] text-amber-700"><span class="px-1.5 py-0.5 rounded bg-amber-200 text-amber-800 text-[10px] font-bold">CHANGED</span> Baris ' + (d.ref_line_num || '?') + ' → ' + (d.check_line_num || '?') + '</div>' +
-                            '<div class="grid grid-cols-1 sm:grid-cols-2 gap-1 text-[11px] mt-0.5"><div class="text-[#6C757D]">Acuan: <span class="font-mono text-[#212529] font-medium">"' + (d.ref_text || '') + '"</span></div><div class="text-[#6C757D]">Check: <span class="font-mono text-amber-800 font-medium">"' + (d.check_text || '') + '"</span></div></div>';
+                        var inlineRow = checkRenderInlineWordDiff(d.ref_text || '', d.check_text || '');
+                        item.className += 'bg-amber-50/70 border-amber-200 border-l-amber-500 text-amber-900';
+                        item.innerHTML = '<div class="flex items-center justify-between gap-1.5 font-semibold text-[11px] text-amber-800">' +
+                            '<span class="inline-flex items-center gap-1.5"><span class="px-1.5 py-0.5 rounded bg-amber-200 text-amber-900 text-[10px] font-bold">CHANGED</span> Baris ' + checkEscapeHtml(d.ref_line_num || '?') + ' → ' + checkEscapeHtml(d.check_line_num || '?') + '</span>' +
+                            '<span class="text-[10px] font-normal text-[#6C757D]">Klik untuk fokus</span></div>' +
+                            '<div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] mt-0.5">' +
+                            '<div class="text-[#6C757D]">Acuan: <span class="font-mono text-[#212529] break-words">' + inlineRow.refHtml + '</span></div>' +
+                            '<div class="text-[#6C757D]">Check: <span class="font-mono text-[#212529] break-words">' + inlineRow.checkHtml + '</span></div></div>';
                     } else if (d.type === 'missing') {
-                        item.className += 'bg-rose-50/70 border-rose-200 text-rose-900';
-                        item.innerHTML = '<div class="flex items-center gap-1.5 font-semibold text-[11px] text-[#E04438]"><span class="px-1.5 py-0.5 rounded bg-rose-200 text-rose-800 text-[10px] font-bold">MISSING</span> Baris ' + (d.ref_line_num || '?') + ' (tidak ada di scan)</div>' +
-                            '<div class="text-[11px] font-mono text-rose-800 font-medium mt-0.5">"' + (d.ref_text || '') + '"</div>';
+                        item.className += 'bg-rose-50/70 border-rose-200 border-l-rose-500 text-rose-900';
+                        item.innerHTML = '<div class="flex items-center justify-between gap-1.5 font-semibold text-[11px] text-[#E04438]">' +
+                            '<span class="inline-flex items-center gap-1.5"><span class="px-1.5 py-0.5 rounded bg-rose-200 text-rose-800 text-[10px] font-bold">MISSING</span> Baris ' + checkEscapeHtml(d.ref_line_num || '?') + ' (tidak ada di scan)</span>' +
+                            '<span class="text-[10px] font-normal text-[#6C757D]">Klik untuk fokus</span></div>' +
+                            '<div class="text-[11px] font-mono text-rose-900 font-medium mt-0.5 break-words">"' + checkEscapeHtml(d.ref_text || '') + '"</div>';
                     } else if (d.type === 'added') {
-                        item.className += 'bg-sky-50/70 border-sky-200 text-sky-900';
-                        item.innerHTML = '<div class="flex items-center gap-1.5 font-semibold text-[11px] text-[#0284C7]"><span class="px-1.5 py-0.5 rounded bg-sky-200 text-sky-800 text-[10px] font-bold">ADDED</span> Baris ' + (d.check_line_num || '?') + ' (tambahan di scan)</div>' +
-                            '<div class="text-[11px] font-mono text-sky-800 font-medium mt-0.5">"' + (d.check_text || '') + '"</div>';
+                        item.className += 'bg-sky-50/70 border-sky-200 border-l-sky-500 text-sky-900';
+                        item.innerHTML = '<div class="flex items-center justify-between gap-1.5 font-semibold text-[11px] text-[#0284C7]">' +
+                            '<span class="inline-flex items-center gap-1.5"><span class="px-1.5 py-0.5 rounded bg-sky-200 text-sky-800 text-[10px] font-bold">ADDED</span> Baris ' + checkEscapeHtml(d.check_line_num || '?') + ' (tambahan di scan)</span>' +
+                            '<span class="text-[10px] font-normal text-[#6C757D]">Klik untuk fokus</span></div>' +
+                            '<div class="text-[11px] font-mono text-sky-900 font-medium mt-0.5 break-words">"' + checkEscapeHtml(d.check_text || '') + '"</div>';
                     }
                     diffContainer.appendChild(item);
                 });
             }
         }
 
-        // Raw / Cleaned Texts
-        var refTextEl = document.getElementById('check-sim-modal-ref-text');
-        var slotTextEl = document.getElementById('check-sim-modal-slot-text');
-        if (refTextEl) {
-            if (sim && (sim.reason === 'blank_match' || sim.reason === 'unexpected_text_on_blank')) {
-                refTextEl.textContent = '(Label acuan kosong — tidak ada teks)';
-            } else {
-                refTextEl.textContent = (cap && cap.reference_excerpt) ? cap.reference_excerpt : '(Teks acuan referensi)';
-            }
-        }
-        if (slotTextEl) {
-            var rawSlotTxt = (cap && (cap.cleaned_text || cap.raw_text)) ? String(cap.cleaned_text || cap.raw_text) : '-';
-            slotTextEl.textContent = rawSlotTxt.trim().toLowerCase() === 'none'
-                ? '(Label kosong — tidak ada teks)'
-                : rawSlotTxt;
-        }
+        // Komparasi Teks Lengkap (baris bernomor + highlight + filter mode)
+        var isBlankRef = !!(sim && (sim.reason === 'blank_match' || sim.reason === 'unexpected_text_on_blank'));
+        var refRaw = isBlankRef ? '' : ((cap && cap.reference_excerpt) ? String(cap.reference_excerpt) : '');
+        var rawSlotTxt = (cap && (cap.cleaned_text || cap.raw_text)) ? String(cap.cleaned_text || cap.raw_text) : '';
+        var isBlankSlot = rawSlotTxt.trim().toLowerCase() === 'none';
+        var slotRaw = isBlankSlot ? '' : rawSlotTxt;
+
+        var built = checkBuildComparisonRows(refRaw, slotRaw, diffs);
+        var hasDiffRows = built.refRows.some(function (r) { return r.status !== 'matched'; })
+            || built.slotRows.some(function (r) { return r.status !== 'matched'; });
+
+        checkSimModalState.refRows = built.refRows;
+        checkSimModalState.slotRows = built.slotRows;
+        checkSimModalState.refEmptyMsg = isBlankRef
+            ? '(Label acuan kosong — tidak ada teks)'
+            : (!refRaw ? '(Teks acuan referensi tidak tersedia)' : '');
+        checkSimModalState.slotEmptyMsg = isBlankSlot
+            ? '(Label kosong — tidak ada teks)'
+            : (!slotRaw ? '-' : '');
+        checkSimModalState.hasDiffRows = hasDiffRows;
+        // Default: saat ada perbedaan (terutama FAIL), tampilkan "Hanya yang Berbeda" jika ada baris cocok yang bisa diringkas.
+        var totalMaxLines = Math.max(built.refRows.length, built.slotRows.length);
+        checkSimModalState.filterMode = (hasDiffRows && diffs.length < totalMaxLines) ? 'diff' : 'all';
+        checkUpdateSimFilterUI();
 
         modal.classList.remove('hidden');
     }
@@ -5348,8 +5759,33 @@
         var simModal = document.getElementById('check-similarity-modal');
         var simClose1 = document.getElementById('check-sim-modal-close');
         var simClose2 = document.getElementById('check-sim-modal-close-btn');
+        var simFilterDiff = document.getElementById('check-sim-modal-filter-diff');
+        var simFilterAll = document.getElementById('check-sim-modal-filter-all');
+        var simDiffList = document.getElementById('check-sim-modal-diff-container');
         if (simClose1) simClose1.addEventListener('click', checkCloseSimilarityDetailModal);
         if (simClose2) simClose2.addEventListener('click', checkCloseSimilarityDetailModal);
+        if (simFilterDiff) {
+            simFilterDiff.addEventListener('click', function () {
+                if (!checkSimModalState.hasDiffRows) return;
+                checkSimModalState.filterMode = 'diff';
+                checkUpdateSimFilterUI();
+            });
+        }
+        if (simFilterAll) {
+            simFilterAll.addEventListener('click', function () {
+                checkSimModalState.filterMode = 'all';
+                checkUpdateSimFilterUI();
+            });
+        }
+        if (simDiffList) {
+            simDiffList.addEventListener('click', function (e) {
+                var card = e.target.closest('[data-ref-line],[data-check-line]');
+                if (!card) return;
+                var rL = card.getAttribute('data-ref-line');
+                var cL = card.getAttribute('data-check-line');
+                checkFocusComparisonLine(rL ? parseInt(rL, 10) : null, cL ? parseInt(cL, 10) : null);
+            });
+        }
         if (simModal) {
             simModal.addEventListener('click', function (e) {
                 if (e.target === simModal) checkCloseSimilarityDetailModal();

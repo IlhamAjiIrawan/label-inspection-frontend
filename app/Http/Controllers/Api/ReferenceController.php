@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Reference;
 use App\Models\ReferenceOcrResult;
+use App\Services\ActiveReferenceService;
 use App\Services\CheckStoragePath;
 use App\Services\FastApiReferenceLibrary;
 use GuzzleHttp\Client;
@@ -54,38 +55,18 @@ class ReferenceController extends Controller
      * Pakai lockForUpdate pada baris aktif agar 2 tab/2 request bersamaan tidak balapan.
      * Return active_ids yang diaktifkan.
      */
+    /**
+     * Aktifkan 1 sesi/set penuh hanya untuk user ini di user_active_references.
+     * Return active_ids yang diaktifkan.
+     */
     private function activateSession(int $uid, string $sessionKey): array
     {
-        $sessionKey = substr(trim($sessionKey), 0, 64);
-        $activeIds = [];
-        DB::transaction(function () use ($uid, $sessionKey, &$activeIds) {
-            // Kunci baris aktif user agar aktivasi bersamaan serial (anti race).
-            try {
-                Reference::where('user_id', $uid)->where('active', true)->lockForUpdate()->get();
-            } catch (\Exception $e) {
-                // lockForUpdate gagal di driver tertentu — lanjut tanpa lock (best effort).
-            }
-
-            // Jika key merupakan template_set_key atau bagian dari set multi-lembar,
-            // aktifkan SELURUH lembar dalam set tersebut bersama-sama.
-            $setKey = Reference::where('user_id', $uid)
-                ->forSet($sessionKey)
-                ->whereNotNull('template_set_key')
-                ->value('template_set_key');
-
-            $effectiveKey = ($setKey !== null && $setKey !== '') ? (string) $setKey : $sessionKey;
-
-            Reference::where('user_id', $uid)->where('active', true)->update(['active' => false]);
-            Reference::where('user_id', $uid)->forSet($effectiveKey)->update(['active' => true]);
-            $activeIds = Reference::where('user_id', $uid)->forSet($effectiveKey)->pluck('id')->all();
-        });
-        try { Cache::forget("ref:latest:{$uid}"); } catch (\Exception $e) {}
-        return array_values(array_map('intval', $activeIds));
+        return ActiveReferenceService::activateSetForUser($uid, $sessionKey);
     }
 
     private function forgetLatestCache(int $uid): void
     {
-        try { Cache::forget("ref:latest:{$uid}"); } catch (\Exception $e) {}
+        ActiveReferenceService::forgetUserCache($uid);
     }
 
     /**
@@ -230,7 +211,7 @@ class ReferenceController extends Controller
                     'side'             => $side,
                     'sheet_no'         => $sheetNo,
                     'sheet_count'      => $sheetCount,
-                    'active'           => true,
+                    'active'           => false,
                     'resolution_w'     => $validated['resolution_w'],
                     'resolution_h'     => $validated['resolution_h'],
                     'filesize'         => $validated['filesize'],
@@ -241,35 +222,6 @@ class ReferenceController extends Controller
                 $path = CheckStoragePath::referenceRelativePath($reference->id, $date, $sessionKey, $side, $slotNum, $ext);
                 Storage::disk('local')->put($path, $fileBytes);
                 $reference->update(['image_path' => $path]);
-
-            // Single Source of Truth: baris baru langsung jadi acuan aktif,
-            // sesi/set lain milik user dinonaktifkan dalam transaksi yang SAMA.
-            // Untuk pasangan front/back & set multi-lembar, saudara 1 set tetap aktif.
-            try {
-                Reference::where('user_id', $request->user()->id)
-                    ->where('active', true)
-                    ->where('id', '!=', $reference->id)
-                    ->lockForUpdate()->get();
-            } catch (\Exception $e) {
-            }
-            Reference::where('user_id', $request->user()->id)
-                ->where('active', true)
-                ->where('id', '!=', $reference->id)
-                ->where(function ($q) use ($sessionKey, $templateSetKey) {
-                    if ($templateSetKey !== null) {
-                        $q->where(function ($q2) use ($templateSetKey) {
-                            $q2->where('template_set_key', '!=', $templateSetKey)
-                               ->orWhereNull('template_set_key');
-                        })->where(function ($q3) use ($sessionKey) {
-                            $q3->where('session_key', '!=', $sessionKey)
-                               ->orWhere('session_key', '')
-                               ->orWhereNull('session_key');
-                        });
-                    } else {
-                        // Jangan matikan saudara 1 sesi (front menanti back / sebaliknya).
-                        $q->where('session_key', '!=', $sessionKey)->orWhere('session_key', '')->orWhereNull('session_key');
-                    }
-                })->update(['active' => false]);
 
             // Jika ada OCR data (cleaned_text atau raw_text atau ocr_filename), simpan ke reference_ocr_results
             // Jika cleaned_text kosong tapi field OCR lain ada, tetap simpan dengan status failed untuk audit
@@ -357,20 +309,19 @@ class ReferenceController extends Controller
         $responseData['sheet_no'] = $sheetNo;
         $responseData['sheet_count'] = $sheetCount;
         $responseData['active'] = true;
+        $effectiveKey = ($templateSetKey !== null && $templateSetKey !== '') ? $templateSetKey : $sessionKey;
         try {
-            $activeQuery = Reference::where('user_id', $request->user()->id);
-            if ($templateSetKey !== null) {
-                $activeQuery->forSet($templateSetKey);
-            } else {
-                $activeQuery->where('session_key', $sessionKey);
-            }
-            $responseData['active_ids'] = $activeQuery->pluck('id')->all();
+            $responseData['active_ids'] = ActiveReferenceService::activateSetForUser(
+                (int) $request->user()->id,
+                $effectiveKey,
+                (int) $reference->id
+            );
         } catch (\Exception $e) {
             $responseData['active_ids'] = [$reference->id];
         }
 
         // Invalidate latest cache agar /check langsung dapat data terbaru
-        try { Cache::forget("ref:latest:{$request->user()->id}"); } catch (\Exception $e) {}
+        ActiveReferenceService::forgetUserCache((int) $request->user()->id);
         Log::info('[REF] store auto-activate ok', ['user_id' => $request->user()->id, 'reference_id' => $reference->id, 'session_key' => $sessionKey, 'side' => $side]);
 
         // Forward gambar ke FastAPI OCR MODE (2026-09-11): POST /api/test/status
@@ -515,10 +466,6 @@ class ReferenceController extends Controller
         }
         try {
             DB::transaction(function () use ($validated, $uid, $sessionKey, $templateSetKey, $sheetNo, $sheetCount, $sessionName, $date, $frontBytes, $backBytes, $frontExt, $backExt, &$pathFront, &$pathBack, &$ids, &$frontId, &$backId) {
-                try {
-                    Reference::where('user_id', $uid)->where('active', true)->lockForUpdate()->get();
-                } catch (\Exception $e) {
-                }
                 $front = Reference::create([
                     'user_id' => $uid, 'template_id' => $validated['template_id'],
                     'template_name' => $validated['template_name'], 'name' => $sessionName,
@@ -527,7 +474,7 @@ class ReferenceController extends Controller
                     'filename' => $validated['filename_front'], 'session_key' => $sessionKey,
                     'template_set_key' => $templateSetKey, 'side' => 'front',
                     'sheet_no' => $sheetNo, 'sheet_count' => $sheetCount,
-                    'active' => true, 'resolution_w' => $validated['resolution_w_front'],
+                    'active' => false, 'resolution_w' => $validated['resolution_w_front'],
                     'resolution_h' => $validated['resolution_h_front'], 'filesize' => $validated['filesize_front'],
                 ]);
                 $back = Reference::create([
@@ -538,7 +485,7 @@ class ReferenceController extends Controller
                     'filename' => $validated['filename_back'], 'session_key' => $sessionKey,
                     'template_set_key' => $templateSetKey, 'side' => 'back',
                     'sheet_no' => $sheetNo, 'sheet_count' => $sheetCount,
-                    'active' => true, 'resolution_w' => $validated['resolution_w_back'],
+                    'active' => false, 'resolution_w' => $validated['resolution_w_back'],
                     'resolution_h' => $validated['resolution_h_back'], 'filesize' => $validated['filesize_back'],
                 ]);
 
@@ -568,16 +515,6 @@ class ReferenceController extends Controller
                         }
                     }
                 }
-                // Nonaktifkan sesi/set lain dalam transaksi yang sama (saudara template_set_key tetap aktif).
-                Reference::where('user_id', $uid)->where('active', true)
-                    ->whereNotIn('id', [$front->id, $back->id])
-                    ->when($templateSetKey !== null, function ($q) use ($templateSetKey) {
-                        $q->where(function ($q2) use ($templateSetKey) {
-                            $q2->where('template_set_key', '!=', $templateSetKey)
-                               ->orWhereNull('template_set_key');
-                        });
-                    })
-                    ->update(['active' => false]);
                 $ids = [(int) $front->id, (int) $back->id];
                 $frontId = (int) $front->id; $backId = (int) $back->id;
             });
@@ -612,11 +549,15 @@ class ReferenceController extends Controller
                 } catch (\Exception $e) {}
             }
         } catch (\Exception $e) {}
+        $effectiveSetKey = ($templateSetKey !== null && $templateSetKey !== '') ? $templateSetKey : $sessionKey;
         $activeIds = $ids;
-        if ($templateSetKey !== null) {
-            try {
-                $activeIds = Reference::where('user_id', $uid)->forSet($templateSetKey)->pluck('id')->all();
-            } catch (\Exception $e) {}
+        try {
+            $activated = ActiveReferenceService::activateSetForUser($uid, $effectiveSetKey, $frontId);
+            if (!empty($activated)) {
+                $activeIds = $activated;
+            }
+        } catch (\Exception $e) {
+            ActiveReferenceService::forgetUserCache($uid);
         }
         Log::info('[REF] storeBatch ok', ['user_id' => $uid, 'session_key' => $sessionKey, 'template_set_key' => $templateSetKey, 'sheet_no' => $sheetNo, 'sheet_count' => $sheetCount, 'ids' => $ids]);
         return response()->json([
@@ -732,7 +673,7 @@ class ReferenceController extends Controller
      */
     public function image(Request $request, $id)
     {
-        $ref = Reference::where('user_id', $request->user()->id)->find($id);
+        $ref = Reference::find($id);
 
         if (!$ref) {
             return response()->json([
@@ -758,19 +699,37 @@ class ReferenceController extends Controller
     }
 
     /**
-     * List references milik user — untuk Check & Dashboard & tab Choose (Jalur B).
-     * GET /api/references?q=&per_page=
-     * Search server-side di name / template_name / filename / template_id (hemat payload).
-     * Index komposit (user_id, name) membuat filter nama tetap 1 range-scan.
+     * Format 1 baris Reference untuk response JSON Choose/Detail/Check
+     * dengan flag `active` per-user dan metadata pembuat.
+     */
+    private function formatReferenceItem(Reference $ref, ?string $activeSetKey): array
+    {
+        $arr = $ref->toArray();
+        $arr['active'] = ActiveReferenceService::isRowActiveForUser($ref, $activeSetKey);
+        $arr['ocr_result'] = $ref->ocrResult ? $ref->ocrResult->toArray() : null;
+        $arr['image_url'] = '/api/references/' . $ref->id . '/image';
+        $arr['created_by_name'] = $ref->user ? $ref->user->name : null;
+        $arr['created_by_nik'] = $ref->user ? $ref->user->nik : null;
+        return $arr;
+    }
+
+    /**
+     * List references di katalog global (lintas user) — status `active` per-user.
+     * Opsional: ?scope=mine untuk filter buatan sendiri.
+     * GET /api/references?q=&per_page=&scope=all|mine
      */
     public function index(Request $request)
     {
+        $uid = (int) $request->user()->id;
         $perPage = (int) $request->query('per_page', 10);
         $perPage = max(1, min(50, $perPage));
         $q = trim((string) $request->query('q', ''));
+        $scope = strtolower(trim((string) $request->query('scope', 'all')));
 
-        $query = Reference::with('ocrResult')
-            ->where('user_id', $request->user()->id);
+        $query = Reference::with(['ocrResult', 'user:id,name,nik']);
+        if ($scope === 'mine') {
+            $query->where('user_id', $uid);
+        }
 
         if ($q !== '') {
             $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $q) . '%';
@@ -796,8 +755,7 @@ class ReferenceController extends Controller
 
         if (!empty($setKeys) || !empty($sessionKeys)) {
             $presentIds = $pageItems->pluck('id')->all();
-            $extras = Reference::with('ocrResult')
-                ->where('user_id', $request->user()->id)
+            $extrasQuery = Reference::with(['ocrResult', 'user:id,name,nik'])
                 ->whereNotIn('id', $presentIds)
                 ->where(function ($w) use ($setKeys, $sessionKeys) {
                     if (!empty($setKeys)) {
@@ -813,20 +771,22 @@ class ReferenceController extends Controller
                     }
                 })
                 ->orderBy('sheet_no')
-                ->orderBy('id')
-                ->get();
+                ->orderBy('id');
+            if ($scope === 'mine') {
+                $extrasQuery->where('user_id', $uid);
+            }
+            $extras = $extrasQuery->get();
             if ($extras->isNotEmpty()) {
                 $pageItems = $pageItems->concat($extras)->unique('id')->values();
             }
         }
 
-        Log::info('[REF] index', ['user_id' => $request->user()->id, 'count' => $pageItems->count()]);
+        $activeSetKey = ActiveReferenceService::getActiveSetKey($uid, true);
 
-        $data = $pageItems->map(function ($ref) {
-            return array_merge($ref->toArray(), [
-                'ocr_result' => $ref->ocrResult ? $ref->ocrResult->toArray() : null,
-                'image_url'  => '/api/references/' . $ref->id . '/image',
-            ]);
+        Log::info('[REF] index', ['user_id' => $uid, 'scope' => $scope, 'count' => $pageItems->count()]);
+
+        $data = $pageItems->map(function ($ref) use ($activeSetKey) {
+            return $this->formatReferenceItem($ref, $activeSetKey);
         })->all();
 
         return response()->json([
@@ -847,9 +807,8 @@ class ReferenceController extends Controller
      */
     public function show(Request $request, $id)
     {
-        $ref = Reference::with('ocrResult')
-            ->where('user_id', $request->user()->id)
-            ->find($id);
+        $uid = (int) $request->user()->id;
+        $ref = Reference::with(['ocrResult', 'user:id,name,nik'])->find($id);
 
         if (!$ref) {
             return response()->json([
@@ -858,25 +817,21 @@ class ReferenceController extends Controller
             ], 404);
         }
 
-        Log::info('[REF] show', ['user_id' => $request->user()->id, 'reference_id' => $ref->id]);
+        $activeSetKey = ActiveReferenceService::getActiveSetKey($uid, true);
 
-        $payload = array_merge($ref->toArray(), [
-            'ocr_result' => $ref->ocrResult ? $ref->ocrResult->toArray() : null,
-            'image_url'  => '/api/references/' . $ref->id . '/image',
-        ]);
+        Log::info('[REF] show', ['user_id' => $uid, 'reference_id' => $ref->id]);
+
+        $payload = $this->formatReferenceItem($ref, $activeSetKey);
         try {
             $sk = trim((string) ($ref->session_key ?? ''));
             if ($sk !== '') {
-                $siblings = Reference::with('ocrResult')
-                    ->where('user_id', $request->user()->id)
+                $siblings = Reference::with(['ocrResult', 'user:id,name,nik'])
+                    ->where('user_id', $ref->user_id)
                     ->where('session_key', $sk)
                     ->where('id', '!=', $ref->id)
                     ->get();
-                $payload['pair'] = $siblings->map(function ($s) {
-                    return array_merge($s->toArray(), [
-                        'ocr_result' => $s->ocrResult ? $s->ocrResult->toArray() : null,
-                        'image_url'  => '/api/references/' . $s->id . '/image',
-                    ]);
+                $payload['pair'] = $siblings->map(function ($s) use ($activeSetKey) {
+                    return $this->formatReferenceItem($s, $activeSetKey);
                 })->all();
                 $payload['session_key'] = $sk;
             } else {
@@ -893,19 +848,19 @@ class ReferenceController extends Controller
     }
 
     /**
-     * Rename 1 reference milik user (dipakai popup refname untuk koreksi nama).
-     * PATCH /api/references/{reference} {name}
-     * - Validasi 3..80 selaras FastAPI. 1 UPDATE lokal (indexed PK, tanpa N+1).
-     * - Sinkron best-effort ke library FastAPI bila baris menautkan fastapi_ref_id
-     *   (gagal remote tidak menggagalkan rename lokal).
+     * Ubah nama Reference (diizinkan untuk Admin maupun Operator QC).
+     * PATCH /api/references/{reference} {name, apply_to_set?}
+     * - Validasi 3..80 selaras FastAPI.
+     * - Sinkron best-effort ke library FastAPI bila baris menautkan fastapi_ref_id.
      */
     public function update(Request $request, $id)
     {
         $validated = $request->validate([
-            'name' => 'required|string|min:3|max:80',
+            'name'         => 'required|string|min:3|max:80',
+            'apply_to_set' => 'nullable|boolean',
         ]);
 
-        $ref = Reference::where('user_id', $request->user()->id)->find($id);
+        $ref = Reference::find($id);
         if (!$ref) {
             return response()->json([
                 'success' => false,
@@ -914,16 +869,43 @@ class ReferenceController extends Controller
         }
 
         $clean = mb_substr(trim((string) $validated['name']), 0, 80);
-        $ref->update(['name' => $clean]);
-        try { Cache::forget("ref:latest:{$request->user()->id}"); } catch (\Exception $e) {}
+        if (mb_strlen($clean) < 3) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Nama minimal 3 karakter.',
+            ], 422);
+        }
+
+        $applyToSet = $request->boolean('apply_to_set', false);
+        $setKey = $ref->effectiveSetKey();
+        $fastapiIds = [];
+
+        if ($applyToSet && $setKey !== '') {
+            $setRows = Reference::forSet($setKey)->get(['id', 'fastapi_ref_id']);
+            Reference::forSet($setKey)->update(['name' => $clean]);
+            $fastapiIds = $setRows->pluck('fastapi_ref_id')->filter()->unique()->values()->all();
+        } else {
+            $ref->update(['name' => $clean]);
+            if (!empty($ref->fastapi_ref_id)) {
+                $fastapiIds = [(string) $ref->fastapi_ref_id];
+            }
+        }
+
+        ActiveReferenceService::forgetAllUsersCache();
 
         // Sinkron nama ke library global bila tertaut (best effort, timeout pendek di client).
         $librarySynced = null;
-        if (!empty($ref->fastapi_ref_id)) {
+        if (!empty($fastapiIds)) {
             try {
                 $library = new FastApiReferenceLibrary();
-                $remote = $library->renameReference((string) $ref->fastapi_ref_id, $clean);
-                $librarySynced = $remote !== null && ($remote['http_code'] ?? 0) >= 200 && ($remote['http_code'] ?? 0) < 300;
+                $anySynced = false;
+                foreach ($fastapiIds as $fid) {
+                    $remote = $library->renameReference((string) $fid, $clean);
+                    if ($remote !== null && ($remote['http_code'] ?? 0) >= 200 && ($remote['http_code'] ?? 0) < 300) {
+                        $anySynced = true;
+                    }
+                }
+                $librarySynced = $anySynced;
                 if ($librarySynced) {
                     $this->bumpLibraryVersion();
                 }
@@ -932,7 +914,12 @@ class ReferenceController extends Controller
             }
         }
 
-        Log::info('[REF] rename ok', ['user_id' => $request->user()->id, 'reference_id' => $ref->id, 'name' => $clean]);
+        Log::info('[REF] rename ok', [
+            'user_id'      => $request->user()->id,
+            'reference_id' => $ref->id,
+            'apply_to_set' => $applyToSet,
+            'name'         => $clean,
+        ]);
 
         return response()->json([
             'success' => true,
@@ -951,20 +938,23 @@ class ReferenceController extends Controller
         if ($sk === '' || !preg_match('/^[A-Za-z0-9\-_]+$/', $sk)) {
             return response()->json(['success' => false, 'message' => 'Session tidak valid'], 422);
         }
-        $rows = Reference::with('ocrResult')
-            ->where('user_id', $request->user()->id)
+        $uid = (int) $request->user()->id;
+        $rows = Reference::with(['ocrResult', 'user:id,name,nik'])
             ->forSet($sk)
             ->orderBy('sheet_no')
             ->orderBy('id')
             ->get();
+        if ($rows->isEmpty() && preg_match('/^single-(\d+)$/', $sk, $m)) {
+            $rows = Reference::with(['ocrResult', 'user:id,name,nik'])
+                ->where('id', (int) $m[1])
+                ->get();
+        }
         if ($rows->isEmpty()) {
             return response()->json(['success' => false, 'message' => 'Reference tidak ditemukan'], 404);
         }
-        $items = $rows->map(function ($r) {
-            return array_merge($r->toArray(), [
-                'ocr_result' => $r->ocrResult ? $r->ocrResult->toArray() : null,
-                'image_url'  => '/api/references/' . $r->id . '/image',
-            ]);
+        $activeSetKey = ActiveReferenceService::getActiveSetKey($uid, true);
+        $items = $rows->map(function ($r) use ($activeSetKey) {
+            return $this->formatReferenceItem($r, $activeSetKey);
         })->all();
         // Depan dulu: front, single, back — agar Check konsisten (diurutkan per sheet_no).
         usort($items, function ($a, $b) {
@@ -976,7 +966,7 @@ class ReferenceController extends Controller
             $order = ['front' => 0, 'single' => 1, 'back' => 2];
             return ($order[$a['side'] ?? 'single'] ?? 1) <=> ($order[$b['side'] ?? 'single'] ?? 1);
         });
-        $sheets = $this->buildSheetsPayload($rows);
+        $sheets = $this->buildSheetsPayload($rows, $activeSetKey);
         $first = $rows->first();
         $sheetCount = max(
             (int) ($first->sheet_count ?? 1),
@@ -998,7 +988,7 @@ class ReferenceController extends Controller
     }
 
     /**
-     * Aktifkan 1 sesi/set acuan milik user; baris lain dinonaktifkan atomik.
+     * Aktifkan 1 sesi/set acuan khusus untuk user yang login di user_active_references.
      * POST /api/references/activate  {ids: [int]} | {session_key: string} | {template_set_key: string}
      */
     public function activate(Request $request)
@@ -1010,7 +1000,7 @@ class ReferenceController extends Controller
             'template_set_key' => 'sometimes|required|string|max:64|regex:/^[A-Za-z0-9\-_]+$/',
         ]);
 
-        $uid = $request->user()->id;
+        $uid = (int) $request->user()->id;
 
         $keyInput = !empty($validated['template_set_key'])
             ? $validated['template_set_key']
@@ -1018,8 +1008,8 @@ class ReferenceController extends Controller
 
         if (!empty($keyInput) && empty($validated['ids'])) {
             $sessionKey = substr(trim($keyInput), 0, 64);
-            $exists = Reference::where('user_id', $uid)->forSet($sessionKey)->exists();
-            if (!$exists) {
+            $matchedRows = ActiveReferenceService::findRowsForKey($sessionKey, ['id']);
+            if ($matchedRows->isEmpty()) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Reference tidak ditemukan',
@@ -1043,7 +1033,7 @@ class ReferenceController extends Controller
 
         $ids = array_values(array_unique(array_map('intval', $validated['ids'])));
 
-        $rows = Reference::where('user_id', $uid)->whereIn('id', $ids)->get(['id', 'session_key', 'template_set_key', 'filename']);
+        $rows = Reference::whereIn('id', $ids)->get(['id', 'session_key', 'template_set_key', 'filename']);
         if (count($rows) !== count($ids)) {
             return response()->json([
                 'success' => false,
@@ -1059,7 +1049,7 @@ class ReferenceController extends Controller
                 try {
                     [$derived,] = $this->parseSideAndSession((string) $r->filename, (int) $r->id);
                     $sk = $derived;
-                    Reference::where('user_id', $uid)->where('id', $r->id)->update(['session_key' => $sk]);
+                    Reference::where('id', $r->id)->update(['session_key' => $sk]);
                     $r->session_key = $sk;
                 } catch (\Exception $e) {
                     $sk = 'single-' . $r->id;
@@ -1075,8 +1065,8 @@ class ReferenceController extends Controller
         }
         $sessionKey = array_keys($setKeys)[0];
 
-        // Aktifkan SELURUH set/sesi agar semua lembar + front+back selalu kompak.
-        $activeIds = $this->activateSession($uid, $sessionKey);
+        // Aktifkan SELURUH set/sesi khusus untuk user ini di user_active_references.
+        $activeIds = ActiveReferenceService::activateSetForUser($uid, $sessionKey, (int) $ids[0]);
         Log::info('[REF] activate ok', ['user_id' => $uid, 'session_key' => $sessionKey, 'active_ids' => $activeIds, 'requested_ids' => $ids]);
 
         return response()->json([
@@ -1087,42 +1077,42 @@ class ReferenceController extends Controller
     }
 
     /**
-     * Get latest reference milik user — fallback untuk /check tanpa ?ref.
-     * Urutan aktif-dulu: acuan aktif selalu menang atas baris terbaru.
+     * Get reference aktif milik user (atau auto-default ke Reference terbaru di
+     * katalog global saat user baru pertama kali login) — untuk /check tanpa ?ref.
      * GET /api/references/latest?session_key=xxx (atau template_set_key=xxx)
      */
     public function latest(Request $request)
     {
-        $uid = $request->user()->id;
+        $uid = (int) $request->user()->id;
         $sessionKey = substr(trim((string) ($request->query('template_set_key', '') ?: $request->query('session_key', ''))), 0, 64);
 
         if ($sessionKey !== '') {
-            $ref = Reference::with('ocrResult')
-                ->where('user_id', $uid)
+            $ref = Reference::with(['ocrResult', 'user:id,name,nik'])
                 ->forSet($sessionKey)
-                ->orderByDesc('active')
                 ->orderBy('sheet_no')
+                ->orderByRaw("CASE side WHEN 'front' THEN 0 WHEN 'single' THEN 1 ELSE 2 END")
                 ->latest()
                 ->first();
+            if (!$ref && preg_match('/^single-(\d+)$/', $sessionKey, $m)) {
+                $ref = Reference::with(['ocrResult', 'user:id,name,nik'])->find((int) $m[1]);
+            }
             if (!$ref) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Belum ada Reference',
                 ], 404);
             }
-            return $this->latestResponse($ref);
+            return $this->latestResponse($ref, $uid);
         }
 
         $cacheKey = "ref:latest:{$uid}";
-
-        $ref = Cache::remember($cacheKey, 30, function () use ($uid) {
-            return Reference::with('ocrResult')
-                ->where('user_id', $uid)
-                ->orderByDesc('active')
-                ->orderBy('sheet_no')
-                ->latest()
-                ->first();
-        });
+        $ref = Cache::get($cacheKey);
+        if (!$ref) {
+            $ref = ActiveReferenceService::resolveActiveRowForUser($uid);
+            if ($ref) {
+                try { Cache::put($cacheKey, $ref, 30); } catch (\Exception $e) {}
+            }
+        }
 
         if (!$ref) {
             return response()->json([
@@ -1133,31 +1123,26 @@ class ReferenceController extends Controller
 
         Log::info('[REF] latest', ['user_id' => $uid, 'reference_id' => $ref->id]);
 
-        return $this->latestResponse($ref);
+        return $this->latestResponse($ref, $uid);
     }
 
-    private function latestResponse(Reference $ref)
+    private function latestResponse(Reference $ref, ?int $viewerUid = null)
     {
-        $data = array_merge($ref->toArray(), [
-            'ocr_result' => $ref->ocrResult ? $ref->ocrResult->toArray() : null,
-            'image_url'  => '/api/references/' . $ref->id . '/image',
-        ]);
-        // Sertakan pasangan 1 sesi/lembar (pair) + seluruh lembar dalam set (sheets).
+        $activeSetKey = $viewerUid ? ActiveReferenceService::getActiveSetKey($viewerUid, false) : null;
+        $data = $this->formatReferenceItem($ref, $activeSetKey);
+        // Sertakan pasangan 1 sesi/lembar (pair) + seluruh lembar dalam set (sheets) milik pembuat set.
         try {
             $sk = trim((string) ($ref->session_key ?? ''));
             $refSheetNo = (int) ($ref->sheet_no ?? 1);
             if ($sk !== '') {
-                $siblings = Reference::with('ocrResult')
+                $siblings = Reference::with(['ocrResult', 'user:id,name,nik'])
                     ->where('user_id', $ref->user_id)
                     ->where('session_key', $sk)
                     ->where('sheet_no', $refSheetNo)
                     ->where('id', '!=', $ref->id)
                     ->get();
-                $pair = $siblings->map(function ($s) {
-                    return array_merge($s->toArray(), [
-                        'ocr_result' => $s->ocrResult ? $s->ocrResult->toArray() : null,
-                        'image_url'  => '/api/references/' . $s->id . '/image',
-                    ]);
+                $pair = $siblings->map(function ($s) use ($activeSetKey) {
+                    return $this->formatReferenceItem($s, $activeSetKey);
                 })->all();
                 $data['pair'] = $pair;
                 $data['session_key'] = $sk;
@@ -1167,13 +1152,13 @@ class ReferenceController extends Controller
 
             $setKey = $ref->effectiveSetKey();
             if ($setKey !== '') {
-                $allSetRows = Reference::with('ocrResult')
+                $allSetRows = Reference::with(['ocrResult', 'user:id,name,nik'])
                     ->where('user_id', $ref->user_id)
                     ->forSet($setKey)
                     ->orderBy('sheet_no')
                     ->orderBy('id')
                     ->get();
-                $sheets = $this->buildSheetsPayload($allSetRows);
+                $sheets = $this->buildSheetsPayload($allSetRows, $activeSetKey);
                 $data['sheets'] = $sheets;
                 $data['sheet_count'] = max((int) ($ref->sheet_count ?? 1), count($sheets));
                 $data['template_set_key'] = $ref->template_set_key;
@@ -1194,15 +1179,19 @@ class ReferenceController extends Controller
     /**
      * Kelompokkan baris Reference menjadi array lembar terstruktur per sheet_no (1..N).
      */
-    private function buildSheetsPayload($rows): array
+    private function buildSheetsPayload($rows, ?string $activeSetKey = null): array
     {
         $grouped = [];
         foreach ($rows as $r) {
             $sNo = max(1, (int) ($r->sheet_no ?? 1));
-            $item = array_merge($r->toArray(), [
-                'ocr_result' => $r->ocrResult ? $r->ocrResult->toArray() : null,
-                'image_url'  => '/api/references/' . $r->id . '/image',
-            ]);
+            $item = $activeSetKey !== null
+                ? $this->formatReferenceItem($r, $activeSetKey)
+                : array_merge($r->toArray(), [
+                    'ocr_result'      => $r->ocrResult ? $r->ocrResult->toArray() : null,
+                    'image_url'       => '/api/references/' . $r->id . '/image',
+                    'created_by_name' => $r->user ? $r->user->name : null,
+                    'created_by_nik'  => $r->user ? $r->user->nik : null,
+                ]);
             $grouped[$sNo][] = $item;
         }
         ksort($grouped);
@@ -1297,14 +1286,18 @@ class ReferenceController extends Controller
             $items = $result['items'] ?? [];
             $refIds = collect($items)->pluck('ref_id')->filter()->values()->all();
             if (!empty($refIds)) {
-                $activeMap = Reference::where('user_id', $request->user()->id)
-                    ->whereIn('fastapi_ref_id', $refIds)
-                    ->where('active', true)
-                    ->pluck('session_key', 'fastapi_ref_id')
-                    ->all();
+                $activeSetKey = ActiveReferenceService::getActiveSetKey((int) $request->user()->id, true);
+                $activeFastApiMap = [];
+                if ($activeSetKey !== null) {
+                    $activeFastApiMap = ActiveReferenceService::findRowsForKey($activeSetKey, ['id', 'fastapi_ref_id'])
+                        ->pluck('fastapi_ref_id')
+                        ->filter()
+                        ->flip()
+                        ->all();
+                }
                 foreach ($items as &$it) {
                     $rid = $it['ref_id'] ?? '';
-                    $it['active'] = isset($activeMap[$rid]);
+                    $it['active'] = isset($activeFastApiMap[$rid]);
                 }
                 unset($it);
                 $result['items'] = $items;
@@ -1396,9 +1389,8 @@ class ReferenceController extends Controller
         $uid = $request->user()->id;
         $fastapiRefId = $validated['fastapi_ref_id'];
 
-        // Dedup: sudah pernah diimport user ini → langsung pakai yang ada
+        // Dedup global: jika sudah pernah diimport ke katalog bersama, langsung pakai
         $existing = Reference::with('ocrResult')
-            ->where('user_id', $uid)
             ->where('fastapi_ref_id', $fastapiRefId)
             ->first();
         if ($existing) {
@@ -1545,7 +1537,7 @@ class ReferenceController extends Controller
             throw $e;
         }
 
-        try { Cache::forget("ref:latest:{$uid}"); } catch (\Exception $e) {}
+        ActiveReferenceService::forgetUserCache($uid);
 
         Log::info('[REF-LIB] import ok', ['user_id' => $uid, 'reference_id' => $reference->id, 'fastapi_ref_id' => $fastapiRefId]);
         $this->bumpLibraryVersion(); // item baru harus langsung muncul di daftar
@@ -1576,21 +1568,34 @@ class ReferenceController extends Controller
      *   riwayat Check ter-detach (reference_id=NULL) dan tetap bisa dibuka.
      * File storage dihapus best-effort setelah commit.
      */
+    /**
+     * Kumpulkan seluruh kandidat kunci set/sesi (template_set_key, session_key, single-{id})
+     * dari sekumpulan baris Reference untuk cek acuan aktif / cleanup saat hapus.
+     *
+     * @param  iterable<\App\Models\Reference>  $rows
+     * @return string[]
+     */
+    private function collectCandidateKeys(iterable $rows): array
+    {
+        $keys = [];
+        foreach ($rows as $row) {
+            foreach ([$row->template_set_key ?? null, $row->session_key ?? null, 'single-' . $row->id] as $val) {
+                $clean = substr(trim((string) $val), 0, 64);
+                if ($clean !== '') {
+                    $keys[$clean] = true;
+                }
+            }
+        }
+        return array_keys($keys);
+    }
+
+    /**
+     * Hapus 1 baris reference (Admin maupun Operator QC berhak menghapus).
+     * DELETE /api/references/{reference}
+     */
     public function destroy(Request $request, $id)
     {
-        if (!$request->user()->isAdmin()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Akses ditolak. Hanya Admin / Supervisor QC yang memiliki izin untuk menghapus Reference.',
-                'error'   => 'forbidden_role',
-            ], 403);
-        }
-
-        $refQuery = Reference::query();
-        if (!$request->user()->isAdmin()) {
-            $refQuery->where('user_id', $request->user()->id);
-        }
-        $ref = $refQuery->find($id);
+        $ref = Reference::find($id);
         if (!$ref) {
             return response()->json([
                 'success' => false,
@@ -1598,20 +1603,22 @@ class ReferenceController extends Controller
             ], 404);
         }
         $uid = (int) $request->user()->id;
+        $candidateKeys = $this->collectCandidateKeys([$ref]);
+        $deletedIds = [(int) $ref->id];
 
-        if ($ref->active) {
-            $hasOther = Reference::where('user_id', $uid)->where('id', '!=', $ref->id)->exists();
+        if (ActiveReferenceService::matchesUserActive($uid, $candidateKeys, $deletedIds)) {
+            $hasOther = Reference::where('id', '!=', $ref->id)->exists();
             if ($hasOther) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'Ini acuan aktif. Aktifkan sesi lain dulu via Gunakan, baru hapus ini.',
+                    'message' => 'Ini acuan aktif Anda. Aktifkan sesi lain dulu via Gunakan, baru hapus ini.',
                     'error'   => 'active_guarded',
                 ], 409);
             }
         }
 
         $force = ((string) $request->query('force', $request->input('force', ''))) === '1';
-        $usage = $this->referenceUsage($uid, $ref->id);
+        $usage = $this->referenceUsage($ref->id);
         if ($usage['recent'] !== null && !$force) {
             return response()->json([
                 'success' => false,
@@ -1630,7 +1637,7 @@ class ReferenceController extends Controller
         $detachedSessions = (int) $usage['history_count'];
         $detachedCaptures = 0;
         try {
-            $detachedCaptures = (int) DB::table('check_captures')->where('user_id', $uid)->where('reference_id', $refId)->count();
+            $detachedCaptures = (int) DB::table('check_captures')->where('reference_id', $refId)->count();
         } catch (\Exception $e) {}
 
         DB::transaction(function () use ($ref) {
@@ -1649,10 +1656,9 @@ class ReferenceController extends Controller
                 Log::warning('[REF] hapus file gagal (best effort)', ['path' => $imagePath, 'error' => $e->getMessage()]);
             }
         }
-        try { Cache::forget("ref:latest:{$request->user()->id}"); } catch (\Exception $e) {}
 
-        Log::info('[REF] delete ok', ['user_id' => $request->user()->id, 'reference_id' => $refId, 'detached_sessions' => $detachedSessions, 'detached_captures' => $detachedCaptures]);
-        $this->promoteLatestActive((int) $request->user()->id);
+        Log::info('[REF] delete ok', ['user_id' => $uid, 'reference_id' => $refId, 'detached_sessions' => $detachedSessions, 'detached_captures' => $detachedCaptures]);
+        ActiveReferenceService::cleanupDeletedSet($candidateKeys, $deletedIds);
 
         $msg = 'Reference berhasil dihapus.';
         if ($detachedSessions > 0) {
@@ -1666,32 +1672,17 @@ class ReferenceController extends Controller
     }
 
     /**
-     * Hapus 1 sesi penuh (front+back) secara atomik.
+     * Hapus 1 sesi/set penuh secara atomik (Admin maupun Operator QC berhak menghapus).
      * DELETE /api/references/session/{session_key}[?force=1]
-     * Aturan sama dengan destroy() per baris: sesi aktif ditolak kecuali data terakhir;
-     * pemakaian <10 menit butuh ?force=1. Semua baris sesi dihapus 1 transaksi
-     * (tidak ada state yatim front-terhapus-back-gagal).
      */
     public function destroySession(Request $request, $sessionKey)
     {
-        if (!$request->user()->isAdmin()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Akses ditolak. Hanya Admin / Supervisor QC yang memiliki izin untuk menghapus Reference.',
-                'error'   => 'forbidden_role',
-            ], 403);
-        }
-
         $sk = substr(trim((string) $sessionKey), 0, 64);
         if ($sk === '' || !preg_match('/^[A-Za-z0-9\-_]+$/', $sk)) {
             return response()->json(['success' => false, 'message' => 'Session tidak valid'], 422);
         }
         $uid = (int) $request->user()->id;
-        $rowsQuery = Reference::forSet($sk);
-        if (!$request->user()->isAdmin()) {
-            $rowsQuery->where('user_id', $uid);
-        }
-        $rows = $rowsQuery->get();
+        $rows = ActiveReferenceService::findRowsForKey($sk);
         if ($rows->isEmpty()) {
             return response()->json([
                 'success' => false,
@@ -1699,24 +1690,25 @@ class ReferenceController extends Controller
             ], 404);
         }
 
-        $hasActive = $rows->contains(function ($r) { return (bool) $r->active; });
-        if ($hasActive) {
-            $hasOther = Reference::where('user_id', $uid)->whereNotIn('id', $rows->pluck('id')->all())->exists();
+        $ids = array_values(array_map('intval', $rows->pluck('id')->all()));
+        $candidateKeys = $this->collectCandidateKeys($rows);
+
+        if (ActiveReferenceService::matchesUserActive($uid, $candidateKeys, $ids)) {
+            $hasOther = Reference::whereNotIn('id', $ids)->exists();
             if ($hasOther) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'Ini acuan aktif. Aktifkan sesi lain dulu via Gunakan, baru hapus sesi ini.',
+                    'message' => 'Ini acuan aktif Anda. Aktifkan sesi lain dulu via Gunakan, baru hapus sesi ini.',
                     'error'   => 'active_guarded',
                 ], 409);
             }
         }
 
         $force = ((string) $request->query('force', $request->input('force', ''))) === '1';
-        $ids = $rows->pluck('id')->all();
         $recent = null;
         $historyCount = 0;
         foreach ($ids as $rid) {
-            $u = $this->referenceUsage($uid, (int) $rid);
+            $u = $this->referenceUsage((int) $rid);
             $historyCount += (int) $u['history_count'];
             if ($u['recent'] !== null && ($recent === null || $u['recent']['seconds_ago'] < $recent['seconds_ago'])) {
                 $recent = $u['recent'];
@@ -1733,7 +1725,7 @@ class ReferenceController extends Controller
 
         $capturesCount = 0;
         try {
-            $capturesCount = (int) DB::table('check_captures')->where('user_id', $uid)->whereIn('reference_id', $ids)->count();
+            $capturesCount = (int) DB::table('check_captures')->whereIn('reference_id', $ids)->count();
         } catch (\Exception $e) {}
 
         $paths = $rows->pluck('image_path')->filter()->all();
@@ -1748,10 +1740,9 @@ class ReferenceController extends Controller
         foreach ($paths as $p) {
             try { Storage::disk('local')->delete($p); } catch (\Exception $e) {}
         }
-        try { Cache::forget("ref:latest:{$uid}"); } catch (\Exception $e) {}
 
         Log::info('[REF] delete session ok', ['user_id' => $uid, 'session_key' => $sk, 'deleted_ids' => $ids, 'detached_sessions' => $historyCount, 'detached_captures' => $capturesCount]);
-        $this->promoteLatestActive($uid);
+        ActiveReferenceService::cleanupDeletedSet($candidateKeys, $ids);
 
         $msg = 'Sesi reference berhasil dihapus (' . count($ids) . ' file).';
         if ($historyCount > 0) {
@@ -1774,14 +1765,6 @@ class ReferenceController extends Controller
      */
     public function destroyLibrary(Request $request, $refId)
     {
-        if (!$request->user()->isAdmin()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Akses ditolak. Hanya Admin / Supervisor QC yang memiliki izin untuk menghapus Reference.',
-                'error'   => 'forbidden_role',
-            ], 403);
-        }
-
         if (!preg_match('/^ref-[A-Za-z0-9\-_]+$/', (string) $refId)) {
             return response()->json([
                 'success' => false,
@@ -1789,30 +1772,19 @@ class ReferenceController extends Controller
             ], 422);
         }
 
-        $uid = $request->user()->id;
-        $localsQuery = Reference::where('fastapi_ref_id', $refId);
-        if (!$request->user()->isAdmin()) {
-            $localsQuery->where('user_id', $uid);
-        }
-        $locals = $localsQuery->get();
-        if ($locals->isEmpty() && !$request->user()->isAdmin()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Tidak bisa dihapus — item Reference tidak ditemukan.',
-                'error'   => 'not_found',
-            ], 404);
-        }
+        $uid = (int) $request->user()->id;
+        $locals = Reference::where('fastapi_ref_id', $refId)->get();
+        $localIds = array_values(array_map('intval', $locals->pluck('id')->all()));
+        $candidateKeys = $this->collectCandidateKeys($locals);
 
-        foreach ($locals as $ref) {
-            if ((bool) $ref->active) {
-                $hasOther = Reference::where('user_id', $uid)->where('id', '!=', $ref->id)->exists();
-                if ($hasOther) {
-                    return response()->json([
-                        'success' => false,
-                        'message' => 'Ini acuan aktif. Aktifkan sesi lain dulu via Gunakan, baru hapus ini.',
-                        'error'   => 'active_guarded',
-                    ], 409);
-                }
+        if ($locals->isNotEmpty() && ActiveReferenceService::matchesUserActive($uid, $candidateKeys, $localIds)) {
+            $hasOther = Reference::whereNotIn('id', $localIds)->exists();
+            if ($hasOther) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Ini acuan aktif Anda. Aktifkan sesi lain dulu via Gunakan, baru hapus ini.',
+                    'error'   => 'active_guarded',
+                ], 409);
             }
         }
 
@@ -1820,7 +1792,7 @@ class ReferenceController extends Controller
         $recent = null;
         $historyCount = 0;
         foreach ($locals as $ref) {
-            $u = $this->referenceUsage((int) $uid, (int) $ref->id);
+            $u = $this->referenceUsage((int) $ref->id);
             $historyCount += (int) $u['history_count'];
             if ($u['recent'] !== null && ($recent === null || $u['recent']['seconds_ago'] < $recent['seconds_ago'])) {
                 $recent = $u['recent'];
@@ -1897,7 +1869,7 @@ class ReferenceController extends Controller
         $detachedSessions = (int) $historyCount;
         $detachedCaptures = 0;
         try {
-            $detachedCaptures = (int) DB::table('check_captures')->where('user_id', $uid)->whereIn('reference_id', $ids)->count();
+            $detachedCaptures = (int) DB::table('check_captures')->whereIn('reference_id', $ids)->count();
         } catch (\Exception $e) {}
         DB::transaction(function () use ($locals) {
             foreach ($locals as $ref) {
@@ -1916,10 +1888,9 @@ class ReferenceController extends Controller
                 // Best effort — DB sudah konsisten.
             }
         }
-        try { Cache::forget("ref:latest:{$uid}"); } catch (\Exception $e) {}
 
         Log::info('[REF-LIB] delete ok', ['user_id' => $uid, 'fastapi_ref_id' => $refId, 'local_ids' => $ids, 'detached_sessions' => $detachedSessions, 'detached_captures' => $detachedCaptures]);
-        $this->promoteLatestActive($uid);
+        ActiveReferenceService::cleanupDeletedSet($candidateKeys, $localIds);
         $this->bumpLibraryVersion(); // daftar library harus langsung segar
 
         $msgLib = 'Capture reference berhasil dihapus.';
@@ -1948,54 +1919,20 @@ class ReferenceController extends Controller
     }
 
     /**
-     * Promosikan sesi terbaru menjadi aktif bila user masih punya baris
-     * tetapi tidak ada yang aktif (dipakai setelah delete). Jaga invarian:
-     * ada baris => tepat satu sesi acuan aktif (1-2 baris front/back).
+     * Ringkasan pemakaian reference oleh menu Check lintas seluruh user (global).
+     * - history_count: jumlah checking_sessions yang memakai reference ini.
+     * - recent: session terbaru bila dibuat <10 menit lalu (jendela Check berjalan).
      */
-    private function promoteLatestActive(int $uid): void
-    {
-        try {
-            if (!Reference::where('user_id', $uid)->exists()) return;
-            if (Reference::where('user_id', $uid)->where('active', true)->exists()) return;
-            $latest = Reference::where('user_id', $uid)->orderByDesc('id')->first(['id', 'session_key', 'filename']);
-            if (!$latest) return;
-            $sk = trim((string) ($latest->session_key ?? ''));
-            if ($sk === '') {
-                try {
-                    [$derived,] = $this->parseSideAndSession((string) ($latest->filename ?? ''), (int) $latest->id);
-                    $sk = $derived;
-                    Reference::where('user_id', $uid)->where('id', $latest->id)->update(['session_key' => $sk]);
-                } catch (\Exception $e) {
-                    $sk = 'single-' . $latest->id;
-                }
-            }
-            $this->activateSession($uid, $sk);
-            Log::info('[REF] promote active ok (session)', ['user_id' => $uid, 'session_key' => $sk]);
-        } catch (\Exception $e) {
-            Log::warning('[REF] promote active gagal (diabaikan)', ['user_id' => $uid, 'error' => $e->getMessage()]);
-        }
-    }
-
-    /**
-     * Ringkasan pemakaian reference oleh menu Check (scoped user, indexed).
-     * - history_count: jumlah checking_sessions milik user yang memakai reference ini.
-     * - recent: session terbaru bila dibuat <10 menit lalu (jendela Check berjalan),
-     *   berisi batch_code + seconds_ago. Dipakai sebagai gate ?force=1, bukan blokir permanen.
-     * Catatan: checking_sessions.status tidak pernah transisi (selalu pending),
-     * jadi jendela waktu adalah sinyal running yang paling andal.
-     */
-    private function referenceUsage(int $uid, int $referenceId): array
+    private function referenceUsage(int $referenceId): array
     {
         $historyCount = 0;
         $recent = null;
         try {
             $historyCount = (int) DB::table('checking_sessions')
-                ->where('user_id', $uid)
                 ->where('reference_id', $referenceId)
                 ->count();
             if ($historyCount > 0) {
                 $latest = DB::table('checking_sessions')
-                    ->where('user_id', $uid)
                     ->where('reference_id', $referenceId)
                     ->orderByDesc('id')
                     ->first(['batch_code', 'created_at']);

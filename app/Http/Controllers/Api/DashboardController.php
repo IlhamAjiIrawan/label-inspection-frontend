@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\CheckingSession;
 use App\Models\Reference;
+use App\Services\ActiveReferenceService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 
@@ -23,18 +24,18 @@ class DashboardController extends Controller
         // Batas "hari ini" mengikuti jam kerja pabrik (WIB), bukan UTC.
         $startOfDay = Carbon::now($tz)->startOfDay()->setTimezone(config('app.timezone'));
 
-        // 1. Acuan Aktif (Active Reference)
-        $activeRef = Reference::where('user_id', $uid)->where('active', true)->latest()->first();
-        if (!$activeRef) {
-            $activeRef = Reference::where('active', true)->latest()->first();
-        }
+        // 1. Acuan Aktif (Active Reference) per-user (auto-default ke terbaru global bila baru login)
+        $activeRef = ActiveReferenceService::resolveActiveRowForUser($uid);
 
         $activeReferenceData = null;
         if ($activeRef) {
-            $sides = Reference::where('session_key', $activeRef->session_key)
+            $setKey = ActiveReferenceService::effectiveKeyForRow($activeRef);
+            $sides = Reference::forSet($setKey)
                 ->where('user_id', $activeRef->user_id)
-                ->whereNotNull('session_key')
                 ->pluck('side')->filter()->unique()->values()->all();
+            if (empty($sides) && !empty($activeRef->side)) {
+                $sides = [$activeRef->side];
+            }
             $activeReferenceData = [
                 'id'            => $activeRef->id,
                 'name'          => $activeRef->name ?: ($activeRef->template_name ?: 'Acuan tanpa nama'),

@@ -89,6 +89,14 @@ class User extends Authenticatable
         return $this->hasMany(CheckingSession::class);
     }
 
+    /**
+     * Status Reference acuan yang sedang aktif dipilih user ini.
+     */
+    public function activeReferenceState()
+    {
+        return $this->hasOne(UserActiveReference::class);
+    }
+
     public function checkCaptures()
     {
         return $this->hasMany(CheckCapture::class);

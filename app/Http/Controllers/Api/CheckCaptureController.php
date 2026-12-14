@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\CheckCapture;
 use App\Models\CheckingSession;
 use App\Models\Reference;
+use App\Services\ActiveReferenceService;
 use App\Services\CheckStoragePath;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -42,18 +43,16 @@ class CheckCaptureController extends Controller
             'slot_numbers.*'    => 'nullable|integer|min:1|max:5',
         ]);
 
-        // Guard acuan aktif: checking wajib punya 1 sesi acuan aktif (flag active)
-        if (!Reference::where('user_id', $request->user()->id)->where('active', true)->exists()) {
+        // Guard acuan aktif per-user: checking wajib punya acuan aktif (auto-default ke katalog global bila baru login)
+        if (!ActiveReferenceService::hasActiveReference((int) $request->user()->id)) {
             return response()->json([
                 'success' => false,
-                'message' => 'Belum ada Reference acuan aktif. Aktifkan dulu lewat menu Reference → Choose Label Reference → Gunakan.',
+                'message' => 'Belum ada Reference acuan aktif. Buat atau aktifkan dulu lewat menu Reference → Choose Label Reference → Gunakan.',
             ], 422);
         }
 
-        // Scope reference must belong to auth user (IDOR guard S-05)
-        $reference = Reference::where('id', $validated['reference_id'])
-            ->where('user_id', $request->user()->id)
-            ->first();
+        // Katalog Master Reference bersifat global lintas user; CheckingSession tetap terisolasi per user_id
+        $reference = Reference::find($validated['reference_id']);
 
         if (!$reference) {
             return response()->json([
@@ -577,11 +576,11 @@ class CheckCaptureController extends Controller
             ], 404);
         }
 
-        // Guard acuan aktif: proses hanya jalan bila 1 sesi acuan aktif (flag active)
-        if (!Reference::where('user_id', $request->user()->id)->where('active', true)->exists()) {
+        // Guard acuan aktif per-user: proses hanya jalan bila acuan aktif tersedia
+        if (!ActiveReferenceService::hasActiveReference((int) $request->user()->id)) {
             return response()->json([
                 'success' => false,
-                'message' => 'Belum ada Reference acuan aktif. Aktifkan dulu lewat menu Reference → Choose Label Reference → Gunakan.',
+                'message' => 'Belum ada Reference acuan aktif. Buat atau aktifkan dulu lewat menu Reference → Choose Label Reference → Gunakan.',
             ], 422);
         }
 

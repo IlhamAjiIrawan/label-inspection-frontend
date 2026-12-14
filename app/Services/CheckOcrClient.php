@@ -326,12 +326,7 @@ class CheckOcrClient
             $sk = trim((string) ($ref->session_key ?? ''));
             $refSheetNo = (int) ($ref->sheet_no ?? 1);
             if ($sk !== '') {
-                $siblings = \App\Models\Reference::where('user_id', $session->user_id)
-                    ->where('session_key', $sk)
-                    ->where('sheet_no', $refSheetNo)
-                    ->where('id', '!=', $ref->id)
-                    ->with('ocrResult')
-                    ->get();
+                $siblings = self::fetchSheetSiblings($ref, true);
                 foreach ($siblings as $sib) {
                     $sibSide = strtolower(trim((string) ($sib->side ?? '')));
                     [$sf, $sb, $socr] = $collect($sib);
@@ -429,12 +424,7 @@ class CheckOcrClient
             if ($sk === '') {
                 return null;
             }
-            $siblings = \App\Models\Reference::where('user_id', $session->user_id)
-                ->where('session_key', $sk)
-                ->where('sheet_no', $refSheetNo)
-                ->orderBy('id')
-                ->with('ocrResult')
-                ->get();
+            $siblings = self::fetchSheetSiblings($ref, false);
             if ($siblings->count() < 2) {
                 return null;
             }
@@ -479,6 +469,27 @@ class CheckOcrClient
     }
 
     /**
+     * Ambil seluruh baris saudara 1 sesi/lembar milik pembuat Reference ($ref->user_id)
+     * agar Check lintas-user tetap menerima seluruh belahan teks/bold/simbol acuan.
+     *
+     * @param  \App\Models\Reference  $ref
+     */
+    private static function fetchSheetSiblings($ref, bool $excludeSelf = false)
+    {
+        $sk = trim((string) ($ref->session_key ?? ''));
+        $refSheetNo = (int) ($ref->sheet_no ?? 1);
+        $query = \App\Models\Reference::where('user_id', $ref->user_id)
+            ->where('session_key', $sk)
+            ->where('sheet_no', $refSheetNo)
+            ->orderBy('id')
+            ->with('ocrResult');
+        if ($excludeSelf) {
+            $query->where('id', '!=', $ref->id);
+        }
+        return $query->get();
+    }
+
+    /**
      * Helper bersama untuk menyusun map field `external_response[$extKey]` per slot {1..4}.
      *
      * @param  \App\Models\CheckingSession  $session
@@ -499,12 +510,7 @@ class CheckOcrClient
             if ($sk === '') {
                 return null;
             }
-            $siblings = \App\Models\Reference::where('user_id', $session->user_id)
-                ->where('session_key', $sk)
-                ->where('sheet_no', $refSheetNo)
-                ->orderBy('id')
-                ->with('ocrResult')
-                ->get();
+            $siblings = self::fetchSheetSiblings($ref, false);
             if ($siblings->count() < 2) {
                 return null;
             }

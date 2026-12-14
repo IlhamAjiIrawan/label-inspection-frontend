@@ -30,7 +30,7 @@
         chooseInspectorPane, chooseInspectorEmpty, chooseInspectorBody,
         chooseInspTitle, chooseInspMeta, chooseInspStatus,
         chooseInspSheetTabs, chooseInspStage, chooseInspNote,
-        chooseInspUseBtn, chooseInspDeleteBtn,
+        chooseInspUseBtn, chooseInspRenameBtn, chooseInspDeleteBtn,
         chooseLoading, chooseError, chooseEmpty,
         choosePrev, chooseNext, choosePageInfo, chooseBackBtn,
         chooseRefreshBtn, chooseRefreshIcon;
@@ -54,9 +54,11 @@
     var deleteTarget = null; // { files:[{label,name}], urls:[DELETE...] }
     var deleteBusy = false;
     // Popup nama reference label (STAGE-B: fungsional — nama dikirim via dualSaveBoth/saveToServer).
-    var refnameModal, refnameInput, refnameError,
+    var refnameModal, refnameModalTitle, refnameInput, refnameError,
         refnameCancel, refnameConfirm, refnameBackdrop;
     var pendingRefName = null; // nama dari popup, dikirim sebagai field `name` (3..80, selaras FastAPI)
+    var refnameRenameTarget = null; // null = mode simpan baru; { id, title } = mode rename dari Choose
+    var refnameRenameBusy = false;
     var REFNAME_MIN_LEN = 3, REFNAME_MAX_LEN = 80;
 
     // ===== Guide overlay =====
@@ -4844,6 +4846,8 @@
                     templateId: r.template_id || '',
                     templateName: r.template_name || '',
                     rawName: (r.name && String(r.name).trim() !== '') ? String(r.name).trim() : '',
+                    createdByName: (r.created_by_name || (r.user && r.user.name) || ''),
+                    createdByNik: (r.created_by_nik || (r.user && r.user.nik) || ''),
                     createdAt: r.created_at || r.updated_at || '',
                     singleLegacy: isLegacySingle,
                     allRows: [],
@@ -4859,6 +4863,8 @@
             if (!grp.rawName && r.name && String(r.name).trim() !== '') grp.rawName = String(r.name).trim();
             if (!grp.templateId && r.template_id) grp.templateId = r.template_id;
             if (!grp.templateName && r.template_name) grp.templateName = r.template_name;
+            if (!grp.createdByName) grp.createdByName = r.created_by_name || (r.user && r.user.name) || '';
+            if (!grp.createdByNik) grp.createdByNik = r.created_by_nik || (r.user && r.user.nik) || '';
             if (grp.singleLegacy && (sheetCount > 1 || m || sessKey)) grp.singleLegacy = false;
             grp.allRows.push(r);
 
@@ -5081,7 +5087,11 @@
             var dateStr = formatChooseDate(set.createdAt);
             var sheetLabel = set.sheetCount > 1 ? (set.sheetCount + ' Lembar') : '1 Lembar';
             var tplTag = set.templateId || '-';
-            var metaLine = sheetLabel + ' · ' + tplTag + (dateStr && dateStr !== '-' ? (' · ' + dateStr) : '');
+            var creatorTag = set.createdByName ? ('Oleh ' + set.createdByName) : '';
+            var metaParts = [sheetLabel, tplTag];
+            if (creatorTag) metaParts.push(creatorTag);
+            if (dateStr && dateStr !== '-') metaParts.push(dateStr);
+            var metaLine = metaParts.join(' · ');
 
             var btn = document.createElement('button');
             btn.type = 'button';
@@ -5193,7 +5203,12 @@
             var sheetTxt = set.sheetCount > 1 ? (set.sheetCount + ' Lembar') : '1 Lembar';
             var tplTxt = set.templateId ? (set.templateId + (set.templateName && set.templateName !== set.title ? ' (' + set.templateName + ')' : '')) : '-';
             var dtTxt = formatChooseDate(set.createdAt);
-            chooseInspMeta.textContent = sheetTxt + ' · Template: ' + tplTxt + (dtTxt && dtTxt !== '-' ? (' · ' + dtTxt) : '');
+            var inspParts = [sheetTxt, 'Template: ' + tplTxt];
+            if (set.createdByName) {
+                inspParts.push('Oleh: ' + set.createdByName + (set.createdByNik ? ' (' + set.createdByNik + ')' : ''));
+            }
+            if (dtTxt && dtTxt !== '-') inspParts.push(dtTxt);
+            chooseInspMeta.textContent = inspParts.join(' · ');
         }
         if (chooseInspStatus) {
             var badge = chooseSetStatusBadge(set) || { text: 'Siap dipakai', cls: 'bg-[#EFF6FA] text-[#0B6E99] border-[#0B6E99]/30' };
@@ -5317,6 +5332,12 @@
                     activateChooseSet(set, chooseInspUseBtn);
                 };
             }
+        }
+
+        if (chooseInspRenameBtn) {
+            chooseInspRenameBtn.onclick = function () {
+                openRenameChooseModal(set);
+            };
         }
 
         if (chooseInspDeleteBtn) {
@@ -5522,10 +5543,6 @@
 
     // ===== Delete card Choose: popup konfirmasi + hapus DB & daftar =====
     function openDeleteModal(target) {
-        if (window.App && typeof window.App.isAdmin === 'function' && !window.App.isAdmin()) {
-            alert('Hanya Admin QC yang berhak menghapus reference.');
-            return;
-        }
         deleteTarget = target || null;
         if (!deleteModal || !deleteTarget) return;
         if (deleteModalFiles) {
@@ -5564,6 +5581,9 @@
     // + diteruskan ke library FastAPI sebagai ref_library.name.
     function openRefnameModal() {
         if (!refnameModal) return;
+        refnameRenameTarget = null;
+        if (refnameModalTitle) refnameModalTitle.textContent = 'Beri Nama Reference Label';
+        if (refnameConfirm) refnameConfirm.textContent = 'Simpan Label';
         // Jangan reset bila user baru saja mengetik lalu modal dibuka ulang karena validasi gagal.
         if (pendingRefName && refnameInput && !refnameInput.value) { refnameInput.value = pendingRefName; }
         else if (!pendingRefName && refnameInput) { /* biarkan nilai terakhir bila ada */ }
@@ -5573,20 +5593,47 @@
         try { if (refnameInput) refnameInput.focus(); } catch (e) { }
     }
 
+    function openRenameChooseModal(set) {
+        if (!refnameModal || !set || !set.allRows || !set.allRows.length) return;
+        var reprId = set.allRows[0].id;
+        refnameRenameTarget = { id: reprId, key: set.key, title: set.title || '' };
+        if (refnameModalTitle) refnameModalTitle.textContent = 'Ubah Nama Reference Label';
+        if (refnameConfirm) refnameConfirm.textContent = 'Simpan Perubahan';
+        if (refnameInput) refnameInput.value = set.title || '';
+        if (refnameError) { refnameError.textContent = ''; refnameError.classList.add('hidden'); }
+        validateRefname();
+        refnameModal.classList.remove('hidden');
+        try {
+            if (refnameInput) {
+                refnameInput.focus();
+                refnameInput.select();
+            }
+        } catch (e) { }
+    }
+
     function closeRefnameModal() {
+        if (refnameRenameBusy) return;
+        var wasRename = !!refnameRenameTarget;
+        refnameRenameTarget = null;
+        if (refnameModalTitle) refnameModalTitle.textContent = 'Beri Nama Reference Label';
+        if (refnameConfirm) refnameConfirm.textContent = 'Simpan Label';
         if (refnameModal) refnameModal.classList.add('hidden');
-        try { if (dualSaveBtnEl) dualSaveBtnEl.focus(); } catch (e) { }
+        try {
+            if (wasRename && chooseInspRenameBtn) chooseInspRenameBtn.focus();
+            else if (dualSaveBtnEl) dualSaveBtnEl.focus();
+        } catch (e) { }
     }
 
     function validateRefname() {
         var v = refnameInput ? refnameInput.value.trim() : '';
         var ok = v.length >= REFNAME_MIN_LEN && v.length <= REFNAME_MAX_LEN;
-        if (refnameConfirm) refnameConfirm.disabled = !ok;
+        if (refnameConfirm) refnameConfirm.disabled = !ok || refnameRenameBusy;
         if (ok && refnameError) { refnameError.textContent = ''; refnameError.classList.add('hidden'); }
         return ok;
     }
 
     function confirmRefnameModal() {
+        if (refnameRenameBusy) return;
         var v = refnameInput ? refnameInput.value.trim() : '';
         if (v.length < REFNAME_MIN_LEN) {
             if (refnameError) { refnameError.textContent = 'Nama minimal ' + REFNAME_MIN_LEN + ' karakter.'; refnameError.classList.remove('hidden'); }
@@ -5598,6 +5645,52 @@
             try { if (refnameInput) refnameInput.focus(); } catch (e) { }
             return;
         }
+
+        if (refnameRenameTarget && refnameRenameTarget.id) {
+            var token = getChooseToken();
+            if (!token) {
+                if (refnameError) { refnameError.textContent = 'Sesi telah berakhir. Silakan login kembali.'; refnameError.classList.remove('hidden'); }
+                return;
+            }
+            refnameRenameBusy = true;
+            if (refnameConfirm) { refnameConfirm.disabled = true; refnameConfirm.textContent = 'Menyimpan...'; }
+            if (refnameCancel) refnameCancel.disabled = true;
+            if (refnameError) { refnameError.textContent = ''; refnameError.classList.add('hidden'); }
+
+            fetch('/api/references/' + encodeURIComponent(refnameRenameTarget.id), {
+                method: 'PATCH',
+                headers: {
+                    'Authorization': 'Bearer ' + token,
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json'
+                },
+                body: JSON.stringify({ name: v, apply_to_set: true })
+            }).then(function (res) {
+                if (res.status === 401) {
+                    try { sessionStorage.removeItem('label_inspection_token'); } catch (e) { }
+                    throw new Error('Sesi telah berakhir. Silakan login kembali.');
+                }
+                return res.json().catch(function () { return {}; }).then(function (d) {
+                    if (!res.ok) throw new Error((d && d.message) || ('Gagal mengubah nama (HTTP ' + res.status + ')'));
+                    return d;
+                });
+            }).then(function () {
+                refnameRenameBusy = false;
+                if (refnameCancel) refnameCancel.disabled = false;
+                closeRefnameModal();
+                fetchChooseList(true);
+            }).catch(function (err) {
+                refnameRenameBusy = false;
+                if (refnameCancel) refnameCancel.disabled = false;
+                if (refnameConfirm) { refnameConfirm.disabled = false; refnameConfirm.textContent = 'Simpan Perubahan'; }
+                if (refnameError) {
+                    refnameError.textContent = (err && err.message) || 'Gagal mengubah nama reference.';
+                    refnameError.classList.remove('hidden');
+                }
+            });
+            return;
+        }
+
         pendingRefName = v;
         // Fungsional: tutup popup lalu langsung simpan 2 sisi dengan nama ini.
         // dualSaveBoth memvalidasi ulang + menampilkan error server bila 422.
@@ -5755,6 +5848,7 @@
         chooseInspStage = document.getElementById('choose-insp-stage');
         chooseInspNote = document.getElementById('choose-insp-note');
         chooseInspUseBtn = document.getElementById('choose-insp-use-btn');
+        chooseInspRenameBtn = document.getElementById('choose-insp-rename-btn');
         chooseInspDeleteBtn = document.getElementById('choose-insp-delete-btn');
         chooseLoading = document.getElementById('choose-loading');
         chooseError = document.getElementById('choose-error');
@@ -5774,6 +5868,7 @@
         if (deleteModalConfirm) deleteModalConfirm.addEventListener('click', confirmDeleteModal);
         // Popup nama reference label (STAGE-B: fungsional, confirm -> dualSaveBoth)
         refnameModal = document.getElementById('refname-modal');
+        refnameModalTitle = document.getElementById('refname-modal-title');
         refnameInput = document.getElementById('refname-input');
         refnameError = document.getElementById('refname-error');
         refnameCancel = document.getElementById('refname-cancel');

@@ -3,12 +3,6 @@
 @section('title', 'Reference — Label Inspection')
 
 @section('content')
-<style>
-    /* Operator tidak dapat melihat tombol delete reference */
-    body:not(.is-admin) .choose-delete-btn {
-        display: none !important;
-    }
-</style>
 <nav class="sticky top-0 z-50 bg-[#F8F9FA] border-b border-[#6C757D]/20">
     <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
         <div class="flex items-center justify-between h-16">
@@ -237,13 +231,22 @@
                                     class="flex-1 sm:flex-none min-w-[200px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#0B6E99] hover:bg-[#08587B] text-white text-sm font-semibold transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed">
                                 Gunakan Reference
                             </button>
-                            <button id="choose-insp-delete-btn" type="button" title="Hapus set reference ini"
-                                    class="choose-delete-btn inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#DCE1E7] text-[#5B6673] hover:text-[#E04438] hover:border-[#E04438]/40 hover:bg-[#E04438]/5 text-xs font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed">
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
-                                </svg>
-                                <span>Hapus Set</span>
-                            </button>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <button id="choose-insp-rename-btn" type="button" title="Ubah nama set reference ini"
+                                        class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#DCE1E7] text-[#141A21] hover:text-[#0B6E99] hover:border-[#0B6E99]/40 hover:bg-[#EFF6FA] text-xs font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
+                                    </svg>
+                                    <span>Ubah Nama</span>
+                                </button>
+                                <button id="choose-insp-delete-btn" type="button" title="Hapus set reference ini"
+                                        class="choose-delete-btn inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#DCE1E7] text-[#5B6673] hover:text-[#E04438] hover:border-[#E04438]/40 hover:bg-[#E04438]/5 text-xs font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                                    </svg>
+                                    <span>Hapus Set</span>
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </section>

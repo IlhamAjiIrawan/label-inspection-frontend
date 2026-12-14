@@ -138,6 +138,10 @@ class CheckOcrClient
         if (!empty($referenceBoldLines)) {
             $payload['reference_bold_lines'] = $referenceBoldLines;
         }
+        $referenceIconSummaries = self::buildReferenceIconSummariesMap($session, $captures->count());
+        if (!empty($referenceIconSummaries)) {
+            $payload['reference_icon_summaries'] = $referenceIconSummaries;
+        }
 
         Log::info('[CHECK] OCR request POST', [
             'batch_code' => $session->batch_code,
@@ -475,15 +479,12 @@ class CheckOcrClient
     }
 
     /**
-     * Bangun map bold_lines acuan per slot {1: [...], ..., 4: [...]} untuk komparasi bold (Mode warn/fail).
-     *
-     * Mengambil `external_response.bold_lines` dari `reference_ocr_results` milik 4 belahan acuan.
-     * Return null jika acuan lama belum punya data `bold_lines` (backward-compatible).
+     * Helper bersama untuk menyusun map field `external_response[$extKey]` per slot {1..4}.
      *
      * @param  \App\Models\CheckingSession  $session
      * @return array<int,array>|null
      */
-    public static function buildReferenceBoldLinesMap($session, int $slotCount): ?array
+    private static function buildReferenceExtMap($session, int $slotCount, string $extKey): ?array
     {
         try {
             if ($slotCount !== 4) {
@@ -515,22 +516,46 @@ class CheckOcrClient
                     continue;
                 }
                 $ext = $sib->ocrResult->external_response;
-                $bl = (is_array($ext) && isset($ext['bold_lines']) && is_array($ext['bold_lines']))
-                    ? $ext['bold_lines']
-                    : [];
+                $val = (is_array($ext) && isset($ext[$extKey]) && is_array($ext[$extKey]))
+                    ? $ext[$extKey]
+                    : null;
                 $slotIdx = ($cls['side'] === 'front' ? 0 : 2) + (int) $cls['idx'];
-                $map[$slotIdx] = $bl;
-                if (!empty($bl)) {
-                    $hasAny = true;
+                if ($val !== null) {
+                    $map[$slotIdx] = $val;
+                    if (!empty($val)) {
+                        $hasAny = true;
+                    }
                 }
             }
             return $hasAny ? $map : null;
         } catch (\Exception $e) {
-            Log::warning('[CHECK] buildReferenceBoldLinesMap gagal (diabaikan)', [
+            Log::warning("[CHECK] buildReferenceExtMap({$extKey}) gagal (diabaikan)", [
                 'session_id' => $session->id ?? null,
                 'error' => $e->getMessage(),
             ]);
             return null;
         }
+    }
+
+    /**
+     * Bangun map bold_lines acuan per slot {1: [...], ..., 4: [...]} untuk komparasi bold (Mode warn/fail).
+     *
+     * @param  \App\Models\CheckingSession  $session
+     * @return array<int,array>|null
+     */
+    public static function buildReferenceBoldLinesMap($session, int $slotCount): ?array
+    {
+        return self::buildReferenceExtMap($session, $slotCount, 'bold_lines');
+    }
+
+    /**
+     * Bangun map icon_summary acuan per slot {1: {...}, ..., 4: {...}} untuk komparasi simbol (Fase 3).
+     *
+     * @param  \App\Models\CheckingSession  $session
+     * @return array<int,array>|null
+     */
+    public static function buildReferenceIconSummariesMap($session, int $slotCount): ?array
+    {
+        return self::buildReferenceExtMap($session, $slotCount, 'icon_summary');
     }
 }

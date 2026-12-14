@@ -193,6 +193,7 @@ class OcrCallbackController extends Controller
             'lines'                   => 'nullable|array',
             'lines.*'                 => 'nullable|string',
             'bold_lines'              => 'nullable|array',
+            'icon_summary'            => 'nullable|array',
             'status'                  => 'required|string|in:success,failed,error,processing',
             'engine'                  => 'nullable|string|max:50',
             'language'                => 'nullable|string|max:20',
@@ -390,6 +391,7 @@ class OcrCallbackController extends Controller
             'lines'               => 'nullable|array',
             'lines.*'             => 'nullable|string',
             'bold_lines'          => 'nullable|array',
+            'icon_summary'        => 'nullable|array',
             'status'              => 'required|string|in:success,failed,error,processing',
             'is_empty'            => 'nullable|boolean',
             'empty_reason'        => 'nullable|string|max:255',
@@ -477,6 +479,9 @@ class OcrCallbackController extends Controller
         ]);
         if (isset($validated['bold_lines']) && is_array($validated['bold_lines'])) {
             \Illuminate\Support\Facades\Cache::put('ocr:bold:' . $saved, $validated['bold_lines'], now()->addHours(12));
+        }
+        if (isset($validated['icon_summary']) && is_array($validated['icon_summary'])) {
+            \Illuminate\Support\Facades\Cache::put('ocr:icon:' . $saved, $validated['icon_summary'], now()->addHours(12));
         }
 
         Log::info($isNone ? '[CHECK SPLIT CALLBACK] no text detected (none)' : '[CHECK SPLIT CALLBACK] cleaned_text saved', [

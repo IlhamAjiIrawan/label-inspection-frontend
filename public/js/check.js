@@ -1700,6 +1700,12 @@
                     targetTxt += ' · Cek bold';
                     scoreTarget.className = 'text-[10px] font-semibold text-amber-700';
                 }
+                if (extra.icon_diff) {
+                    targetTxt += ' · Cek simbol';
+                    scoreTarget.className = 'text-[10px] font-semibold text-amber-700';
+                } else if (Number(extra.icon_count_check || 0) > 0) {
+                    targetTxt += ' · Simbol ' + Number(extra.icon_count_check) + '/' + Number(extra.icon_count_ref || extra.icon_count_check);
+                }
                 scoreTarget.textContent = targetTxt;
             }
         }
@@ -2275,12 +2281,21 @@
             }
         }
 
-        // Peringatan & Info Tambahan (numeric_diff, bold_diff, content_mismatch, punct_ignored_count, engine)
+        // Peringatan & Info Tambahan (numeric_diff, bold_diff, icon_diff, content_mismatch, punct_ignored_count, engine)
         var missingBoldArr = (sim && Array.isArray(sim.bold_missing)) ? sim.bold_missing : [];
         var extraBoldArr = (sim && Array.isArray(sim.bold_extra)) ? sim.bold_extra : [];
         var hasBoldDiff = !!(sim && (sim.bold_diff || missingBoldArr.length > 0 || extraBoldArr.length > 0));
         var boldMode = (sim && sim.bold_compare_mode) ? String(sim.bold_compare_mode).toLowerCase() : 'warn';
         var isBoldStrictFail = (boldMode === 'fail' || (sim && sim.reason === 'bold_mismatch'));
+
+        var capIcon = (cap && cap.icon_summary && typeof cap.icon_summary === 'object') ? cap.icon_summary : null;
+        var iconCountRef = (sim && sim.icon_count_ref != null) ? Number(sim.icon_count_ref) : 0;
+        var iconCountChk = (sim && sim.icon_count_check != null) ? Number(sim.icon_count_check) : Number((capIcon && capIcon.icon_count) || 0);
+        var iconRefFmt = (sim && sim.icon_labels_ref) ? String(sim.icon_labels_ref) : '[]';
+        var iconChkFmt = (sim && sim.icon_labels_check) ? String(sim.icon_labels_check) : ((capIcon && capIcon.formatted_text) ? String(capIcon.formatted_text) : '[]');
+        var hasIconDiff = !!(sim && (sim.icon_diff || sim.icon_match === false));
+        var iconMode = (sim && sim.icon_compare_mode) ? String(sim.icon_compare_mode).toLowerCase() : 'warn';
+        var isIconStrictFail = (iconMode === 'strict' || iconMode === 'fail' || (sim && sim.reason === 'icon_mismatch'));
 
         var flagsEl = document.getElementById('check-sim-modal-flags');
         if (flagsEl) {
@@ -2317,6 +2332,26 @@
                 boldBanner.appendChild(boldMsg);
                 flagsEl.appendChild(boldBanner);
             }
+            if (hasIconDiff) {
+                hasFlag = true;
+                var iconBanner = document.createElement('div');
+                iconBanner.className = isIconStrictFail
+                    ? 'p-2.5 rounded-xl bg-rose-50 border border-rose-200 border-l-4 border-l-[#E04438] text-xs text-rose-900 flex items-start gap-2'
+                    : 'p-2.5 rounded-xl bg-amber-50 border border-amber-300 border-l-4 border-l-amber-500 text-xs text-amber-900 flex items-start gap-2';
+                var iconTag = document.createElement('span');
+                iconTag.className = isIconStrictFail
+                    ? 'px-1.5 py-0.5 rounded bg-rose-200 text-rose-900 text-[10px] font-bold shrink-0 mt-0.5'
+                    : 'px-1.5 py-0.5 rounded bg-amber-200 text-amber-900 text-[10px] font-bold shrink-0 mt-0.5';
+                iconTag.textContent = 'SIMBOL';
+                var iconMsg = document.createElement('span');
+                var iconNote = (sim && sim.icon_notes) ? (' (' + sim.icon_notes + ')') : '';
+                iconMsg.textContent = isIconStrictFail
+                    ? 'Simbol perawatan tidak sesuai dengan Acuan' + iconNote + ' — status FAIL.'
+                    : 'Terdapat perbedaan simbol perawatan' + iconNote + ' — verifikasi langsung pada label fisik.';
+                iconBanner.appendChild(iconTag);
+                iconBanner.appendChild(iconMsg);
+                flagsEl.appendChild(iconBanner);
+            }
             if (sim && (sim.reason === 'content_mismatch' || (verdict === 'FAIL' && Number(sim.unexplained_orphans || 0) > 0))) {
                 hasFlag = true;
                 var orpCount = Number(sim.unexplained_orphans || 0);
@@ -2334,6 +2369,15 @@
                 metaBadges.push({
                     text: hasBoldDiff ? ('Bold: Berbeda (mode ' + boldMode + ')') : 'Bold: Cocok',
                     tone: hasBoldDiff ? (isBoldStrictFail ? 'fail' : 'warn') : 'pass'
+                });
+            }
+            if (iconCountRef > 0 || iconCountChk > 0 || hasIconDiff) {
+                var iconPct = (sim && sim.icon_score != null) ? (' (' + Math.round(Number(sim.icon_score) * 100) + '%)') : '';
+                metaBadges.push({
+                    text: hasIconDiff
+                        ? ('Simbol: Berbeda ' + iconCountChk + '/' + iconCountRef)
+                        : ('Simbol: ' + iconCountChk + '/' + (iconCountRef || iconCountChk) + ' Cocok' + iconPct),
+                    tone: hasIconDiff ? (isIconStrictFail ? 'fail' : 'warn') : 'pass'
                 });
             }
             if (sim && Number(sim.punct_ignored_count || 0) > 0) {
@@ -2409,6 +2453,30 @@
             } else {
                 boldWrap.classList.add('hidden');
                 if (boldCountEl) boldCountEl.textContent = '0 perbedaan';
+            }
+        }
+
+        // Section Khusus: Pembacaan & Komparasi Simbol Care Label (ISO 3758)
+        var iconWrap = document.getElementById('check-sim-modal-icon-wrap');
+        var iconBadgeEl = document.getElementById('check-sim-modal-icon-badge');
+        var iconRefEl = document.getElementById('check-sim-modal-icon-ref');
+        var iconChkEl = document.getElementById('check-sim-modal-icon-chk');
+        if (iconWrap && iconRefEl && iconChkEl) {
+            if (iconCountRef > 0 || iconCountChk > 0 || hasIconDiff) {
+                iconWrap.classList.remove('hidden');
+                iconRefEl.textContent = iconRefFmt;
+                iconChkEl.textContent = iconChkFmt;
+                if (iconBadgeEl) {
+                    var scPct = (sim && sim.icon_score != null) ? (' · ' + Math.round(Number(sim.icon_score) * 100) + '%') : '';
+                    iconBadgeEl.textContent = hasIconDiff
+                        ? ('Berbeda (' + iconCountChk + '/' + iconCountRef + scPct + ')')
+                        : (iconCountChk + '/' + (iconCountRef || iconCountChk) + ' cocok' + scPct);
+                    iconBadgeEl.className = hasIconDiff
+                        ? ('text-[11px] font-semibold ' + (isIconStrictFail ? 'text-[#E04438]' : 'text-amber-700'))
+                        : 'text-[11px] font-semibold text-emerald-700';
+                }
+            } else {
+                iconWrap.classList.add('hidden');
             }
         }
 
@@ -2914,6 +2982,9 @@
                             }
                             if (sim.bold_diff) {
                                 console.warn('[CHECK COMPARE] slot ' + slot + ' ada perbedaan BOLD (mode warn) — hilang:', sim.bold_missing || [], 'tambahan:', sim.bold_extra || []);
+                            }
+                            if (sim.icon_count_check > 0 || sim.icon_diff) {
+                                console.log('[CHECK COMPARE] slot ' + slot + ' simbol:', sim.icon_labels_check || '[]', 'match=', sim.icon_match, 'score=', sim.icon_score);
                             }
                             if (sim.punct_ignored_count > 0) {
                                 console.log('[CHECK COMPARE] slot ' + slot + ' ' + sim.punct_ignored_count + ' perbedaan tanda baca/spasi diabaikan (toleransi)');
@@ -3819,6 +3890,7 @@
     var checkSplitTimers = { front: { 1: null, 2: null }, back: { 1: null, 2: null } };
     var checkSplitTexts = { front: { 1: '', 2: '' }, back: { 1: '', 2: '' } };
     var checkSplitBoldLines = { front: { 1: [], 2: [] }, back: { 1: [], 2: [] } };
+    var checkSplitIconSummaries = { front: { 1: null, 2: null }, back: { 1: null, 2: null } };
     var checkSession1Tab = 1;
     // PLAN_CHECKING_LABEL_BACK_SIDE_OCR B2: tab aktif card Sesi 2 BACK (cermin Sesi 1).
     var checkSession2Tab = 1;
@@ -4038,13 +4110,56 @@
         }
     }
 
-    function checkSplitSetText(side, idx, text, boldLines) {
+    function checkRenderIconStrip(preEl, iconSummary) {
+        if (!preEl || !preEl.parentNode) return;
+        var parent = preEl.parentNode;
+        var existing = parent.querySelector('[data-icon-strip="1"]');
+        var count = (iconSummary && Number(iconSummary.icon_count || 0)) || 0;
+        var formatted = (iconSummary && typeof iconSummary.formatted_text === 'string' && iconSummary.formatted_text !== '[]')
+            ? iconSummary.formatted_text
+            : '';
+        if (count <= 0 || !formatted) {
+            if (existing) existing.classList.add('hidden');
+            return;
+        }
+        if (!existing) {
+            existing = document.createElement('div');
+            existing.setAttribute('data-icon-strip', '1');
+            existing.className = 'mt-1.5 px-2.5 py-2 rounded-lg bg-sky-50 border border-sky-200 text-xs text-[#212529] flex flex-col gap-1';
+            parent.insertBefore(existing, preEl.nextSibling);
+        }
+        while (existing.firstChild) existing.removeChild(existing.firstChild);
+        existing.classList.remove('hidden');
+
+        var hdr = document.createElement('div');
+        hdr.className = 'flex items-center gap-1.5 font-semibold text-sky-900';
+        var badge = document.createElement('span');
+        badge.className = 'px-1.5 py-0.5 rounded bg-sky-600 text-white text-[10px] font-bold';
+        badge.textContent = 'SIMBOL (' + count + ')';
+        var lbl = document.createElement('span');
+        lbl.textContent = 'Simbol perawatan terdeteksi:';
+        hdr.appendChild(badge);
+        hdr.appendChild(lbl);
+
+        var body = document.createElement('div');
+        body.className = 'font-mono text-[11px] text-[#212529] break-words';
+        body.textContent = formatted;
+
+        existing.appendChild(hdr);
+        existing.appendChild(body);
+    }
+
+    function checkSplitSetText(side, idx, text, boldLines, iconSummary) {
         checkSplitTexts[side][idx] = text;
         checkSplitBoldLines[side][idx] = Array.isArray(boldLines) ? boldLines : [];
+        checkSplitIconSummaries[side][idx] = (iconSummary && typeof iconSummary === 'object') ? iconSummary : null;
         var ids = checkSplitTextIds(side, idx);
         ids.forEach(function (id) {
             var el = document.getElementById(id);
-            if (el) checkRenderOcrWithBold(el, text, checkSplitBoldLines[side][idx]);
+            if (el) {
+                checkRenderOcrWithBold(el, text, checkSplitBoldLines[side][idx]);
+                checkRenderIconStrip(el, checkSplitIconSummaries[side][idx]);
+            }
         });
         if (side === 'front') checkSession1RenderTab();
         // PLAN_CHECKING_LABEL_BACK_SIDE_OCR B3: teks BACK tampil di view Sesi 2 (cermin FRONT).
@@ -4072,8 +4187,14 @@
         if (view) {
             var txt = checkSplitTexts.front[checkSession1Tab] || '';
             var bl1 = checkSplitBoldLines.front[checkSession1Tab] || [];
-            if (txt !== '') checkRenderOcrWithBold(view, txt, bl1);
-            else view.textContent = 'Hasil ekstraksi akan tampil di sini setelah proses OCR (tahap berikutnya).';
+            var ic1 = checkSplitIconSummaries.front[checkSession1Tab] || null;
+            if (txt !== '') {
+                checkRenderOcrWithBold(view, txt, bl1);
+                checkRenderIconStrip(view, ic1);
+            } else {
+                view.textContent = 'Hasil ekstraksi akan tampil di sini setelah proses OCR (tahap berikutnya).';
+                checkRenderIconStrip(view, null);
+            }
         }
     }
 
@@ -4088,8 +4209,14 @@
         if (view) {
             var txt = checkSplitTexts.back[checkSession2Tab] || '';
             var bl2 = checkSplitBoldLines.back[checkSession2Tab] || [];
-            if (txt !== '') checkRenderOcrWithBold(view, txt, bl2);
-            else view.textContent = 'Hasil ekstraksi akan tampil di sini setelah proses OCR (tahap berikutnya).';
+            var ic2 = checkSplitIconSummaries.back[checkSession2Tab] || null;
+            if (txt !== '') {
+                checkRenderOcrWithBold(view, txt, bl2);
+                checkRenderIconStrip(view, ic2);
+            } else {
+                view.textContent = 'Hasil ekstraksi akan tampil di sini setelah proses OCR (tahap berikutnya).';
+                checkRenderIconStrip(view, null);
+            }
         }
     }
 
@@ -4324,7 +4451,13 @@
                     checkSplitSetCheck(side, idx, true);
                     checkSplitNavMark(side, idx, true);
                     try { checkOcrLoaderHideIfDone(side); } catch (e) {}
-                    checkSplitSetText(side, idx, isBlankSlot ? 'Label Kosong (Valid — tidak ada teks)' : txt, isBlankSlot ? [] : (d.bold_lines || []));
+                    checkSplitSetText(
+                        side,
+                        idx,
+                        isBlankSlot ? 'Label Kosong (Valid — tidak ada teks)' : txt,
+                        isBlankSlot ? [] : (d.bold_lines || []),
+                        isBlankSlot ? null : (d.icon_summary || null)
+                    );
                     var eng = isBlankSlot ? 'Label kosong (valid)' : (d.engine ? ('engine ' + d.engine) : 'OCR success');
                     checkSplitSetMeta(side, idx, eng);
                     console.log('[CHECK SPLIT] success side=' + side + ' idx=' + idx + ' (' + txt.length + ' char)');

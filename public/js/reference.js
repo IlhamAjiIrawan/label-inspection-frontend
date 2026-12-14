@@ -2005,7 +2005,10 @@
             if (els.mini.meta) els.mini.meta.textContent = '-';
             if (els.mini.ocr) els.mini.ocr.textContent = 'Menunggu split...';
             if (els.res.img) els.res.img.removeAttribute('src');
-            if (els.res.text) els.res.text.textContent = '-';
+            if (els.res.text) {
+                els.res.text.textContent = '-';
+                renderSplitIconStrip(els.res.text, null);
+            }
             dualSetSplitBadge(els.mini.badge, 'idle', 'Label ' + idx + ' · idle');
             dualSetSplitBadge(els.res.badge, 'idle', 'Label ' + idx + ' · idle');
         });
@@ -2088,6 +2091,45 @@
         }
     }
 
+    function renderSplitIconStrip(preEl, iconSummary) {
+        if (!preEl || !preEl.parentNode) return;
+        var parent = preEl.parentNode;
+        var existing = parent.querySelector('[data-icon-strip="1"]');
+        var count = (iconSummary && Number(iconSummary.icon_count || 0)) || 0;
+        var formatted = (iconSummary && typeof iconSummary.formatted_text === 'string' && iconSummary.formatted_text !== '[]')
+            ? iconSummary.formatted_text
+            : '';
+        if (count <= 0 || !formatted) {
+            if (existing) existing.classList.add('hidden');
+            return;
+        }
+        if (!existing) {
+            existing = document.createElement('div');
+            existing.setAttribute('data-icon-strip', '1');
+            existing.className = 'mt-1.5 px-2.5 py-2 rounded-lg bg-sky-50 border border-sky-200 text-xs text-[#212529] flex flex-col gap-1';
+            parent.insertBefore(existing, preEl.nextSibling);
+        }
+        while (existing.firstChild) existing.removeChild(existing.firstChild);
+        existing.classList.remove('hidden');
+
+        var hdr = document.createElement('div');
+        hdr.className = 'flex items-center gap-1.5 font-semibold text-sky-900';
+        var badge = document.createElement('span');
+        badge.className = 'px-1.5 py-0.5 rounded bg-sky-600 text-white text-[10px] font-bold';
+        badge.textContent = 'SIMBOL (' + count + ')';
+        var lbl = document.createElement('span');
+        lbl.textContent = 'Simbol perawatan terdeteksi:';
+        hdr.appendChild(badge);
+        hdr.appendChild(lbl);
+
+        var body = document.createElement('div');
+        body.className = 'font-mono text-[11px] text-[#212529] break-words';
+        body.textContent = formatted;
+
+        existing.appendChild(hdr);
+        existing.appendChild(body);
+    }
+
     function refreshSplitView(side) {
         var els = splitTabEls(side);
         if (!els.view) return;
@@ -2096,10 +2138,13 @@
         var txt = store && store.textContent ? store.textContent : '';
         var ocr = splitGetOcr(side, idx);
         var boldLines = (ocr && Array.isArray(ocr.bold_lines) && !isSplitBlankText(ocr.cleaned_text || ocr.cleanedText)) ? ocr.bold_lines : null;
+        var iconSummary = (ocr && !isSplitBlankText(ocr.cleaned_text || ocr.cleanedText)) ? (ocr.icon_summary || null) : null;
         if (!txt || txt === 'Menunggu split...') {
             els.view.textContent = 'Pilih Label 1 / Label 2 untuk melihat hasil ekstraksi.';
+            renderSplitIconStrip(els.view, null);
         } else {
             renderSplitOcrWithBold(els.view, txt, boldLines);
+            renderSplitIconStrip(els.view, iconSummary);
         }
     }
 
@@ -4143,8 +4188,12 @@
         splitSetAbort(side, idx, null);
         var els = splitPanelEls(side, idx);
         var boldLines = (!isBlank && Array.isArray(data.bold_lines)) ? data.bold_lines : null;
+        var iconSummary = !isBlank ? (data.icon_summary || null) : null;
         if (els.mini.ocr) els.mini.ocr.textContent = displayTxt;
-        if (els.res.text) renderSplitOcrWithBold(els.res.text, displayTxt, boldLines);
+        if (els.res.text) {
+            renderSplitOcrWithBold(els.res.text, displayTxt, boldLines);
+            renderSplitIconStrip(els.res.text, iconSummary);
+        }
         dualSetSplitBadge(els.mini.badge, 'success', badgeLabel);
         dualSetSplitBadge(els.res.badge, 'success', badgeLabel);
         // Penanda checklist: ekstraksi selesai dan tampil di box.
@@ -4189,7 +4238,10 @@
         splitSetAbort(side, idx, null);
         var els = splitPanelEls(side, idx);
         if (els.mini.ocr) els.mini.ocr.textContent = message;
-        if (els.res.text) els.res.text.textContent = message;
+        if (els.res.text) {
+            els.res.text.textContent = message;
+            renderSplitIconStrip(els.res.text, null);
+        }
         dualSetSplitBadge(els.mini.badge, 'failed', 'Label ' + idx + ' · failed');
         dualSetSplitBadge(els.res.badge, 'failed', 'Label ' + idx + ' · failed');
         splitSetCheck(side, idx, false);
@@ -4341,7 +4393,9 @@
             if (els.res.text) {
                 var resTxt = ocr ? formatSplitOcrDisplayText(ocr.cleaned_text || ocr.cleanedText) : '-';
                 var resBold = (ocr && !isSplitBlankText(ocr.cleaned_text || ocr.cleanedText) && Array.isArray(ocr.bold_lines)) ? ocr.bold_lines : null;
+                var resIcon = (ocr && !isSplitBlankText(ocr.cleaned_text || ocr.cleanedText)) ? (ocr.icon_summary || null) : null;
                 renderSplitOcrWithBold(els.res.text, resTxt, resBold);
+                renderSplitIconStrip(els.res.text, resIcon);
             }
             var done = splitGetDone(side, idx);
             var isBlk = ocr && (isSplitBlankText(ocr.cleaned_text || ocr.cleanedText) || !!ocr.is_blank);
@@ -4446,6 +4500,7 @@
         if (ocr.raw_text) fd.append('raw_text', ocr.raw_text);
         if (ocr.lines) fd.append('lines', JSON.stringify(ocr.lines));
         if (Array.isArray(ocr.bold_lines)) fd.append('bold_lines', JSON.stringify(ocr.bold_lines));
+        if (ocr.icon_summary && typeof ocr.icon_summary === 'object') fd.append('icon_summary', JSON.stringify(ocr.icon_summary));
         if (ocr.engine) fd.append('engine', ocr.engine);
         if (ocr.language) fd.append('language', ocr.language);
         if (ocr.ocr_filename || ocr.filename) fd.append('ocr_filename', ocr.ocr_filename || ocr.filename);

@@ -585,6 +585,7 @@ class TestSignalController extends Controller
                             'raw_text'                => $rawOcr['raw_text'] ?? null,
                             'lines'                   => $rawOcr['lines'] ?? null,
                             'bold_lines'              => $rawOcr['bold_lines'] ?? [],
+                            'icon_summary'            => $rawOcr['icon_summary'] ?? null,
                             'engine'                  => $rawOcr['engine'] ?? 'tesseract',
                             // Tuning RapidOCR (2026-09-12): nama model det/rec + text_present.
                             'det_model'               => $rawOcr['det_model'] ?? null,
@@ -702,6 +703,7 @@ class TestSignalController extends Controller
                         'raw_text'                => $existing->raw_text,
                         'lines'                   => $existing->lines,
                         'bold_lines'              => is_array($existing->external_response) ? ($existing->external_response['bold_lines'] ?? []) : [],
+                        'icon_summary'            => is_array($existing->external_response) ? ($existing->external_response['icon_summary'] ?? null) : null,
                         'engine'                  => $existing->engine,
                         // Tuning RapidOCR (2026-09-12): nama model det/rec.
                         'det_model'               => $existing->det_model,

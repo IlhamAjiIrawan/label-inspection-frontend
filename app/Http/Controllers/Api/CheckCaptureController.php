@@ -440,6 +440,12 @@ class CheckCaptureController extends Controller
                     if (isset($sim['similarity'])) {
                         $arr['similarity'] = $sim['similarity'];
                     }
+                    if (array_key_exists('icon_summary', $sim)) {
+                        $arr['icon_summary'] = $sim['icon_summary'];
+                    }
+                    if (array_key_exists('visual_checks', $sim)) {
+                        $arr['visual_checks'] = $sim['visual_checks'];
+                    }
                     // PLAN_COMPARE_PARAGRAPH_GLOBAL (2026-10-07): teruskan blok kata.
                     if (array_key_exists('perbandingan', $sim)) {
                         $arr['perbandingan'] = $sim['perbandingan'];
@@ -504,6 +510,12 @@ class CheckCaptureController extends Controller
             if (is_array($sim)) {
                 if (isset($sim['similarity'])) {
                     $arr['similarity'] = $sim['similarity'];
+                }
+                if (array_key_exists('icon_summary', $sim)) {
+                    $arr['icon_summary'] = $sim['icon_summary'];
+                }
+                if (array_key_exists('visual_checks', $sim)) {
+                    $arr['visual_checks'] = $sim['visual_checks'];
                 }
                 // PLAN_COMPARE_PARAGRAPH_GLOBAL (2026-10-07): teruskan blok kata.
                 if (array_key_exists('perbandingan', $sim)) {

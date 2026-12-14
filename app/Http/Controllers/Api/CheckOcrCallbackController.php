@@ -297,6 +297,8 @@ class CheckOcrCallbackController extends Controller
             'lines' => 'nullable|array',
             'lines.*' => 'nullable|string',
             'bold_lines' => 'nullable|array',
+            'icon_summary' => 'nullable|array',
+            'visual_checks' => 'nullable|array',
             'is_empty' => 'required|boolean',
             'empty_reason' => 'nullable|string|max:255',
             'status' => 'required|string|in:success,failed,pending,error',
@@ -344,6 +346,17 @@ class CheckOcrCallbackController extends Controller
             'similarity.bold_missing.*' => 'nullable|string|max:255',
             'similarity.bold_extra' => 'nullable|array|max:50',
             'similarity.bold_extra.*' => 'nullable|string|max:255',
+            // Fase 3 Icon Compare (Mode warn/strict — aditif).
+            'similarity.icon_match' => 'nullable|boolean',
+            'similarity.icon_diff' => 'nullable|boolean',
+            'similarity.icon_score' => 'nullable|numeric|min:0|max:1',
+            'similarity.icon_compare_mode' => 'nullable|string|in:off,warn,strict,fail',
+            'similarity.icon_count_ref' => 'nullable|integer|min:0|max:100',
+            'similarity.icon_count_check' => 'nullable|integer|min:0|max:100',
+            'similarity.icon_labels_ref' => 'nullable|string|max:2000',
+            'similarity.icon_labels_check' => 'nullable|string|max:2000',
+            'similarity.icon_label_diffs' => 'nullable|array|max:50',
+            'similarity.icon_notes' => 'nullable|string|max:500',
             // CONTENT-GATE (2026-10-09): jumlah kata tak-terjelaskan (beda konten
             // sungguhan, verdict FAIL + reason content_mismatch). Aditif.
             'similarity.unexplained_orphans' => 'nullable|integer|min:0|max:1000',
@@ -579,6 +592,8 @@ class CheckOcrCallbackController extends Controller
                     'side' => $validated['side'] ?? 'unknown',
                     'ref_source' => $validated['ref_source'] ?? null,
                     'similarity' => $validated['similarity'] ?? null,
+                    'icon_summary' => $validated['icon_summary'] ?? null,
+                    'visual_checks' => $validated['visual_checks'] ?? null,
                     // PLAN_COMPARE_PARAGRAPH_GLOBAL (2026-10-07): teruskan blok kata.
                     'perbandingan' => $validated['perbandingan'] ?? null,
                     'reference_excerpt' => $validated['reference_excerpt'] ?? null,

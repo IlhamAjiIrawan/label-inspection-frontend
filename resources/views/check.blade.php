@@ -1019,6 +1019,24 @@
                         </div>
                     </div>
 
+                    {{-- Pembacaan & Komparasi Simbol Care Label (ISO 3758) --}}
+                    <div id="check-sim-modal-icon-wrap" class="hidden">
+                        <div class="flex items-center justify-between gap-2 mb-2">
+                            <h4 class="text-xs font-semibold text-[#212529]">Simbol Perawatan Label (Care Symbols)</h4>
+                            <span id="check-sim-modal-icon-badge" class="text-[11px] font-semibold text-emerald-700">-</span>
+                        </div>
+                        <div class="rounded-xl border border-[#6C757D]/20 overflow-hidden bg-white divide-y divide-[#6C757D]/10 text-xs">
+                            <div class="p-2.5 bg-[#F8F9FA]">
+                                <div class="text-[11px] font-semibold text-[#6C757D] mb-1">Acuan (Reference)</div>
+                                <div id="check-sim-modal-icon-ref" class="font-mono text-[11px] text-[#212529] break-words">-</div>
+                            </div>
+                            <div class="p-2.5 bg-white">
+                                <div class="text-[11px] font-semibold text-[#6C757D] mb-1">Hasil Scan (Check)</div>
+                                <div id="check-sim-modal-icon-chk" class="font-mono text-[11px] text-[#212529] break-words">-</div>
+                            </div>
+                        </div>
+                    </div>
+
                     {{-- Ringkasan Perbedaan Kata / Semantik (gemini_diffs / perbandingan) --}}
                     <div id="check-sim-modal-word-diff-wrap" class="hidden">
                         <h4 class="text-xs font-bold uppercase tracking-wide text-[#6C757D] mb-2 flex items-center justify-between gap-2">

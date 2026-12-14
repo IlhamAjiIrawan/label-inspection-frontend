@@ -277,6 +277,9 @@ class CheckSplitOcrController extends Controller
                     if (isset($body['bold_lines']) && is_array($body['bold_lines']) && $row->saved_filename) {
                         \Illuminate\Support\Facades\Cache::put('ocr:bold:' . $row->saved_filename, $body['bold_lines'], now()->addHours(12));
                     }
+                    if (isset($body['icon_summary']) && is_array($body['icon_summary']) && $row->saved_filename) {
+                        \Illuminate\Support\Facades\Cache::put('ocr:icon:' . $row->saved_filename, $body['icon_summary'], now()->addHours(12));
+                    }
                     return response()->json(['success' => true, 'source' => 'external', 'data' => $this->rowToData($row)], 200);
                 }
                 return response()->json(['success' => true, 'source' => 'external', 'data' => $body], 200);
@@ -398,6 +401,7 @@ class CheckSplitOcrController extends Controller
             'cleaned_text'       => $row->cleaned_text,
             'lines'              => $row->lines ?? [],
             'bold_lines'         => $row->saved_filename ? \Illuminate\Support\Facades\Cache::get('ocr:bold:' . $row->saved_filename, []) : [],
+            'icon_summary'       => $row->saved_filename ? \Illuminate\Support\Facades\Cache::get('ocr:icon:' . $row->saved_filename, null) : null,
             'status'             => $row->status,
             'is_empty'           => (bool) $row->is_empty,
             'engine'             => $row->engine,

@@ -67,7 +67,7 @@ class DashboardController extends Controller
 
         // 3. 5 Riwayat Pengecekan Terakhir
         $recentSessions = (clone $sessionQuery)
-            ->with('reference')
+            ->with(['reference', 'user:id,name,nik'])
             ->latest()
             ->limit(5)
             ->get()
@@ -83,14 +83,22 @@ class DashboardController extends Controller
                 return [
                     'id'               => $s->id,
                     'batch_code'       => $s->batch_code ?: ('SES-' . $s->id),
+                    'set_code'         => $s->set_code,
+                    'sheet_no'         => (int) ($s->sheet_no ?: 1),
+                    'sheet_count'      => (int) ($s->sheet_count ?: 1),
+                    'template_id'      => $s->template_id ?: ($s->reference ? $s->reference->template_id : '-'),
                     'created_at'       => $s->created_at ? $s->created_at->toIso8601String() : null,
+                    'created_at_date'  => $local ? $local->format('d M Y') : '-',
                     'created_at_time'  => $local ? $local->format('H:i') : '-',
                     'created_at_human' => $local ? $local->locale('id')->diffForHumans() : '-',
                     'reference_name'   => $s->reference
                         ? ($s->reference->name ?: ($s->reference->template_name ?: 'Acuan #' . $s->reference->id))
                         : 'Acuan sudah dihapus',
+                    'operator_name'    => $s->user ? $s->user->name : null,
+                    'operator_nik'     => $s->user ? $s->user->nik : null,
                     'total_slots'      => $s->total_slots ?: 0,
                     'compare_status'   => $s->compare_status,
+                    'compare_summary'  => $s->compare_summary,
                     'verdict'          => $verdict,
                 ];
             });

@@ -263,14 +263,33 @@
 
     <!-- Live Shift Inspection Log -->
     <div class="bg-white rounded-xl border border-[#6C757D]/25 shadow-sm overflow-hidden">
-        <div class="p-5 border-b border-[#6C757D]/15 flex items-center justify-between">
-            <div>
-                <h2 class="text-sm font-bold text-[#212529]">Log Pemeriksaan Shift Ini</h2>
-                <p class="text-xs text-[#6C757D]">Sesi verifikasi label terbaru pada stasiun kerja ini.</p>
+        <div class="px-5 py-4 border-b border-[#6C757D]/15 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div class="flex items-baseline gap-2.5">
+                <h2 class="text-sm font-bold text-[#212529]">Log Pemeriksaan</h2>
+                <span id="log-total-badge" class="text-xs text-[#6C757D] tabular-nums">0 sesi</span>
             </div>
-            <a href="{{ route('check') }}" class="text-xs font-semibold text-[#0284C7] hover:underline">
-                Buka Layar Penuh Check
-            </a>
+            <div class="flex flex-wrap items-center gap-2">
+                <div class="relative flex-1 sm:flex-none sm:w-56">
+                    <svg class="w-3.5 h-3.5 text-[#6C757D] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z"/>
+                    </svg>
+                    <input id="log-search-input" type="search" autocomplete="off"
+                           placeholder="Cari kode sesi atau acuan..."
+                           class="w-full h-9 pl-8 pr-3 rounded-lg border border-[#6C757D]/30 bg-white text-xs text-[#212529] placeholder-[#6C757D]/70 focus:outline-none focus:ring-2 focus:ring-[#0284C7] focus:border-transparent" />
+                </div>
+                <select id="log-verdict-filter" aria-label="Filter status vonis"
+                        class="h-9 text-xs rounded-lg border border-[#6C757D]/30 bg-white px-3 text-[#212529] focus:outline-none focus:ring-2 focus:ring-[#0284C7]">
+                    <option value="">Semua Status</option>
+                    <option value="PASS">Lulus (PASS)</option>
+                    <option value="FAIL">Ditolak (FAIL)</option>
+                    <option value="PENDING">Menunggu</option>
+                </select>
+                <select id="log-date-filter" aria-label="Filter rentang waktu"
+                        class="h-9 text-xs rounded-lg border border-[#6C757D]/30 bg-white px-3 text-[#212529] focus:outline-none focus:ring-2 focus:ring-[#0284C7]">
+                    <option value="all">Semua Riwayat</option>
+                    <option value="today">Shift Hari Ini</option>
+                </select>
+            </div>
         </div>
 
         <div class="overflow-x-auto">
@@ -280,22 +299,112 @@
                         <th scope="col" class="px-5 py-3">Waktu</th>
                         <th scope="col" class="px-5 py-3">Kode Sesi</th>
                         <th scope="col" class="px-5 py-3">Acuan Label</th>
-                        <th scope="col" class="px-5 py-3 text-center">Jumlah</th>
+                        <th scope="col" id="log-col-operator" class="hidden px-5 py-3">Operator</th>
+                        <th scope="col" class="px-5 py-3 text-center">Hasil Slot</th>
                         <th scope="col" class="px-5 py-3">Status Vonis</th>
                         <th scope="col" class="px-5 py-3 text-right">Aksi</th>
                     </tr>
                 </thead>
                 <tbody id="recent-table-body" class="divide-y divide-[#6C757D]/10 text-[#212529]">
                     <tr>
-                        <td colspan="6" class="px-5 py-8 text-center text-[#6C757D]">
-                            Memuat log shift...
+                        <td colspan="7" class="px-5 py-8 text-center text-[#6C757D]">
+                            Memuat log pemeriksaan...
                         </td>
                     </tr>
                 </tbody>
             </table>
         </div>
+
+        <!-- Pagination Footer -->
+        <div id="log-pagination" class="px-5 py-3 bg-[#F8F9FA] border-t border-[#6C757D]/15 flex flex-wrap items-center justify-between gap-2 text-xs text-[#6C757D]">
+            <span id="log-page-summary" class="tabular-nums">-</span>
+            <div class="flex items-center gap-2">
+                <button type="button" id="log-prev-btn"
+                        class="px-3 py-1.5 rounded-lg border border-[#6C757D]/30 bg-white text-[#212529] font-semibold hover:bg-[#E9ECEF] transition disabled:opacity-45 disabled:cursor-not-allowed">
+                    Sebelumnya
+                </button>
+                <span id="log-page-info" class="font-medium text-[#212529] tabular-nums px-1">-</span>
+                <button type="button" id="log-next-btn"
+                        class="px-3 py-1.5 rounded-lg border border-[#6C757D]/30 bg-white text-[#212529] font-semibold hover:bg-[#E9ECEF] transition disabled:opacity-45 disabled:cursor-not-allowed">
+                    Berikutnya
+                </button>
+            </div>
+        </div>
     </div>
 </main>
+
+<!-- Modal Detail Sesi Pemeriksaan -->
+<div id="dash-session-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-[#212529]/55 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto"
+     role="dialog" aria-modal="true" aria-labelledby="dash-modal-title">
+    <div class="relative w-full max-w-4xl bg-white rounded-xl shadow-xl border border-[#6C757D]/25 overflow-hidden flex flex-col max-h-[90vh] my-auto">
+        <!-- Modal Header -->
+        <div class="px-5 py-3.5 border-b border-[#6C757D]/15 flex items-center justify-between gap-3 bg-[#F8F9FA]">
+            <div class="min-w-0 flex items-center gap-2.5 flex-wrap">
+                <span id="dash-modal-verdict-badge"></span>
+                <h3 id="dash-modal-title" class="text-sm sm:text-base font-bold text-[#212529] font-mono truncate">-</h3>
+                <span id="dash-modal-set-badge" class="hidden text-xs font-medium text-[#0284C7]"></span>
+            </div>
+            <button id="dash-modal-close" type="button"
+                    class="text-[#6C757D] hover:text-[#212529] p-1.5 rounded-lg hover:bg-[#E9ECEF] transition shrink-0" title="Tutup">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                </svg>
+            </button>
+        </div>
+
+        <!-- Modal Body -->
+        <div class="overflow-y-auto">
+            <div id="dash-modal-loading" class="hidden py-12 flex items-center justify-center gap-2 text-xs text-[#6C757D]">
+                <svg class="w-4 h-4 animate-spin text-[#0284C7]" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+                </svg>
+                <span>Memuat rincian sesi...</span>
+            </div>
+
+            <div id="dash-modal-error" class="hidden m-5 p-3.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700"></div>
+
+            <div id="dash-modal-content" class="hidden">
+                <!-- Integrated Metadata Ribbon (Matches Dashboard Stats Ribbon) -->
+                <div class="bg-[#F8F9FA]/60 border-b border-[#6C757D]/15 divide-y sm:divide-y-0 sm:divide-x divide-[#6C757D]/15 grid grid-cols-2 sm:grid-cols-4 text-xs">
+                    <div class="px-5 py-3">
+                        <span class="block text-[11px] text-[#6C757D]">Acuan Label</span>
+                        <span id="dash-modal-ref" class="block font-semibold text-[#212529] mt-0.5 truncate">-</span>
+                    </div>
+                    <div class="px-5 py-3">
+                        <span class="block text-[11px] text-[#6C757D]">Operator</span>
+                        <span id="dash-modal-operator" class="block font-semibold text-[#212529] mt-0.5 truncate">-</span>
+                    </div>
+                    <div class="px-5 py-3">
+                        <span class="block text-[11px] text-[#6C757D]">Waktu Pemeriksaan</span>
+                        <span id="dash-modal-time" class="block font-semibold text-[#212529] mt-0.5 tabular-nums">-</span>
+                    </div>
+                    <div class="px-5 py-3">
+                        <span class="block text-[11px] text-[#6C757D]">Ringkasan Slot</span>
+                        <span id="dash-modal-summary" class="block font-semibold text-[#212529] mt-0.5 tabular-nums">-</span>
+                    </div>
+                </div>
+
+                <!-- Structured Inspection Rows -->
+                <div id="dash-modal-slots" class="divide-y divide-[#6C757D]/15"></div>
+            </div>
+        </div>
+
+        <!-- Modal Footer -->
+        <div class="px-5 py-3 border-t border-[#6C757D]/15 bg-[#F8F9FA] flex flex-wrap items-center justify-between gap-2">
+            <div>
+                <a id="dash-modal-resume-link" href="/check"
+                   class="hidden inline-flex items-center px-3.5 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-semibold transition">
+                    Buka Set di Check Label
+                </a>
+            </div>
+            <button id="dash-modal-close-btn" type="button"
+                    class="px-4 py-2 rounded-lg border border-[#6C757D]/30 bg-white text-[#212529] text-xs font-semibold hover:bg-[#E9ECEF] transition">
+                Tutup
+            </button>
+        </div>
+    </div>
+</div>
 @endsection
 
 @push('scripts')

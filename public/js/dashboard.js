@@ -13,6 +13,29 @@
     var btnApplyModel, btnApplyText, btnApplySpinner, modelStatusAlert;
     var currentAiCapabilities = null;
 
+    // Inspection Log Table & Filter Elements
+    var logTotalBadge, logSearchInput, logVerdictFilter, logDateFilter;
+    var logColOperator, logPageSummary, logPageInfo, logPrevBtn, logNextBtn;
+    var logState = {
+        page: 1,
+        lastPage: 1,
+        total: 0,
+        perPage: 10,
+        q: '',
+        verdict: '',
+        dateScope: 'all'
+    };
+    var logSearchTimer = null;
+    var logAbort = null;
+    var currentUserRole = 'operator';
+
+    // Session Detail Modal Elements
+    var dashSessionModal, dashModalClose, dashModalCloseBtn, dashModalTitle;
+    var dashModalVerdictBadge, dashModalSetBadge, dashModalLoading, dashModalError, dashModalContent;
+    var dashModalRef, dashModalOperator, dashModalTime, dashModalSummary, dashModalSlots, dashModalResumeLink;
+    var modalBlobUrls = [];
+    var modalAbort = null;
+
     function initDom() {
         todayDateEl = document.getElementById('today-date');
         btnRefreshDash = document.getElementById('btn-refresh-dash');
@@ -48,6 +71,34 @@
         btnApplyText = document.getElementById('btn-apply-text');
         btnApplySpinner = document.getElementById('btn-apply-spinner');
         modelStatusAlert = document.getElementById('model-status-alert');
+
+        // Log Table Elements
+        logTotalBadge = document.getElementById('log-total-badge');
+        logSearchInput = document.getElementById('log-search-input');
+        logVerdictFilter = document.getElementById('log-verdict-filter');
+        logDateFilter = document.getElementById('log-date-filter');
+        logColOperator = document.getElementById('log-col-operator');
+        logPageSummary = document.getElementById('log-page-summary');
+        logPageInfo = document.getElementById('log-page-info');
+        logPrevBtn = document.getElementById('log-prev-btn');
+        logNextBtn = document.getElementById('log-next-btn');
+
+        // Detail Modal Elements
+        dashSessionModal = document.getElementById('dash-session-modal');
+        dashModalClose = document.getElementById('dash-modal-close');
+        dashModalCloseBtn = document.getElementById('dash-modal-close-btn');
+        dashModalTitle = document.getElementById('dash-modal-title');
+        dashModalVerdictBadge = document.getElementById('dash-modal-verdict-badge');
+        dashModalSetBadge = document.getElementById('dash-modal-set-badge');
+        dashModalLoading = document.getElementById('dash-modal-loading');
+        dashModalError = document.getElementById('dash-modal-error');
+        dashModalContent = document.getElementById('dash-modal-content');
+        dashModalRef = document.getElementById('dash-modal-ref');
+        dashModalOperator = document.getElementById('dash-modal-operator');
+        dashModalTime = document.getElementById('dash-modal-time');
+        dashModalSummary = document.getElementById('dash-modal-summary');
+        dashModalSlots = document.getElementById('dash-modal-slots');
+        dashModalResumeLink = document.getElementById('dash-modal-resume-link');
     }
 
     function formatIndonesianDate() {
@@ -88,14 +139,39 @@
         }
     }
 
+    function verdictBadgeHtml(verdict) {
+        var v = String(verdict || '').toUpperCase();
+        if (v === 'PASS') {
+            return '<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded font-semibold text-[11px] bg-emerald-50 text-emerald-700 border border-emerald-200">' +
+                   '<span class="size-1.5 rounded-full bg-emerald-500"></span>Lulus (PASS)</span>';
+        }
+        if (v === 'FAIL') {
+            return '<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded font-semibold text-[11px] bg-rose-50 text-rose-700 border border-rose-200">' +
+                   '<span class="size-1.5 rounded-full bg-rose-500"></span>Ditolak (FAIL)</span>';
+        }
+        if (v === 'SKIP') {
+            return '<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded font-semibold text-[11px] bg-amber-50 text-amber-700 border border-amber-200">' +
+                   '<span class="size-1.5 rounded-full bg-amber-500"></span>Dilewati (SKIP)</span>';
+        }
+        return '<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded font-semibold text-[11px] bg-slate-50 text-slate-600 border border-slate-200">Menunggu</span>';
+    }
+
     function renderRecentSessions(sessions) {
         if (!recentTableBody) return;
+        var isAdmin = currentUserRole === 'admin';
+        if (logColOperator) {
+            logColOperator.classList.toggle('hidden', !isAdmin);
+        }
+        var colSpan = isAdmin ? 7 : 6;
 
         if (!sessions || sessions.length === 0) {
+            var hasFilter = !!(logState.q || logState.verdict || logState.dateScope === 'today');
             recentTableBody.innerHTML =
                 '<tr>' +
-                '  <td colspan="6" class="px-5 py-8 text-center text-[#6C757D]">' +
-                '    Belum ada catatan pemeriksaan pada shift ini. Tekan "Mulai Pemeriksaan" untuk memulai.' +
+                '  <td colspan="' + colSpan + '" class="px-5 py-8 text-center text-[#6C757D]">' +
+                (hasFilter
+                    ? 'Tidak ada catatan pemeriksaan yang sesuai dengan filter.'
+                    : 'Belum ada catatan pemeriksaan. Tekan "Mulai Pemeriksaan" untuk memulai.') +
                 '  </td>' +
                 '</tr>';
             return;
@@ -103,35 +179,442 @@
 
         var html = '';
         sessions.forEach(function (s) {
-            var verdictBadge = '';
-            if (s.verdict === 'PASS') {
-                verdictBadge = '<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded font-semibold text-[11px] bg-emerald-50 text-emerald-700 border border-emerald-200">' +
-                               '<span class="size-1.5 rounded-full bg-emerald-500"></span>Lulus (PASS)</span>';
-            } else if (s.verdict === 'FAIL') {
-                verdictBadge = '<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded font-semibold text-[11px] bg-rose-50 text-rose-700 border border-rose-200">' +
-                               '<span class="size-1.5 rounded-full bg-rose-500"></span>Ditolak (FAIL)</span>';
-            } else {
-                verdictBadge = '<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded font-semibold text-[11px] bg-slate-50 text-slate-600 border border-slate-200">Menunggu</span>';
+            var verdictBadge = verdictBadgeHtml(s.verdict);
+            var timeMain = escapeHtml(s.created_at_time || '-');
+            var timeSub = (s.created_at_date && s.created_at_date !== '-')
+                ? '<div class="text-[11px] text-[#6C757D]">' + escapeHtml(s.created_at_date) + '</div>'
+                : '';
+            var timeTitle = s.created_at_human && s.created_at_human !== '-' ? (' title="' + escapeHtml(s.created_at_human) + '"') : '';
+
+            var sheetNote = '';
+            if (s.set_code && (s.sheet_count || 1) > 1) {
+                sheetNote = '<div class="text-[11px] text-[#0284C7] font-medium mt-0.5">Lembar ' + (s.sheet_no || 1) + ' dari ' + s.sheet_count + '</div>';
             }
 
-            var timeDisplay = s.created_at_time || '-';
-            if (s.created_at_human && s.created_at_human !== '-') {
-                timeDisplay += ' <span class="text-[10px] text-[#6C757D]">(' + s.created_at_human + ')</span>';
+            var tplSub = (s.template_id && s.template_id !== '-')
+                ? '<div class="text-[11px] text-[#6C757D] mt-0.5">Template ' + escapeHtml(s.template_id) + '</div>'
+                : '';
+
+            var slotSummaryHtml = '<span class="text-[#212529] font-medium tabular-nums">' + (s.total_slots || 0) + ' slot</span>';
+            if (s.slot_summary) {
+                var sum = s.slot_summary;
+                var subParts = [];
+                if (sum.failed > 0) subParts.push('<span class="text-[#E04438] font-medium">' + sum.failed + ' gagal</span>');
+                else if (sum.passed > 0) subParts.push('<span class="text-emerald-700">' + sum.passed + ' lulus</span>');
+                if (sum.avg_score !== null && sum.avg_score !== undefined) {
+                    subParts.push('<span>' + Math.round(Number(sum.avg_score) * 100) + '%</span>');
+                }
+                if (subParts.length) {
+                    slotSummaryHtml += '<div class="text-[11px] text-[#6C757D] mt-0.5 tabular-nums">' + subParts.join(' &bull; ') + '</div>';
+                }
             }
 
-            html += '<tr class="hover:bg-[#F8F9FA]/70 transition">' +
-                '<td class="px-5 py-3 font-medium text-[#212529] whitespace-nowrap">' + timeDisplay + '</td>' +
-                '<td class="px-5 py-3"><code class="font-mono text-xs font-semibold text-[#212529] bg-[#F8F9FA] px-1.5 py-0.5 rounded border border-[#6C757D]/15">' + escapeHtml(s.batch_code) + '</code></td>' +
-                '<td class="px-5 py-3 text-[#212529] font-semibold">' + escapeHtml(s.reference_name) + '</td>' +
-                '<td class="px-5 py-3 text-center text-[#6C757D] font-mono">' + (s.total_slots || 0) + ' slot</td>' +
-                '<td class="px-5 py-3">' + verdictBadge + '</td>' +
-                '<td class="px-5 py-3 text-right">' +
-                  '<a href="/check" class="font-semibold text-[#0284C7] hover:underline">Buka Sesi</a>' +
-                '</td>' +
+            var opCol = '';
+            if (isAdmin) {
+                var opName = s.operator_name ? escapeHtml(s.operator_name) : '-';
+                var opNik = s.operator_nik ? '<div class="text-[11px] text-[#6C757D] tabular-nums">' + escapeHtml(s.operator_nik) + '</div>' : '';
+                opCol = '<td class="px-5 py-3 text-[#212529]">' + opName + opNik + '</td>';
+            }
+
+            var actionsHtml = '<button type="button" data-action="detail" data-session-id="' + s.id + '" ' +
+                'class="font-semibold text-[#0284C7] hover:underline cursor-pointer">Detail</button>';
+            if (s.set_code && (s.sheet_count || 1) > 1) {
+                actionsHtml += '<span class="mx-1.5 text-[#6C757D]/40">|</span>' +
+                    '<a href="/check?set_code=' + encodeURIComponent(s.set_code) + '" onclick="event.stopPropagation()" ' +
+                    'class="font-semibold text-[#212529] hover:text-[#0284C7] hover:underline">Lanjut</a>';
+            }
+
+            html += '<tr class="hover:bg-[#F8F9FA] cursor-pointer transition-colors dash-log-row" data-session-id="' + s.id + '">' +
+                '<td class="px-5 py-3 font-semibold text-[#212529] whitespace-nowrap tabular-nums"' + timeTitle + '>' + timeMain + timeSub + '</td>' +
+                '<td class="px-5 py-3"><span class="font-mono text-xs font-semibold text-[#212529]">' + escapeHtml(s.batch_code) + '</span>' + sheetNote + '</td>' +
+                '<td class="px-5 py-3"><div class="font-semibold text-[#212529]">' + escapeHtml(s.reference_name) + '</div>' + tplSub + '</td>' +
+                opCol +
+                '<td class="px-5 py-3 text-center">' + slotSummaryHtml + '</td>' +
+                '<td class="px-5 py-3 whitespace-nowrap">' + verdictBadge + '</td>' +
+                '<td class="px-5 py-3 text-right whitespace-nowrap">' + actionsHtml + '</td>' +
                 '</tr>';
         });
 
         recentTableBody.innerHTML = html;
+
+        Array.prototype.forEach.call(recentTableBody.querySelectorAll('.dash-log-row'), function (tr) {
+            tr.addEventListener('click', function () {
+                var sid = tr.getAttribute('data-session-id');
+                if (sid) openSessionDetailModal(sid);
+            });
+        });
+        Array.prototype.forEach.call(recentTableBody.querySelectorAll('button[data-action="detail"]'), function (btn) {
+            btn.addEventListener('click', function (e) {
+                e.stopPropagation();
+                var sid = btn.getAttribute('data-session-id');
+                if (sid) openSessionDetailModal(sid);
+            });
+        });
+    }
+
+    function updateLogPaginationUi(meta) {
+        var cur = (meta && meta.current_page) ? meta.current_page : logState.page;
+        var last = (meta && meta.last_page) ? Math.max(1, meta.last_page) : 1;
+        var total = (meta && meta.total !== undefined) ? meta.total : 0;
+        logState.page = cur;
+        logState.lastPage = last;
+        logState.total = total;
+
+        if (logTotalBadge) {
+            logTotalBadge.textContent = total.toLocaleString() + ' sesi';
+        }
+        if (logPageSummary) {
+            logPageSummary.textContent = total > 0
+                ? ('Total ' + total.toLocaleString() + ' sesi pemeriksaan')
+                : 'Tidak ada sesi';
+        }
+        if (logPageInfo) {
+            logPageInfo.textContent = 'Hal ' + cur + ' / ' + last;
+        }
+        if (logPrevBtn) logPrevBtn.disabled = cur <= 1;
+        if (logNextBtn) logNextBtn.disabled = cur >= last;
+    }
+
+    function fetchInspectionLogs() {
+        if (!recentTableBody) return;
+        if (logAbort) {
+            try { logAbort.abort(); } catch (e) {}
+            logAbort = null;
+        }
+        try { logAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null; }
+        catch (e) { logAbort = null; }
+
+        var params = new URLSearchParams();
+        params.set('per_page', String(logState.perPage));
+        params.set('page', String(logState.page));
+        if (logState.q) params.set('q', logState.q);
+        if (logState.verdict) params.set('verdict', logState.verdict);
+        if (logState.dateScope) params.set('date_scope', logState.dateScope);
+
+        var opts = { method: 'GET', headers: App.authHeaders() };
+        if (logAbort && logAbort.signal) opts.signal = logAbort.signal;
+
+        fetch('/api/check/sessions?' + params.toString(), opts)
+            .then(function (res) {
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                return res.json();
+            })
+            .then(function (json) {
+                logAbort = null;
+                if (!json || !json.success) return;
+                renderRecentSessions(json.data || []);
+                updateLogPaginationUi(json.meta || {});
+            })
+            .catch(function (err) {
+                if (err && err.name === 'AbortError') return;
+                logAbort = null;
+                console.error('Gagal mengambil log pemeriksaan:', err);
+            });
+    }
+
+    function revokeModalBlobs() {
+        while (modalBlobUrls.length) {
+            try { URL.revokeObjectURL(modalBlobUrls.pop()); } catch (e) {}
+        }
+    }
+
+    function closeSessionDetailModal() {
+        if (modalAbort) {
+            try { modalAbort.abort(); } catch (e) {}
+            modalAbort = null;
+        }
+        revokeModalBlobs();
+        if (dashSessionModal) dashSessionModal.classList.add('hidden');
+    }
+
+    function slotLabelName(slotNum) {
+        var n = parseInt(slotNum, 10) || 1;
+        if (n === 1) return 'Depan — Label 1';
+        if (n === 2) return 'Depan — Label 2';
+        if (n === 3) return 'Belakang — Label 1';
+        if (n === 4) return 'Belakang — Label 2';
+        return 'Slot ' + n;
+    }
+
+    function loadModalCaptureImage(imageUrl, imgEl, statusEl) {
+        if (!imageUrl || !imgEl) {
+            if (statusEl) statusEl.textContent = 'Gambar tidak tersedia';
+            return;
+        }
+        fetch(imageUrl, { headers: App.authHeaders({ 'Accept': 'image/*' }) })
+            .then(function (res) {
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                return res.blob();
+            })
+            .then(function (blob) {
+                if (!imgEl.isConnected) return;
+                var objUrl = URL.createObjectURL(blob);
+                modalBlobUrls.push(objUrl);
+                imgEl.src = objUrl;
+                imgEl.classList.remove('hidden');
+                if (statusEl) statusEl.classList.add('hidden');
+            })
+            .catch(function () {
+                if (!imgEl.isConnected) return;
+                if (statusEl) statusEl.textContent = 'Gambar tidak tersedia / terhapus';
+            });
+    }
+
+    function renderSessionDetailModal(data) {
+        var sess = (data && data.session) ? data.session : {};
+        var caps = (data && Array.isArray(data.captures)) ? data.captures : [];
+        var refObj = (data && data.reference) ? data.reference : (sess.reference || null);
+
+        var sessVerdict = 'PENDING';
+        if (sess.compare_status === 'match') sessVerdict = 'PASS';
+        else if (sess.compare_status === 'mismatch' || sess.compare_status === 'partial') sessVerdict = 'FAIL';
+
+        if (dashModalTitle) dashModalTitle.textContent = sess.batch_code || ('SES-' + (sess.id || '-'));
+        if (dashModalVerdictBadge) {
+            dashModalVerdictBadge.innerHTML = verdictBadgeHtml(sessVerdict);
+        }
+
+        if (dashModalSetBadge) {
+            if (sess.set_code && (sess.sheet_count || 1) > 1) {
+                dashModalSetBadge.textContent = 'Lembar ' + (sess.sheet_no || 1) + ' dari ' + sess.sheet_count;
+                dashModalSetBadge.classList.remove('hidden');
+            } else {
+                dashModalSetBadge.classList.add('hidden');
+            }
+        }
+
+        if (dashModalRef) {
+            var refLabel = refObj
+                ? (refObj.name || refObj.template_name || ('Acuan #' + refObj.id))
+                : 'Acuan sudah dihapus';
+            if (refObj && refObj.template_id) refLabel += ' (' + refObj.template_id + ')';
+            dashModalRef.textContent = refLabel;
+            dashModalRef.title = refLabel;
+        }
+
+        if (dashModalOperator) {
+            var opObj = sess.user || null;
+            var opTxt = opObj ? (opObj.name + (opObj.nik ? ' (' + opObj.nik + ')' : '')) : '-';
+            dashModalOperator.textContent = opTxt;
+            dashModalOperator.title = opTxt;
+        }
+
+        if (dashModalTime) {
+            var dtStr = '-';
+            if (sess.created_at) {
+                try {
+                    dtStr = new Date(sess.created_at).toLocaleString('id-ID', {
+                        day: '2-digit', month: 'short', year: 'numeric',
+                        hour: '2-digit', minute: '2-digit'
+                    });
+                } catch (e) { dtStr = sess.created_at; }
+            }
+            dashModalTime.textContent = dtStr;
+        }
+
+        var passCnt = 0, failCnt = 0, skipCnt = 0, scoreSum = 0, scoreCnt = 0;
+        caps.forEach(function (c) {
+            var sim = c.similarity || null;
+            var sv = (sim && sim.verdict) ? String(sim.verdict).toUpperCase()
+                : (c.compare_verdict ? String(c.compare_verdict).toUpperCase()
+                    : (c.is_match !== undefined && c.is_match !== null ? (c.is_match ? 'PASS' : 'FAIL') : 'PENDING'));
+            if (sv === 'PASS') passCnt++;
+            else if (sv === 'FAIL') failCnt++;
+            else if (sv === 'SKIP') skipCnt++;
+            var sc = (sim && sim.score !== undefined && sim.score !== null) ? Number(sim.score)
+                : (c.compare_score !== null && c.compare_score !== undefined ? Number(c.compare_score) : null);
+            if (sc !== null && !isNaN(sc)) { scoreSum += sc; scoreCnt++; }
+        });
+        if (dashModalSummary) {
+            var sumParts = [];
+            if (passCnt > 0) sumParts.push(passCnt + ' lulus');
+            if (failCnt > 0) sumParts.push(failCnt + ' gagal');
+            if (skipCnt > 0) sumParts.push(skipCnt + ' dilewati');
+            if (!sumParts.length) sumParts.push(caps.length + ' slot');
+            if (scoreCnt > 0) sumParts.push('rata-rata ' + Math.round((scoreSum / scoreCnt) * 100) + '%');
+            dashModalSummary.textContent = sumParts.join(', ');
+        }
+
+        if (dashModalResumeLink) {
+            if (sess.set_code && (sess.sheet_count || 1) > 1) {
+                dashModalResumeLink.href = '/check?set_code=' + encodeURIComponent(sess.set_code);
+                dashModalResumeLink.classList.remove('hidden');
+            } else {
+                dashModalResumeLink.classList.add('hidden');
+            }
+        }
+
+        if (dashModalSlots) {
+            dashModalSlots.innerHTML = '';
+            if (!caps.length) {
+                dashModalSlots.innerHTML = '<div class="text-xs text-[#6C757D] py-8 text-center">Belum ada data capture slot pada sesi ini.</div>';
+            } else {
+                caps.forEach(function (c) {
+                    var sim = c.similarity || null;
+                    var sv = (sim && sim.verdict) ? String(sim.verdict).toUpperCase()
+                        : (c.compare_verdict ? String(c.compare_verdict).toUpperCase()
+                            : (c.is_match !== undefined && c.is_match !== null ? (c.is_match ? 'PASS' : 'FAIL') : 'PENDING'));
+                    var sc = (sim && sim.score !== undefined && sim.score !== null) ? Number(sim.score)
+                        : (c.compare_score !== null && c.compare_score !== undefined ? Number(c.compare_score) : null);
+                    var pctText = (sc !== null && !isNaN(sc)) ? (Math.round(sc * 1000) / 10) + '%' : '-';
+
+                    var row = document.createElement('div');
+                    row.className = 'p-4 sm:px-5 grid grid-cols-1 sm:grid-cols-[148px_1fr] gap-4 items-start bg-white';
+
+                    // Left: Specimen photo tray (#212529 matches reference/check views)
+                    var imgWrap = document.createElement('div');
+                    imgWrap.className = 'h-32 sm:h-28 rounded-lg bg-[#212529] flex items-center justify-center overflow-hidden relative';
+                    var imgStatus = document.createElement('span');
+                    imgStatus.className = 'text-[11px] text-white/70 px-2.5 text-center leading-snug';
+                    if (c.image_purged) {
+                        imgStatus.textContent = 'Foto dihapus (retensi)';
+                        imgWrap.appendChild(imgStatus);
+                    } else if (c.image_url) {
+                        imgStatus.textContent = 'Memuat foto...';
+                        var imgEl = document.createElement('img');
+                        imgEl.alt = slotLabelName(c.slot_number);
+                        imgEl.className = 'hidden w-full h-full object-contain';
+                        imgWrap.appendChild(imgStatus);
+                        imgWrap.appendChild(imgEl);
+                        loadModalCaptureImage(c.image_url, imgEl, imgStatus);
+                    } else {
+                        imgStatus.textContent = 'Foto tidak tersedia';
+                        imgWrap.appendChild(imgStatus);
+                    }
+                    row.appendChild(imgWrap);
+
+                    // Right: Slot header + OCR text + findings
+                    var rightCol = document.createElement('div');
+                    rightCol.className = 'min-w-0 space-y-2';
+
+                    var header = document.createElement('div');
+                    header.className = 'flex flex-wrap items-center justify-between gap-2';
+
+                    var titleGroup = document.createElement('div');
+                    titleGroup.className = 'flex items-center gap-2.5 flex-wrap';
+                    titleGroup.innerHTML =
+                        '<span class="text-xs font-bold text-[#212529]">' + escapeHtml(slotLabelName(c.slot_number)) + '</span>' +
+                        verdictBadgeHtml(sv) +
+                        '<span class="text-xs font-semibold text-[#212529] tabular-nums">' + escapeHtml(pctText) + '</span>';
+
+                    var engineParts = [];
+                    if (c.ocr_engine) {
+                        engineParts.push(c.ocr_rec_model ? (c.ocr_engine + ' / ' + c.ocr_rec_model) : c.ocr_engine);
+                    }
+                    var compEng = (sim && sim.compare_engine) || c.compare_engine || c.compare_model;
+                    if (compEng) engineParts.push(compEng);
+
+                    var engineInfo = document.createElement('span');
+                    engineInfo.className = 'text-[11px] text-[#6C757D]';
+                    engineInfo.textContent = engineParts.join(' / ');
+
+                    header.appendChild(titleGroup);
+                    if (engineParts.length) header.appendChild(engineInfo);
+                    rightCol.appendChild(header);
+
+                    // Clean OCR text block (no nested border cards)
+                    var pre = document.createElement('pre');
+                    pre.className = 'text-xs font-mono text-[#212529] bg-[#F8F9FA] rounded-lg px-3 py-2 whitespace-pre-wrap break-words max-h-32 overflow-y-auto leading-relaxed';
+                    var rawCleaned = c.cleaned_text != null ? String(c.cleaned_text).trim() : '';
+                    if (rawCleaned.toLowerCase() === 'none') {
+                        pre.textContent = 'Label kosong (tidak ada teks terdeteksi)';
+                        pre.className = 'text-xs italic text-[#6C757D] bg-[#F8F9FA] rounded-lg px-3 py-2';
+                    } else if (rawCleaned !== '') {
+                        pre.textContent = c.cleaned_text;
+                    } else {
+                        pre.textContent = 'Belum ada hasil teks OCR';
+                        pre.className = 'text-xs italic text-[#6C757D] bg-[#F8F9FA] rounded-lg px-3 py-2';
+                    }
+                    rightCol.appendChild(pre);
+
+                    // Care symbols if available
+                    if (c.icon_summary && c.icon_summary.formatted_text && c.icon_summary.formatted_text !== '[]') {
+                        var iconLine = document.createElement('p');
+                        iconLine.className = 'text-[11px] text-[#6C757D]';
+                        iconLine.innerHTML = '<span class="font-semibold text-[#212529]">Simbol perawatan (' + Number(c.icon_summary.icon_count || 0) + '):</span> ' +
+                            escapeHtml(c.icon_summary.formatted_text);
+                        rightCol.appendChild(iconLine);
+                    }
+
+                    // Diffs / Notes (only when relevant)
+                    var reasonTxt = (sim && sim.reason) || c.compare_notes || c.error_message || '';
+                    var diffDetails = (sim && Array.isArray(sim.diff_details)) ? sim.diff_details : [];
+                    var geminiDiffs = (sim && Array.isArray(sim.gemini_diffs)) ? sim.gemini_diffs : (Array.isArray(c.gemini_diffs_json) ? c.gemini_diffs_json : []);
+                    if (reasonTxt || diffDetails.length || geminiDiffs.length) {
+                        var noteBox = document.createElement('div');
+                        noteBox.className = 'text-[11px] pl-2.5 border-l-2 space-y-0.5 ' +
+                            (sv === 'FAIL' ? 'border-[#E04438] text-[#B42318]' : 'border-[#6C757D]/30 text-[#6C757D]');
+                        var linesOut = [];
+                        if (reasonTxt) linesOut.push('<div>' + escapeHtml(reasonTxt) + '</div>');
+                        if (diffDetails.length) {
+                            diffDetails.slice(0, 3).forEach(function (dd) {
+                                linesOut.push('<div class="font-mono text-[11px]">' +
+                                    escapeHtml(dd.ref_text || '-') + ' &rarr; ' + escapeHtml(dd.check_text || '-') + '</div>');
+                            });
+                            if (diffDetails.length > 3) {
+                                linesOut.push('<div class="italic">+' + (diffDetails.length - 3) + ' perbedaan lainnya</div>');
+                            }
+                        } else if (geminiDiffs.length) {
+                            geminiDiffs.slice(0, 3).forEach(function (gd) {
+                                linesOut.push('<div class="font-mono text-[11px]">' +
+                                    escapeHtml(gd.teks_acuan || '-') + ' &rarr; ' + escapeHtml(gd.teks_check || '-') + '</div>');
+                            });
+                        }
+                        noteBox.innerHTML = linesOut.join('');
+                        rightCol.appendChild(noteBox);
+                    }
+
+                    row.appendChild(rightCol);
+                    dashModalSlots.appendChild(row);
+                });
+            }
+        }
+    }
+
+    function openSessionDetailModal(sessionId) {
+        if (!dashSessionModal) return;
+        if (modalAbort) {
+            try { modalAbort.abort(); } catch (e) {}
+            modalAbort = null;
+        }
+        revokeModalBlobs();
+
+        dashSessionModal.classList.remove('hidden');
+        if (dashModalTitle) dashModalTitle.textContent = 'Memuat...';
+        if (dashModalSetBadge) dashModalSetBadge.classList.add('hidden');
+        if (dashModalResumeLink) dashModalResumeLink.classList.add('hidden');
+        if (dashModalLoading) dashModalLoading.classList.remove('hidden');
+        if (dashModalError) dashModalError.classList.add('hidden');
+        if (dashModalContent) dashModalContent.classList.add('hidden');
+
+        try { modalAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null; }
+        catch (e) { modalAbort = null; }
+        var opts = { method: 'GET', headers: App.authHeaders() };
+        if (modalAbort && modalAbort.signal) opts.signal = modalAbort.signal;
+
+        fetch('/api/check/sessions/' + encodeURIComponent(sessionId), opts)
+            .then(function (res) {
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                return res.json();
+            })
+            .then(function (json) {
+                modalAbort = null;
+                if (dashModalLoading) dashModalLoading.classList.add('hidden');
+                if (!json || !json.success || !json.data) {
+                    throw new Error('Data sesi tidak valid');
+                }
+                renderSessionDetailModal(json.data);
+                if (dashModalContent) dashModalContent.classList.remove('hidden');
+            })
+            .catch(function (err) {
+                if (err && err.name === 'AbortError') return;
+                modalAbort = null;
+                if (dashModalLoading) dashModalLoading.classList.add('hidden');
+                if (dashModalError) {
+                    dashModalError.textContent = 'Gagal memuat detail sesi: ' + (err && err.message ? err.message : 'Error');
+                    dashModalError.classList.remove('hidden');
+                }
+            });
     }
 
     function fetchDashboardStats() {
@@ -150,6 +633,7 @@
 
             var d = json.data;
             var user = d.user || {};
+            currentUserRole = user.role || 'operator';
 
             // Adjust navigation grid columns based on role
             if (mainNavGrid) {
@@ -173,8 +657,13 @@
             if (statTodayRate) statTodayRate.textContent = (stats.pass_rate || 0) + '% kelulusan';
             if (statTotalRefs) statTotalRefs.textContent = (d.total_references || 0).toLocaleString();
 
-            // Render Recent Sessions Table
-            renderRecentSessions(d.recent_sessions);
+            // Render Recent Sessions Table (Initial/Fallback) & Fetch full paginated log
+            if (logState.page === 1 && !logState.q && !logState.verdict && logState.dateScope === 'all') {
+                // Keep initial fast render, then load paginated endpoint with full slot summary
+                fetchInspectionLogs();
+            } else {
+                fetchInspectionLogs();
+            }
         })
         .catch(function (err) {
             console.error('Gagal mengambil data status stasiun kerja:', err);
@@ -404,5 +893,61 @@
         if (aiModelForm) {
             aiModelForm.addEventListener('submit', applyAiModelSettings);
         }
+
+        // Inspection Log Filter & Pagination Listeners
+        if (logSearchInput) {
+            logSearchInput.addEventListener('input', function () {
+                if (logSearchTimer) clearTimeout(logSearchTimer);
+                logSearchTimer = setTimeout(function () {
+                    logState.q = String(logSearchInput.value || '').trim();
+                    logState.page = 1;
+                    fetchInspectionLogs();
+                }, 300);
+            });
+        }
+        if (logVerdictFilter) {
+            logVerdictFilter.addEventListener('change', function () {
+                logState.verdict = String(logVerdictFilter.value || '');
+                logState.page = 1;
+                fetchInspectionLogs();
+            });
+        }
+        if (logDateFilter) {
+            logDateFilter.addEventListener('change', function () {
+                logState.dateScope = String(logDateFilter.value || 'all');
+                logState.page = 1;
+                fetchInspectionLogs();
+            });
+        }
+        if (logPrevBtn) {
+            logPrevBtn.addEventListener('click', function () {
+                if (logState.page > 1) {
+                    logState.page--;
+                    fetchInspectionLogs();
+                }
+            });
+        }
+        if (logNextBtn) {
+            logNextBtn.addEventListener('click', function () {
+                if (logState.page < logState.lastPage) {
+                    logState.page++;
+                    fetchInspectionLogs();
+                }
+            });
+        }
+
+        // Session Detail Modal Listeners
+        if (dashModalClose) dashModalClose.addEventListener('click', closeSessionDetailModal);
+        if (dashModalCloseBtn) dashModalCloseBtn.addEventListener('click', closeSessionDetailModal);
+        if (dashSessionModal) {
+            dashSessionModal.addEventListener('click', function (e) {
+                if (e.target === dashSessionModal) closeSessionDetailModal();
+            });
+        }
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' && dashSessionModal && !dashSessionModal.classList.contains('hidden')) {
+                closeSessionDetailModal();
+            }
+        });
     });
 })();

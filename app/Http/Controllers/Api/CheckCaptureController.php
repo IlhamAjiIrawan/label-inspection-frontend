@@ -354,35 +354,135 @@ class CheckCaptureController extends Controller
     }
 
     /**
-     * List checking sessions for authenticated user.
+     * List checking sessions (semua user untuk admin, milik sendiri untuk operator).
+     * Mendukung filter ?q=, ?verdict=PASS|FAIL|PENDING, ?date_scope=today|all, ?reference_id=.
      *
      * GET /api/check/sessions
      */
     public function index(Request $request)
     {
+        $user = $request->user();
         $perPage = (int) $request->query('per_page', 10);
         $perPage = max(1, min(50, $perPage));
+        $tz = 'Asia/Jakarta';
 
-        $sessions = CheckingSession::withCount('captures')
-            ->with('reference')
-            ->where('user_id', $request->user()->id)
-            ->latest()
-            ->paginate($perPage);
+        $query = CheckingSession::withCount('captures')
+            ->with([
+                'reference:id,name,template_name,template_id',
+                'user:id,name,nik',
+                'captures:id,checking_session_id,slot_number,status,compare_verdict,compare_match,compare_score,compare_confidence,image_purged_at',
+            ]);
 
-        // Optionally filter by reference_id
-        if ($request->has('reference_id')) {
-            $refId = (int) $request->query('reference_id');
-            $sessions = CheckingSession::withCount('captures')
-                ->with('reference')
-                ->where('user_id', $request->user()->id)
-                ->where('reference_id', $refId)
-                ->latest()
-                ->paginate($perPage);
+        if ($user->role !== 'admin') {
+            $query->where('user_id', $user->id);
         }
+
+        if ($request->filled('reference_id')) {
+            $query->where('reference_id', (int) $request->query('reference_id'));
+        }
+
+        $verdictFilter = strtoupper(trim((string) $request->query('verdict', '')));
+        if ($verdictFilter === 'PASS') {
+            $query->where('compare_status', 'match');
+        } elseif ($verdictFilter === 'FAIL') {
+            $query->whereIn('compare_status', ['mismatch', 'partial']);
+        } elseif ($verdictFilter === 'PENDING') {
+            $query->where(function ($w) {
+                $w->whereNull('compare_status')
+                  ->orWhereNotIn('compare_status', ['match', 'mismatch', 'partial']);
+            });
+        }
+
+        $dateScope = strtolower(trim((string) $request->query('date_scope', 'all')));
+        if ($dateScope === 'today') {
+            $startOfDay = \Illuminate\Support\Carbon::now($tz)->startOfDay()->setTimezone(config('app.timezone'));
+            $query->where('created_at', '>=', $startOfDay);
+        }
+
+        $q = trim((string) $request->query('q', ''));
+        if ($q !== '') {
+            $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $q) . '%';
+            $query->where(function ($w) use ($like, $user) {
+                $w->where('batch_code', 'like', $like)
+                  ->orWhere('set_code', 'like', $like)
+                  ->orWhere('template_name', 'like', $like)
+                  ->orWhere('template_id', 'like', $like)
+                  ->orWhereHas('reference', function ($rq) use ($like) {
+                      $rq->where('name', 'like', $like)
+                         ->orWhere('template_name', 'like', $like);
+                  });
+                if ($user->role === 'admin') {
+                    $w->orWhereHas('user', function ($uq) use ($like) {
+                        $uq->where('name', 'like', $like)
+                           ->orWhere('nik', 'like', $like);
+                    });
+                }
+            });
+        }
+
+        $sessions = $query->latest()->orderByDesc('id')->paginate($perPage);
+
+        $items = collect($sessions->items())->map(function ($s) use ($tz) {
+            $arr = $s->toArray();
+            $verdict = 'PENDING';
+            if ($s->compare_status === 'match') {
+                $verdict = 'PASS';
+            } elseif (in_array($s->compare_status, ['mismatch', 'partial'], true)) {
+                $verdict = 'FAIL';
+            }
+            $local = $s->created_at ? $s->created_at->copy()->setTimezone($tz) : null;
+
+            $passedSlots = 0;
+            $failedSlots = 0;
+            $skippedSlots = 0;
+            $pendingSlots = 0;
+            $scoreSum = 0.0;
+            $scoreCount = 0;
+
+            foreach ($s->captures as $c) {
+                $cv = strtoupper(trim((string) ($c->compare_verdict ?? '')));
+                if ($cv === '' && $c->compare_match !== null) {
+                    $cv = $c->compare_match ? 'PASS' : 'FAIL';
+                }
+                if ($cv === 'PASS') {
+                    $passedSlots++;
+                } elseif ($cv === 'FAIL') {
+                    $failedSlots++;
+                } elseif ($cv === 'SKIP') {
+                    $skippedSlots++;
+                } else {
+                    $pendingSlots++;
+                }
+
+                $sc = $c->compare_score ?? $c->compare_confidence;
+                if ($sc !== null && is_numeric($sc)) {
+                    $scoreSum += (float) $sc;
+                    $scoreCount++;
+                }
+            }
+
+            $arr['verdict'] = $verdict;
+            $arr['created_at_date'] = $local ? $local->format('d M Y') : '-';
+            $arr['created_at_time'] = $local ? $local->format('H:i') : '-';
+            $arr['created_at_human'] = $local ? $local->locale('id')->diffForHumans() : '-';
+            $arr['reference_name'] = $s->reference
+                ? ($s->reference->name ?: ($s->reference->template_name ?: 'Acuan #' . $s->reference->id))
+                : 'Acuan sudah dihapus';
+            $arr['operator_name'] = $s->user ? $s->user->name : null;
+            $arr['operator_nik'] = $s->user ? $s->user->nik : null;
+            $arr['slot_summary'] = [
+                'passed'    => $passedSlots,
+                'failed'    => $failedSlots,
+                'skipped'   => $skippedSlots,
+                'pending'   => $pendingSlots,
+                'avg_score' => $scoreCount > 0 ? round($scoreSum / $scoreCount, 4) : null,
+            ];
+            return $arr;
+        })->all();
 
         return response()->json([
             'success' => true,
-            'data'    => $sessions->items(),
+            'data'    => $items,
             'meta'    => [
                 'current_page' => $sessions->currentPage(),
                 'per_page'     => $sessions->perPage(),
@@ -393,17 +493,80 @@ class CheckCaptureController extends Controller
     }
 
     /**
+     * Stream gambar hasil capture check (milik user atau admin).
+     * GET /api/check/captures/{capture}/image
+     */
+    public function image(Request $request, $id)
+    {
+        $capture = CheckCapture::find($id);
+        if (!$capture) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Capture tidak ditemukan',
+            ], 404);
+        }
+
+        $user = $request->user();
+        if ($user->role !== 'admin' && (int) $capture->user_id !== (int) $user->id) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Akses ditolak',
+            ], 403);
+        }
+
+        if ($capture->image_purged_at || empty($capture->image_path)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Gambar telah dihapus sesuai kebijakan retensi',
+            ], 404);
+        }
+
+        $diskName = config('filesystems.captures_disk', 'captures');
+        $disk = Storage::disk($diskName);
+        if (!$disk->exists($capture->image_path)) {
+            $fallbackDisk = Storage::disk('local');
+            if ($fallbackDisk->exists($capture->image_path)) {
+                $disk = $fallbackDisk;
+            } else {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'File gambar tidak tersedia di penyimpanan',
+                ], 404);
+            }
+        }
+
+        $absolute = $disk->path($capture->image_path);
+        if (is_readable($absolute)) {
+            return response()->file($absolute, [
+                'Cache-Control'       => 'private, max-age=3600',
+                'Content-Disposition' => 'inline; filename="' . basename($absolute) . '"',
+            ]);
+        }
+
+        return response($disk->get($capture->image_path), 200, [
+            'Content-Type'        => $capture->mime_type ?: 'image/jpeg',
+            'Cache-Control'       => 'private, max-age=3600',
+            'Content-Disposition' => 'inline; filename="' . basename($capture->image_path) . '"',
+        ]);
+    }
+
+    /**
      * Show single checking session with its captures (1 new, compat 4-5).
      *
      * GET /api/check/sessions/{session}
      */
     public function show(Request $request, $id)
     {
-        $session = CheckingSession::with(['captures' => function ($q) {
+        $user = $request->user();
+        $sessionQuery = CheckingSession::with(['captures' => function ($q) {
             $q->orderBy('slot_number');
-        }, 'reference', 'reference.ocrResult'])
-            ->where('user_id', $request->user()->id)
-            ->find($id);
+        }, 'reference', 'reference.ocrResult', 'user:id,name,nik']);
+
+        if ($user->role !== 'admin') {
+            $sessionQuery->where('user_id', $user->id);
+        }
+
+        $session = $sessionQuery->find($id);
 
         if (!$session) {
             return response()->json([
@@ -412,12 +575,36 @@ class CheckCaptureController extends Controller
             ], 404);
         }
 
+        $appendCaptureDisplayFields = function (array $arr, CheckCapture $c): array {
+            $hasImage = !$c->image_purged_at && !empty($c->image_path);
+            $arr['image_purged'] = (bool) $c->image_purged_at;
+            $arr['image_url'] = $hasImage ? ('/api/check/captures/' . $c->id . '/image') : null;
+
+            // Fallback dari kolom DB apabila cache slot (TTL 5 menit) sudah kedaluwarsa.
+            if (!isset($arr['similarity']) && ($c->compare_verdict !== null || $c->compare_score !== null || $c->compare_match !== null)) {
+                $verdict = $c->compare_verdict ?: ($c->compare_match !== null ? ($c->compare_match ? 'PASS' : 'FAIL') : null);
+                $arr['similarity'] = [
+                    'verdict'        => $verdict,
+                    'score'          => $c->compare_score ?? $c->compare_confidence,
+                    'compare_engine' => $c->compare_engine ?? $c->compare_model ?? null,
+                    'critical_count' => $c->critical_diff_count,
+                    'minor_count'    => $c->minor_diff_count,
+                    'total_diffs'    => $c->total_diffs,
+                    'gemini_diffs'   => $c->gemini_diffs_json,
+                    'reason'         => $c->compare_notes,
+                    'from_db'        => true,
+                ];
+            }
+
+            return $arr;
+        };
+
         // Merge compare batch dari Cache (tanpa migration) agar polling Browser baca is_match
         $batch = $session->batch_code;
         $compareBatch = Cache::get('check:compare:batch:' . $batch);
         if ($compareBatch && isset($compareBatch['results']) && is_array($compareBatch['results'])) {
             $bySlot = collect($compareBatch['results'])->keyBy('slot');
-            $capsArray = $session->captures->map(function ($c) use ($bySlot, $batch) {
+            $capsArray = $session->captures->map(function ($c) use ($bySlot, $batch, $appendCaptureDisplayFields) {
                 $arr = $c->toArray();
                 $r = $bySlot->get($c->slot_number);
                 if ($r) {
@@ -464,7 +651,7 @@ class CheckCaptureController extends Controller
                         $arr['is_final'] = $sim['is_final'];
                     }
                 }
-                return $arr;
+                return $appendCaptureDisplayFields($arr, $c);
             })->all();
             $sessionArray = $session->toArray();
             $sessionArray['compare_batch'] = $compareBatch;
@@ -489,7 +676,7 @@ class CheckCaptureController extends Controller
         // (c.is_match / c.confidence_score / c.notes). Alias hanya dipasang bila
         // kolom compare_* NON-NULL — key absen = data belum ada, sehingga kondisi
         // hasNew di browser tidak terpicu dini oleh null (bug undefined 2026-09-10).
-        $capsArray = $session->captures->map(function ($c) use ($session) {
+        $capsArray = $session->captures->map(function ($c) use ($session, $appendCaptureDisplayFields) {
             $arr = $c->toArray();
             if ($c->compare_match !== null) {
                 $arr['is_match'] = (bool) $c->compare_match;
@@ -534,7 +721,7 @@ class CheckCaptureController extends Controller
                     $arr['is_final'] = $sim['is_final'];
                 }
             }
-            return $arr;
+            return $appendCaptureDisplayFields($arr, $c);
         })->all();
 
         // PROGRESSIVE (2026-10-09): ringkasan akhir batch untuk polling browser.
@@ -808,13 +995,17 @@ class CheckCaptureController extends Controller
             ], 422);
         }
 
-        $sessions = CheckingSession::with(['captures' => function ($q) {
+        $sessionsQuery = CheckingSession::with(['captures' => function ($q) {
             $q->orderBy('slot_number');
         }, 'reference'])
-            ->where('user_id', $request->user()->id)
             ->forSet($code)
-            ->orderBy('id')
-            ->get();
+            ->orderBy('id');
+
+        if ($request->user()->role !== 'admin') {
+            $sessionsQuery->where('user_id', $request->user()->id);
+        }
+
+        $sessions = $sessionsQuery->get();
 
         if ($sessions->isEmpty()) {
             return response()->json([

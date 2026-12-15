@@ -108,6 +108,7 @@ Route::middleware('auth:sanctum')->group(function () {
     // Check batch upload — 5 label sekaligus ke DB (siap FastAPI OCR)
     Route::post('/check/captures', [CheckCaptureController::class, 'storeBatch'])->middleware('throttle:30,1');
     Route::get('/check/sessions', [CheckCaptureController::class, 'index'])->middleware('throttle:30,1');
+    Route::get('/check/captures/{capture}/image', [CheckCaptureController::class, 'image'])->middleware('throttle:reference-image');
     Route::get('/check/sessions/{session}', [CheckCaptureController::class, 'show'])->middleware('throttle:sessions-show');
     Route::get('/check/sets/{set_code}', [CheckCaptureController::class, 'showSet'])->middleware('throttle:sessions-show');
     Route::post('/check/sessions/{session}/retry-external', [CheckCaptureController::class, 'retryExternal'])->middleware('throttle:10,1');

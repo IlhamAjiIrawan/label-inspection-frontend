@@ -5379,17 +5379,212 @@
         return box;
     }
 
+    function extractChooseOcrInfo(ref) {
+        if (!ref) return null;
+        var o = ref.ocr_result || ref.ocrResult || null;
+        if (!o) {
+            return {
+                status: 'missing',
+                text: '',
+                isBlank: false,
+                engine: '',
+                detModel: '',
+                recModel: '',
+                procTime: null,
+                error: '',
+                boldLines: null,
+                iconSummary: null
+            };
+        }
+        var ext = (o.external_response && typeof o.external_response === 'object') ? o.external_response : {};
+        var rawTxt = (o.cleaned_text != null && String(o.cleaned_text) !== '')
+            ? String(o.cleaned_text)
+            : (o.raw_text != null ? String(o.raw_text) : '');
+        var trimmed = rawTxt.trim();
+        var isBlank = trimmed.toLowerCase() === 'none';
+        var boldLines = (!isBlank && Array.isArray(ext.bold_lines)) ? ext.bold_lines : null;
+        var iconSummary = (!isBlank && ext.icon_summary && typeof ext.icon_summary === 'object') ? ext.icon_summary : null;
+
+        return {
+            status: o.status || 'unknown',
+            text: rawTxt,
+            isBlank: isBlank,
+            engine: o.engine || ext.engine || '',
+            detModel: o.det_model || '',
+            recModel: o.rec_model || '',
+            procTime: (o.processing_time_seconds != null && !isNaN(Number(o.processing_time_seconds)))
+                ? Number(o.processing_time_seconds)
+                : null,
+            error: o.error || '',
+            boldLines: boldLines,
+            iconSummary: iconSummary
+        };
+    }
+
+    function formatChooseOcrEngineLabel(info) {
+        if (!info || !info.engine) return 'Model OCR';
+        var eng = String(info.engine).toLowerCase();
+        var base = eng;
+        if (eng === 'paddle' || eng === 'rapidocr') base = 'RapidOCR';
+        else if (eng === 'surya') base = 'Surya OCR';
+        else if (eng === 'vitstr') base = 'ViTSTR-Tiny';
+        else if (eng === 'tesseract') base = 'Tesseract';
+        if (info.recModel) {
+            base += ' · ' + info.recModel;
+        }
+        return base;
+    }
+
+    function createChooseOcrDrawerEl(options) {
+        var refs = options.refs || []; // [{ label, ref }]
+        var wrap = document.createElement('div');
+        wrap.className = 'rounded-xl border border-[#DCE1E7] bg-white overflow-hidden';
+
+        var hdr = document.createElement('div');
+        hdr.className = 'px-3 py-2 bg-[#FAFBFD] border-b border-[#EEF1F4] flex flex-wrap items-center justify-between gap-2';
+
+        var leftSide = document.createElement('div');
+        leftSide.className = 'flex items-center gap-2 min-w-0';
+
+        var titleEl = document.createElement('span');
+        titleEl.className = 'text-xs font-semibold text-[#141A21]';
+        titleEl.textContent = 'Hasil OCR';
+        leftSide.appendChild(titleEl);
+
+        var rightSide = document.createElement('div');
+        rightSide.className = 'flex items-center gap-2.5 text-[11px] shrink-0';
+
+        var metaText = document.createElement('span');
+        metaText.className = 'text-[#5B6673] tabular-nums';
+
+        var copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'hidden font-semibold text-[#0B6E99] hover:underline cursor-pointer';
+        copyBtn.textContent = 'Salin';
+
+        rightSide.appendChild(metaText);
+        rightSide.appendChild(copyBtn);
+
+        var bodyWrap = document.createElement('div');
+        bodyWrap.className = 'p-3';
+
+        var pre = document.createElement('pre');
+        pre.className = 'text-xs font-mono text-[#141A21] whitespace-pre-wrap break-words max-h-40 overflow-y-auto leading-relaxed';
+        bodyWrap.appendChild(pre);
+
+        var activeIdx = (typeof options.initialIndex === 'number') ? options.initialIndex : 0;
+        var tabBtns = [];
+
+        function renderSlot(idx) {
+            activeIdx = idx;
+            for (var b = 0; b < tabBtns.length; b++) {
+                var isOn = (b === activeIdx);
+                tabBtns[b].className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer ' +
+                    (isOn
+                        ? 'bg-[#0B6E99] text-white border-[#0B6E99]'
+                        : 'bg-white text-[#141A21] border-[#DCE1E7] hover:bg-[#EFF6FA]');
+            }
+
+            // Clear any previous icon strip inserted by renderSplitIconStrip
+            renderSplitIconStrip(pre, null);
+
+            var entry = refs[activeIdx] || {};
+            var ref = entry.ref || null;
+            if (!ref) {
+                metaText.textContent = 'Belum ada data';
+                metaText.className = 'text-[#5B6673]';
+                copyBtn.classList.add('hidden');
+                pre.className = 'text-xs italic text-[#5B6673]';
+                pre.textContent = 'Belum ada foto acuan untuk slot ini.';
+                return;
+            }
+
+            var info = extractChooseOcrInfo(ref);
+            var metaParts = [formatChooseOcrEngineLabel(info)];
+            if (info.procTime !== null) metaParts.push(info.procTime.toFixed(1) + 's');
+
+            if (info.status === 'success' && info.isBlank) {
+                metaParts.push('Kosong');
+                metaText.className = 'text-[#5B6673] tabular-nums';
+                copyBtn.classList.add('hidden');
+                pre.className = 'text-xs italic text-[#5B6673]';
+                pre.textContent = 'Label kosong (tidak ada teks terdeteksi).';
+            } else if (info.status === 'success' && info.text.trim() !== '') {
+                metaText.className = 'text-[#5B6673] tabular-nums';
+                copyBtn.classList.remove('hidden');
+                copyBtn.textContent = 'Salin';
+                copyBtn.onclick = function () {
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        navigator.clipboard.writeText(info.text).then(function () {
+                            copyBtn.textContent = 'Tersalin';
+                            setTimeout(function () { if (copyBtn.isConnected) copyBtn.textContent = 'Salin'; }, 1500);
+                        }).catch(function () {});
+                    }
+                };
+                pre.className = 'text-xs font-mono text-[#141A21] whitespace-pre-wrap break-words max-h-40 overflow-y-auto leading-relaxed';
+                renderSplitOcrWithBold(pre, info.text, info.boldLines);
+                if (info.iconSummary) {
+                    renderSplitIconStrip(pre, info.iconSummary);
+                }
+            } else if (info.status === 'failed') {
+                metaParts.push('Gagal');
+                metaText.className = 'text-[#E04438] font-medium tabular-nums';
+                copyBtn.classList.add('hidden');
+                pre.className = 'text-xs text-[#E04438]';
+                pre.textContent = info.error ? ('OCR gagal: ' + info.error) : 'OCR gagal membaca teks pada label ini.';
+            } else if (info.status === 'missing') {
+                metaParts.push('Tidak ada data');
+                metaText.className = 'text-[#5B6673] tabular-nums';
+                copyBtn.classList.add('hidden');
+                pre.className = 'text-xs italic text-[#5B6673]';
+                pre.textContent = 'Belum ada hasil OCR tersimpan.';
+            } else {
+                metaParts.push('Memproses...');
+                metaText.className = 'text-[#0B6E99] font-medium tabular-nums';
+                copyBtn.classList.add('hidden');
+                pre.className = 'text-xs italic text-[#0B6E99]';
+                pre.textContent = 'OCR sedang diproses di latar belakang...';
+            }
+
+            metaText.textContent = metaParts.join(' · ');
+        }
+
+        if (refs.length > 1) {
+            var tabWrap = document.createElement('div');
+            tabWrap.className = 'inline-flex items-center gap-1';
+            refs.forEach(function (item, idx) {
+                var btn = document.createElement('button');
+                btn.type = 'button';
+                btn.textContent = item.label || ('Label ' + (idx + 1));
+                btn.addEventListener('click', function () { renderSlot(idx); });
+                tabBtns.push(btn);
+                tabWrap.appendChild(btn);
+            });
+            leftSide.appendChild(tabWrap);
+        }
+
+        hdr.appendChild(leftSide);
+        hdr.appendChild(rightSide);
+        wrap.appendChild(hdr);
+        wrap.appendChild(bodyWrap);
+
+        renderSlot(activeIdx);
+        return wrap;
+    }
+
     function renderChooseSingleSheetStage(set, sheetNo) {
         var sh = set.sheets[sheetNo] || { front1: null, front2: null, back1: null, back2: null, rows: [] };
 
         if (set.expectedPerSheet === 1) {
+            var soloRef = sh.front1 || sh.rows[0] || null;
             var soloPanel = document.createElement('div');
-            soloPanel.className = 'rounded-xl border border-[#DCE1E7] bg-[#F6F7F9] p-3';
-            soloPanel.innerHTML = '<div class="flex items-center justify-between mb-2"><span class="text-xs font-semibold text-[#5B6673]">Foto Acuan</span></div>';
+            soloPanel.className = 'rounded-xl border border-[#DCE1E7] bg-[#F6F7F9] p-3 flex flex-col gap-2.5';
+            soloPanel.innerHTML = '<div class="flex items-center justify-between"><span class="text-xs font-semibold text-[#5B6673]">Foto Acuan</span></div>';
             var stage = document.createElement('div');
             stage.className = 'bg-[#1B2026] rounded-xl p-2.5';
-            stage.appendChild(createSpecimenSlotEl(sh.front1 || sh.rows[0] || null, 'Acuan', '', 'h-56 sm:h-64'));
+            stage.appendChild(createSpecimenSlotEl(soloRef, 'Acuan', '', 'h-56 sm:h-64'));
             soloPanel.appendChild(stage);
+            soloPanel.appendChild(createChooseOcrDrawerEl({ refs: [{ label: 'Acuan', ref: soloRef }] }));
             chooseInspStage.appendChild(soloPanel);
             return;
         }
@@ -5400,7 +5595,7 @@
 
         function buildSideCard(label, r1, r2) {
             var card = document.createElement('div');
-            card.className = 'rounded-xl border border-[#DCE1E7] bg-[#F6F7F9] p-3 flex flex-col gap-2';
+            card.className = 'rounded-xl border border-[#DCE1E7] bg-[#F6F7F9] p-3 flex flex-col gap-2.5';
             var readyCount = isSplit ? ((r1 ? 1 : 0) + (r2 ? 1 : 0)) : (r1 ? 1 : 0);
             var reqCount = isSplit ? 2 : 1;
             card.innerHTML =
@@ -5415,6 +5610,24 @@
                 stage.appendChild(createSpecimenSlotEl(r2, label, '2', 'h-44 sm:h-52'));
             }
             card.appendChild(stage);
+
+            if (isSplit) {
+                var info1 = extractChooseOcrInfo(r1);
+                var info2 = extractChooseOcrInfo(r2);
+                var defaultIdx = (info1 && info1.isBlank && info2 && !info2.isBlank && info2.text.trim() !== '') ? 1 : 0;
+                card.appendChild(createChooseOcrDrawerEl({
+                    initialIndex: defaultIdx,
+                    refs: [
+                        { label: 'Label 1', ref: r1 },
+                        { label: 'Label 2', ref: r2 }
+                    ]
+                }));
+            } else {
+                card.appendChild(createChooseOcrDrawerEl({
+                    refs: [{ label: label, ref: r1 }]
+                }));
+            }
+
             return card;
         }
 
@@ -5429,15 +5642,24 @@
 
         for (var s = 1; s <= set.sheetCount; s++) {
             (function (sheetNo) {
-                var sh = set.sheets[sheetNo] || { front1: null, front2: null, back1: null, back2: null, isComplete: false };
+                var sh = set.sheets[sheetNo] || { front1: null, front2: null, back1: null, back2: null, isComplete: false, rows: [] };
                 var row = document.createElement('div');
                 row.className = 'rounded-xl border border-[#DCE1E7] bg-[#F6F7F9] p-2.5 cursor-pointer hover:border-[#0B6E99]/50 transition';
                 row.title = 'Klik untuk memperbesar Lembar ' + sheetNo;
 
+                var ocrOkCount = (sh.rows || []).filter(function (r) { return chooseRowOcrStatus(r) === 'success'; }).length;
+                var ocrTotalCount = (sh.rows || []).length;
+                var ocrSummaryText = ocrTotalCount > 0
+                    ? ('<span class="text-[11px] text-[#5B6673] tabular-nums">OCR ' + ocrOkCount + '/' + ocrTotalCount + '</span>')
+                    : '';
+
                 var head = document.createElement('div');
                 head.className = 'flex items-center justify-between gap-2 mb-2';
                 head.innerHTML =
+                    '<div class="flex items-center gap-2">' +
                     '<span class="text-xs font-semibold text-[#141A21]">Lembar ' + sheetNo + '</span>' +
+                    ocrSummaryText +
+                    '</div>' +
                     '<div class="flex items-center gap-2">' +
                     '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold border ' +
                     (sh.isComplete ? 'bg-[#E9F7F0] text-[#157F4D] border-[#B7E4CD]' : 'bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]') + '">' +

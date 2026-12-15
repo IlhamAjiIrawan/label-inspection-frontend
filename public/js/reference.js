@@ -30,7 +30,8 @@
         chooseInspectorPane, chooseInspectorEmpty, chooseInspectorBody,
         chooseInspTitle, chooseInspMeta, chooseInspStatus,
         chooseInspSheetTabs, chooseInspStage, chooseInspNote,
-        chooseInspUseBtn, chooseInspRenameBtn, chooseInspDeleteBtn,
+        chooseInspUseBtn, chooseInspPoolBtn, chooseInspRenameBtn, chooseInspDeleteBtn,
+        choosePoolBar, choosePoolSummary,
         chooseLoading, chooseError, chooseEmpty,
         choosePrev, chooseNext, choosePageInfo, chooseBackBtn,
         chooseRefreshBtn, chooseRefreshIcon;
@@ -42,6 +43,7 @@
     var chooseImageCache = {};    // refId -> objectUrl (cache selama panel terbuka agar pindah tab L1..L4 instan)
     var chooseImagePromises = {}; // refId -> Promise<string>
     var chooseSets = [];
+    var chooseActivePool = { primary_set_key: null, set_keys: [], count: 0, max_pool: 10 };
     var chooseSelectedSetKey = null;
     var chooseInspActiveTab = '1'; // '1'..'N' | 'all'
     var choosePollTimer = null;
@@ -54,7 +56,7 @@
     var deleteTarget = null; // { files:[{label,name}], urls:[DELETE...] }
     var deleteBusy = false;
     // Popup nama reference label (STAGE-B: fungsional — nama dikirim via dualSaveBoth/saveToServer).
-    var refnameModal, refnameModalTitle, refnameInput, refnameError,
+    var refnameModal, refnameModalTitle, refnameInput, refnameKeywordsWrap, refnameKeywordsInput, refnameError,
         refnameCancel, refnameConfirm, refnameBackdrop;
     var pendingRefName = null; // nama dari popup, dikirim sebagai field `name` (3..80, selaras FastAPI)
     var refnameRenameTarget = null; // null = mode simpan baru; { id, title } = mode rename dari Choose
@@ -4846,6 +4848,7 @@
                     templateId: r.template_id || '',
                     templateName: r.template_name || '',
                     rawName: (r.name && String(r.name).trim() !== '') ? String(r.name).trim() : '',
+                    matchKeywords: (r.match_keywords && String(r.match_keywords).trim() !== '') ? String(r.match_keywords).trim() : '',
                     createdByName: (r.created_by_name || (r.user && r.user.name) || ''),
                     createdByNik: (r.created_by_nik || (r.user && r.user.nik) || ''),
                     createdAt: r.created_at || r.updated_at || '',
@@ -4861,6 +4864,7 @@
             if (!grp.templateSetKey && setKey) grp.templateSetKey = setKey;
             if (!grp.sessionKey && sessKey) grp.sessionKey = sessKey;
             if (!grp.rawName && r.name && String(r.name).trim() !== '') grp.rawName = String(r.name).trim();
+            if (!grp.matchKeywords && r.match_keywords && String(r.match_keywords).trim() !== '') grp.matchKeywords = String(r.match_keywords).trim();
             if (!grp.templateId && r.template_id) grp.templateId = r.template_id;
             if (!grp.templateName && r.template_name) grp.templateName = r.template_name;
             if (!grp.createdByName) grp.createdByName = r.created_by_name || (r.user && r.user.name) || '';
@@ -4961,6 +4965,7 @@
                 return st !== 'success' && st !== 'failed';
             });
             g.isActive = g.allRows.length > 0 && g.allRows.every(function (r) { return !!r.active; });
+            g.inPool = g.allRows.length > 0 && g.allRows.every(function (r) { return !!(r.in_pool || r.active); });
             return g;
         });
     }
@@ -4998,6 +5003,22 @@
             choosePage = meta.current_page || 1;
             chooseTotalPages = Math.max(1, meta.last_page || 1);
             chooseTotal = (meta.total !== undefined) ? meta.total : rows.length;
+            if (meta.active_pool && typeof meta.active_pool === 'object') {
+                chooseActivePool = {
+                    primary_set_key: meta.active_pool.primary_set_key || null,
+                    set_keys: Array.isArray(meta.active_pool.set_keys) ? meta.active_pool.set_keys : [],
+                    count: Number(meta.active_pool.count || 0),
+                    max_pool: Number(meta.active_pool.max_pool || 10)
+                };
+            }
+            if (choosePoolBar && choosePoolSummary) {
+                if (chooseActivePool.count > 0) {
+                    choosePoolSummary.textContent = 'Pool Aktif: ' + chooseActivePool.count + ' / ' + chooseActivePool.max_pool + ' set';
+                    choosePoolBar.classList.remove('hidden');
+                } else {
+                    choosePoolBar.classList.add('hidden');
+                }
+            }
 
             if (rows.length === 0 && choosePage > 1) {
                 choosePage = choosePage - 1;
@@ -5026,7 +5047,10 @@
 
     function chooseSetStatusBadge(set) {
         if (set.isActive) {
-            return { text: 'Aktif', cls: 'bg-[#E9F7F0] text-[#157F4D] border-[#B7E4CD]' };
+            return { text: chooseActivePool.count > 1 ? 'Utama' : 'Aktif', cls: 'bg-[#E9F7F0] text-[#157F4D] border-[#B7E4CD]' };
+        }
+        if (set.inPool) {
+            return { text: 'Di Pool', cls: 'bg-[#EFF6FA] text-[#0B6E99] border-[#0B6E99]/30' };
         }
         if (!set.isComplete) {
             return {
@@ -5207,6 +5231,9 @@
             if (set.createdByName) {
                 inspParts.push('Oleh: ' + set.createdByName + (set.createdByNik ? ' (' + set.createdByNik + ')' : ''));
             }
+            if (set.matchKeywords) {
+                inspParts.push('Kata kunci: ' + set.matchKeywords);
+            }
             if (dtTxt && dtTxt !== '-') inspParts.push(dtTxt);
             chooseInspMeta.textContent = inspParts.join(' · ');
         }
@@ -5330,6 +5357,26 @@
                 chooseInspUseBtn.title = 'Aktifkan set acuan ini dan buka Check Label';
                 chooseInspUseBtn.onclick = function () {
                     activateChooseSet(set, chooseInspUseBtn);
+                };
+            }
+        }
+
+        if (chooseInspPoolBtn) {
+            var setKeyForPool = set.templateSetKey || set.sessionKey || ('single-' + (set.allRows[0] ? set.allRows[0].id : ''));
+            var canPool = set.isComplete && !set.hasFailedOcr && !set.hasPendingOcr && !!setKeyForPool;
+            chooseInspPoolBtn.disabled = !canPool;
+            if (set.inPool) {
+                chooseInspPoolBtn.textContent = (chooseActivePool.count <= 1) ? 'Aktif di Pool' : 'Keluarkan dari Pool';
+                chooseInspPoolBtn.disabled = !canPool || chooseActivePool.count <= 1;
+                chooseInspPoolBtn.className = 'inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#DCE1E7] bg-white text-[#5B6673] hover:text-[#E04438] hover:border-[#E04438]/40 text-xs font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed';
+                chooseInspPoolBtn.onclick = function () {
+                    toggleChoosePoolMembership(setKeyForPool, 'remove', chooseInspPoolBtn);
+                };
+            } else {
+                chooseInspPoolBtn.textContent = '+ Tambah ke Pool';
+                chooseInspPoolBtn.className = 'inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#0B6E99]/40 bg-[#EFF6FA] text-[#0B6E99] hover:bg-[#0B6E99] hover:text-white text-xs font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed';
+                chooseInspPoolBtn.onclick = function () {
+                    toggleChoosePoolMembership(setKeyForPool, 'add', chooseInspPoolBtn);
                 };
             }
         }
@@ -5691,6 +5738,31 @@
         chooseInspStage.appendChild(list);
     }
 
+    function toggleChoosePoolMembership(setKey, action, btn) {
+        var token = getChooseToken();
+        if (!token || !setKey) return;
+        if (btn) btn.disabled = true;
+        fetch('/api/references/active-pool', {
+            method: 'POST',
+            headers: {
+                'Authorization': 'Bearer ' + token,
+                'Content-Type': 'application/json',
+                'Accept': 'application/json'
+            },
+            body: JSON.stringify({ action: action, set_key: setKey })
+        }).then(function (res) {
+            return res.json().catch(function () { return {}; }).then(function (d) {
+                if (!res.ok) throw new Error((d && d.message) || 'Gagal memperbarui Pool Aktif');
+                return d;
+            });
+        }).then(function () {
+            return fetchChooseList(true);
+        }).catch(function (err) {
+            if (btn) btn.disabled = false;
+            showChooseError((err && err.message) || 'Gagal memperbarui Pool Aktif.');
+        });
+    }
+
     function activateChooseSet(set, btn) {
         var token = getChooseToken();
         if (!token || !set || !set.allRows.length) return;
@@ -5818,10 +5890,12 @@
     function openRenameChooseModal(set) {
         if (!refnameModal || !set || !set.allRows || !set.allRows.length) return;
         var reprId = set.allRows[0].id;
-        refnameRenameTarget = { id: reprId, key: set.key, title: set.title || '' };
-        if (refnameModalTitle) refnameModalTitle.textContent = 'Ubah Nama Reference Label';
+        refnameRenameTarget = { id: reprId, key: set.key, title: set.title || '', matchKeywords: set.matchKeywords || '' };
+        if (refnameModalTitle) refnameModalTitle.textContent = 'Ubah Nama & Kata Kunci Reference';
         if (refnameConfirm) refnameConfirm.textContent = 'Simpan Perubahan';
         if (refnameInput) refnameInput.value = set.title || '';
+        if (refnameKeywordsWrap) refnameKeywordsWrap.classList.remove('hidden');
+        if (refnameKeywordsInput) refnameKeywordsInput.value = set.matchKeywords || '';
         if (refnameError) { refnameError.textContent = ''; refnameError.classList.add('hidden'); }
         validateRefname();
         refnameModal.classList.remove('hidden');
@@ -5839,6 +5913,8 @@
         refnameRenameTarget = null;
         if (refnameModalTitle) refnameModalTitle.textContent = 'Beri Nama Reference Label';
         if (refnameConfirm) refnameConfirm.textContent = 'Simpan Label';
+        if (refnameKeywordsWrap) refnameKeywordsWrap.classList.add('hidden');
+        if (refnameKeywordsInput) refnameKeywordsInput.value = '';
         if (refnameModal) refnameModal.classList.add('hidden');
         try {
             if (wasRename && chooseInspRenameBtn) chooseInspRenameBtn.focus();
@@ -5879,6 +5955,7 @@
             if (refnameCancel) refnameCancel.disabled = true;
             if (refnameError) { refnameError.textContent = ''; refnameError.classList.add('hidden'); }
 
+            var kwVal = refnameKeywordsInput ? refnameKeywordsInput.value.trim() : '';
             fetch('/api/references/' + encodeURIComponent(refnameRenameTarget.id), {
                 method: 'PATCH',
                 headers: {
@@ -5886,7 +5963,11 @@
                     'Content-Type': 'application/json',
                     'Accept': 'application/json'
                 },
-                body: JSON.stringify({ name: v, apply_to_set: true })
+                body: JSON.stringify({
+                    name: v,
+                    match_keywords: kwVal !== '' ? kwVal : null,
+                    apply_to_set: true
+                })
             }).then(function (res) {
                 if (res.status === 401) {
                     try { sessionStorage.removeItem('label_inspection_token'); } catch (e) { }
@@ -6070,8 +6151,11 @@
         chooseInspStage = document.getElementById('choose-insp-stage');
         chooseInspNote = document.getElementById('choose-insp-note');
         chooseInspUseBtn = document.getElementById('choose-insp-use-btn');
+        chooseInspPoolBtn = document.getElementById('choose-insp-pool-btn');
         chooseInspRenameBtn = document.getElementById('choose-insp-rename-btn');
         chooseInspDeleteBtn = document.getElementById('choose-insp-delete-btn');
+        choosePoolBar = document.getElementById('choose-pool-bar');
+        choosePoolSummary = document.getElementById('choose-pool-summary');
         chooseLoading = document.getElementById('choose-loading');
         chooseError = document.getElementById('choose-error');
         chooseEmpty = document.getElementById('choose-empty');
@@ -6092,6 +6176,8 @@
         refnameModal = document.getElementById('refname-modal');
         refnameModalTitle = document.getElementById('refname-modal-title');
         refnameInput = document.getElementById('refname-input');
+        refnameKeywordsWrap = document.getElementById('refname-keywords-wrap');
+        refnameKeywordsInput = document.getElementById('refname-keywords-input');
         refnameError = document.getElementById('refname-error');
         refnameCancel = document.getElementById('refname-cancel');
         refnameConfirm = document.getElementById('refname-confirm');

@@ -23,6 +23,7 @@ class Reference extends Model
         'template_id',
         'template_name',
         'name',
+        'match_keywords',
         'template_width',
         'template_height',
         'image_path',

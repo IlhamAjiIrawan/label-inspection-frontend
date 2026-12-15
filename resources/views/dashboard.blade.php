@@ -370,6 +370,7 @@
                     <div class="px-5 py-3">
                         <span class="block text-[11px] text-[#6C757D]">Acuan Label</span>
                         <span id="dash-modal-ref" class="block font-semibold text-[#212529] mt-0.5 truncate">-</span>
+                        <span id="dash-modal-match-note" class="hidden block text-[11px] text-[#6C757D] mt-0.5 tabular-nums truncate"></span>
                     </div>
                     <div class="px-5 py-3">
                         <span class="block text-[11px] text-[#6C757D]">Operator</span>

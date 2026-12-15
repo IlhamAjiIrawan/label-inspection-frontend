@@ -81,25 +81,34 @@ class CheckSplitOcrController extends Controller
             } catch (\Exception $e) {
                 \Illuminate\Support\Facades\Log::debug('[CHECK SPLIT] image prep skip', ['error' => $e->getMessage()]);
             }
+            $multipart = [
+                ['name' => 'image', 'contents' => $forwardBytes, 'filename' => $validated['filename']],
+                ['name' => 'source', 'contents' => 'checking-label'],
+                ['name' => 'timestamp', 'contents' => now()->toIso8601String()],
+                ['name' => 'template_id', 'contents' => $validated['template_id']],
+                ['name' => 'template_name', 'contents' => $validated['template_name']],
+                ['name' => 'template_width', 'contents' => (string) $validated['template_width']],
+                ['name' => 'template_height', 'contents' => (string) $validated['template_height']],
+                ['name' => 'filename', 'contents' => $validated['filename']],
+                ['name' => 'resolution_w', 'contents' => (string) $validated['resolution_w']],
+                ['name' => 'resolution_h', 'contents' => (string) $validated['resolution_h']],
+                ['name' => 'filesize', 'contents' => (string) $validated['filesize']],
+                // Korelasi anti-tertukar (FastAPI simpan ke metadata + ikut di callback).
+                ['name' => 'check_session_id', 'contents' => $sessionCode],
+                ['name' => 'sheet_no', 'contents' => (string) $sheetNo],
+                ['name' => 'label_slot', 'contents' => (string) $globalSlot],
+            ];
+            try {
+                $unionHints = \App\Services\ActiveReferenceService::resolveUnionScriptHints((int) $request->user()->id);
+                if (!empty($unionHints)) {
+                    $multipart[] = ['name' => 'script_hints', 'contents' => $unionHints];
+                }
+            } catch (\Exception $e) {
+            }
+
             $response = $client->post($externalUrl, [
-                'headers' => ['Accept' => 'application/json'],
-                'multipart' => [
-                    ['name' => 'image', 'contents' => $forwardBytes, 'filename' => $validated['filename']],
-                    ['name' => 'source', 'contents' => 'checking-label'],
-                    ['name' => 'timestamp', 'contents' => now()->toIso8601String()],
-                    ['name' => 'template_id', 'contents' => $validated['template_id']],
-                    ['name' => 'template_name', 'contents' => $validated['template_name']],
-                    ['name' => 'template_width', 'contents' => (string) $validated['template_width']],
-                    ['name' => 'template_height', 'contents' => (string) $validated['template_height']],
-                    ['name' => 'filename', 'contents' => $validated['filename']],
-                    ['name' => 'resolution_w', 'contents' => (string) $validated['resolution_w']],
-                    ['name' => 'resolution_h', 'contents' => (string) $validated['resolution_h']],
-                    ['name' => 'filesize', 'contents' => (string) $validated['filesize']],
-                    // Korelasi anti-tertukar (FastAPI simpan ke metadata + ikut di callback).
-                    ['name' => 'check_session_id', 'contents' => $sessionCode],
-                    ['name' => 'sheet_no', 'contents' => (string) $sheetNo],
-                    ['name' => 'label_slot', 'contents' => (string) $globalSlot],
-                ],
+                'headers'   => ['Accept' => 'application/json'],
+                'multipart' => $multipart,
             ]);
 
             $statusCode = $response->getStatusCode();

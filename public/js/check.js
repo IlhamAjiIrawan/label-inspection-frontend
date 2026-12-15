@@ -62,6 +62,20 @@
     var checkPreviewRefSheet = 1;
     var checkPreviewObjectUrls = [];
 
+    // ===== Multi-Reference Pool & Auto-Deteksi State (Tahap 4) =====
+    var checkActivePool = { primary_set_key: null, count: 0, max_pool: 10, items: [] };
+    var checkSplitRawTexts = { front: { 1: '', 2: '' }, back: { 1: '', 2: '' } };
+    var checkAutoDetectState = {
+        status: 'idle', // idle | detecting | single_active | confident | ambiguous | unknown | fallback_manual
+        matchedSetKey: null,
+        confidence: null,
+        candidates: [],
+        resolvedForSignature: null,
+        inFlightPromise: null
+    };
+    var checkMatchMode = 'single'; // single | auto_confident | auto_override | ambiguous_picked | manual_pool
+    var checkAutoMatchScore = null;
+
     function getRefIdFromUrl() {
         try {
             var u = new URL(window.location.href);
@@ -1385,6 +1399,7 @@
         checkCurrentSheet = 1;
         checkApplySheetRef(1);
         checkDualResetAll(true);
+        checkResetAutoDetectBanner();
         checkRenderSheetStepper();
         checkFeedback('Set baru dimulai dari Lembar 1. Tekan Start Scanning Label untuk mulai.', false);
     }
@@ -4149,8 +4164,13 @@
         existing.appendChild(body);
     }
 
-    function checkSplitSetText(side, idx, text, boldLines, iconSummary) {
+    function checkSplitSetText(side, idx, text, boldLines, iconSummary, rawTextOverride) {
         checkSplitTexts[side][idx] = text;
+        if (rawTextOverride !== undefined) {
+            checkSplitRawTexts[side][idx] = String(rawTextOverride || '');
+        } else {
+            checkSplitRawTexts[side][idx] = (text === 'Label Kosong (Valid — tidak ada teks)') ? 'none' : String(text || '');
+        }
         checkSplitBoldLines[side][idx] = Array.isArray(boldLines) ? boldLines : [];
         checkSplitIconSummaries[side][idx] = (iconSummary && typeof iconSummary === 'object') ? iconSummary : null;
         var ids = checkSplitTextIds(side, idx);
@@ -4456,8 +4476,12 @@
                         idx,
                         isBlankSlot ? 'Label Kosong (Valid — tidak ada teks)' : txt,
                         isBlankSlot ? [] : (d.bold_lines || []),
-                        isBlankSlot ? null : (d.icon_summary || null)
+                        isBlankSlot ? null : (d.icon_summary || null),
+                        txt
                     );
+                    if (checkAllFourSplitsDone() && checkActivePool.count > 1) {
+                        checkRunAutoDetectReference();
+                    }
                     var eng = isBlankSlot ? 'Label kosong (valid)' : (d.engine ? ('engine ' + d.engine) : 'OCR success');
                     checkSplitSetMeta(side, idx, eng);
                     console.log('[CHECK SPLIT] success side=' + side + ' idx=' + idx + ' (' + txt.length + ' char)');
@@ -4523,6 +4547,9 @@
             checkSplitAbort(side, idx);
             checkSplitSaved[side][idx] = null;
             checkSplitTexts[side][idx] = '';
+            checkSplitRawTexts[side][idx] = '';
+            checkSplitBoldLines[side][idx] = [];
+            checkSplitIconSummaries[side][idx] = null;
             checkSplitSetBadge(side, idx, 'idle', 'Label ' + idx + ' · idle');
             checkSplitSetCheck(side, idx, false);
             checkSplitNavMark(side, idx, false);
@@ -4557,6 +4584,337 @@
         else checkSession2RenderTab();
     }
 
+    function checkGetSplitSignature() {
+        return [
+            checkSplitSessionCode || '',
+            checkSplitRawTexts.front[1] || '',
+            checkSplitRawTexts.front[2] || '',
+            checkSplitRawTexts.back[1] || '',
+            checkSplitRawTexts.back[2] || ''
+        ].join('|');
+    }
+
+    function checkAllFourSplitsDone() {
+        return !!(checkSplitNavDone.front[1] && checkSplitNavDone.front[2] &&
+                  checkSplitNavDone.back[1] && checkSplitNavDone.back[2]);
+    }
+
+    function checkLoadActivePool(token) {
+        if (!token) return Promise.resolve();
+        return fetch('/api/references/active-pool', {
+            headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' }
+        }).then(function (res) {
+            if (!res.ok) return null;
+            return res.json();
+        }).then(function (json) {
+            if (!json || !json.success || !json.data) return;
+            checkActivePool = {
+                primary_set_key: json.data.primary_set_key || null,
+                count: Number(json.data.count || 0),
+                max_pool: Number(json.data.max_pool || 10),
+                items: Array.isArray(json.data.items) ? json.data.items : []
+            };
+            if (checkActivePool.count <= 1) {
+                checkMatchMode = 'single';
+            } else if (checkMatchMode === 'single') {
+                checkMatchMode = 'manual_pool';
+            }
+            checkRenderPoolHeaderControls();
+        }).catch(function () {});
+    }
+
+    function checkRenderPoolHeaderControls() {
+        var wrap = document.getElementById('check-pool-wrap');
+        var sel = document.getElementById('check-pool-switcher');
+        var badge = document.getElementById('check-pool-badge');
+        var items = checkActivePool.items || [];
+        if (items.length <= 1) {
+            if (wrap) wrap.classList.add('hidden');
+            if (badge) badge.classList.add('hidden');
+            return;
+        }
+        if (badge) {
+            badge.textContent = 'Auto-deteksi · ' + items.length + ' set di Pool';
+            badge.classList.remove('hidden');
+        }
+        if (wrap && sel) {
+            wrap.classList.remove('hidden');
+            sel.innerHTML = '';
+            items.forEach(function (it) {
+                var opt = document.createElement('option');
+                opt.value = it.set_key;
+                opt.textContent = it.name + (it.sheet_count > 1 ? (' (' + it.sheet_count + 'L)') : '');
+                if (checkTemplateSetKey && it.set_key === checkTemplateSetKey) {
+                    opt.selected = true;
+                }
+                sel.appendChild(opt);
+            });
+            if (!sel.dataset.wired) {
+                sel.dataset.wired = '1';
+                sel.addEventListener('change', function () {
+                    var chosenKey = sel.value;
+                    if (!chosenKey) return;
+                    checkSwitchPoolReference(chosenKey, null, 'manual_pool', null);
+                });
+            }
+        }
+    }
+
+    function checkSwitchPoolReference(setKey, preloadedRefPayload, modeLabel, scoreVal) {
+        var token = checkGetToken();
+        if (!token || !setKey) return Promise.resolve(false);
+
+        var applyPayload = function (fullData) {
+            if (!fullData) return false;
+            checkCurrentSheet = 1;
+            checkInitRefSet(fullData, pickBackFromPayload(fullData, null));
+            checkMatchMode = modeLabel || 'manual_pool';
+            checkAutoMatchScore = (scoreVal !== undefined && scoreVal !== null) ? Number(scoreVal) : null;
+            checkRenderPoolHeaderControls();
+            var sel = document.getElementById('check-pool-switcher');
+            if (sel && checkTemplateSetKey) sel.value = checkTemplateSetKey;
+            var ovSel = document.getElementById('check-autodetect-select');
+            if (ovSel && checkTemplateSetKey) ovSel.value = checkTemplateSetKey;
+            return true;
+        };
+
+        if (preloadedRefPayload && preloadedRefPayload.id) {
+            return Promise.resolve(applyPayload(preloadedRefPayload));
+        }
+
+        return fetchLatestBySet(setKey, token).then(function (fullData) {
+            return applyPayload(fullData);
+        }).catch(function () {
+            return false;
+        });
+    }
+
+    function checkResetAutoDetectBanner() {
+        checkAutoDetectState = {
+            status: 'idle',
+            matchedSetKey: null,
+            confidence: null,
+            candidates: [],
+            resolvedForSignature: null,
+            inFlightPromise: null
+        };
+        checkAutoMatchScore = null;
+        checkMatchMode = (checkActivePool.count > 1) ? 'manual_pool' : 'single';
+        var banner = document.getElementById('check-autodetect-banner');
+        if (banner) banner.classList.add('hidden');
+        var choices = document.getElementById('check-autodetect-choices');
+        if (choices) { choices.innerHTML = ''; choices.classList.add('hidden'); }
+        var ovWrap = document.getElementById('check-autodetect-override-wrap');
+        if (ovWrap) ovWrap.classList.add('hidden');
+        var procBtn = document.getElementById('check-proceed-check');
+        if (procBtn) procBtn.disabled = false;
+    }
+
+    function checkRenderAutoDetectBanner() {
+        var banner = document.getElementById('check-autodetect-banner');
+        var titleEl = document.getElementById('check-autodetect-title');
+        var subEl = document.getElementById('check-autodetect-sub');
+        var ovWrap = document.getElementById('check-autodetect-override-wrap');
+        var ovSel = document.getElementById('check-autodetect-select');
+        var choicesEl = document.getElementById('check-autodetect-choices');
+        var procBtn = document.getElementById('check-proceed-check');
+        if (!banner) return;
+
+        if (checkActivePool.count <= 1 || checkCurrentSheet > 1 || checkSetCode) {
+            banner.classList.add('hidden');
+            if (procBtn) procBtn.disabled = false;
+            return;
+        }
+
+        var st = checkAutoDetectState.status;
+        if (st === 'idle' || st === 'single_active') {
+            banner.classList.add('hidden');
+            if (procBtn) procBtn.disabled = false;
+            return;
+        }
+
+        banner.classList.remove('hidden');
+        if (choicesEl) { choicesEl.innerHTML = ''; choicesEl.classList.add('hidden'); }
+
+        if (ovWrap && ovSel) {
+            ovWrap.classList.remove('hidden');
+            ovSel.innerHTML = '';
+            (checkActivePool.items || []).forEach(function (it) {
+                var o = document.createElement('option');
+                o.value = it.set_key;
+                o.textContent = it.name;
+                if (checkTemplateSetKey && it.set_key === checkTemplateSetKey) o.selected = true;
+                ovSel.appendChild(o);
+            });
+            if (!ovSel.dataset.wired) {
+                ovSel.dataset.wired = '1';
+                ovSel.addEventListener('change', function () {
+                    var chosen = ovSel.value;
+                    if (!chosen) return;
+                    var prevScore = checkAutoMatchScore;
+                    checkSwitchPoolReference(chosen, null, 'auto_override', prevScore).then(function () {
+                        checkAutoDetectState.status = 'confident';
+                        checkAutoDetectState.matchedSetKey = chosen;
+                        if (titleEl) {
+                            var nm = ovSel.options[ovSel.selectedIndex] ? ovSel.options[ovSel.selectedIndex].textContent : chosen;
+                            titleEl.textContent = 'Reference dipilih manual: ' + nm;
+                        }
+                        if (subEl) subEl.textContent = '(diubah dari hasil deteksi)';
+                        if (procBtn) procBtn.disabled = false;
+                        if (choicesEl) choicesEl.classList.add('hidden');
+                    });
+                });
+            }
+        }
+
+        if (st === 'detecting') {
+            banner.className = 'mt-3 rounded-xl border border-[#0284C7]/30 bg-sky-50 px-3.5 py-2.5 text-xs';
+            if (titleEl) titleEl.textContent = 'Mencocokkan kategori label terhadap Pool Aktif...';
+            if (subEl) subEl.textContent = '(' + checkActivePool.count + ' set)';
+            if (ovWrap) ovWrap.classList.add('hidden');
+            if (procBtn) procBtn.disabled = true;
+            return;
+        }
+
+        if (st === 'confident') {
+            var topCand = (checkAutoDetectState.candidates || [])[0] || {};
+            var pct = checkAutoDetectState.confidence !== null ? Math.round(checkAutoDetectState.confidence * 100) + '%' : '-';
+            banner.className = 'mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs';
+            if (titleEl) titleEl.textContent = 'Kategori terdeteksi: ' + (topCand.name || (currentRef && currentRef.name) || '-');
+            if (subEl) subEl.textContent = '(kecocokan ' + pct + ')';
+            if (procBtn) procBtn.disabled = false;
+            return;
+        }
+
+        if (st === 'ambiguous') {
+            banner.className = 'mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs';
+            if (titleEl) titleEl.textContent = 'Kandidat mirip — pilih kategori yang sesuai sebelum Process:';
+            if (subEl) subEl.textContent = '';
+            if (procBtn) procBtn.disabled = true;
+            if (choicesEl) {
+                choicesEl.classList.remove('hidden');
+                (checkAutoDetectState.candidates || []).slice(0, 3).forEach(function (c) {
+                    var btn = document.createElement('button');
+                    btn.type = 'button';
+                    var scPct = (c.score !== null && c.score !== undefined) ? (Math.round(c.score * 100) + '%') : '';
+                    btn.className = 'px-3 py-1.5 rounded-lg border border-amber-400 bg-white hover:bg-[#0284C7] hover:text-white hover:border-[#0284C7] text-xs font-semibold text-[#212529] transition cursor-pointer';
+                    btn.textContent = c.name + (scPct ? (' (' + scPct + ')') : '');
+                    btn.addEventListener('click', function () {
+                        checkSwitchPoolReference(c.set_key, null, 'ambiguous_picked', c.score).then(function () {
+                            checkAutoDetectState.status = 'confident';
+                            checkAutoDetectState.matchedSetKey = c.set_key;
+                            checkAutoDetectState.confidence = c.score;
+                            banner.className = 'mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs';
+                            if (titleEl) titleEl.textContent = 'Kategori dipilih: ' + c.name;
+                            if (subEl) subEl.textContent = scPct ? ('(' + scPct + ')') : '';
+                            choicesEl.classList.add('hidden');
+                            if (procBtn) procBtn.disabled = false;
+                        });
+                    });
+                    choicesEl.appendChild(btn);
+                });
+            }
+            return;
+        }
+
+        if (st === 'unknown') {
+            var bestScore = checkAutoDetectState.confidence !== null ? Math.round(checkAutoDetectState.confidence * 100) + '%' : '-';
+            banner.className = 'mt-3 rounded-xl border border-[#E04438]/40 bg-rose-50 px-3.5 py-2.5 text-xs';
+            if (titleEl) titleEl.textContent = 'Label tidak cocok dengan acuan mana pun di Pool Aktif (tertinggi ' + bestScore + ').';
+            if (subEl) subEl.textContent = 'Pilih manual di kanan atau Retake.';
+            if (procBtn) procBtn.disabled = true;
+            return;
+        }
+
+        banner.className = 'mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs';
+        if (titleEl) titleEl.textContent = 'Deteksi otomatis tidak tersedia — pilih kategori dari Pool Aktif.';
+        if (subEl) subEl.textContent = '';
+        if (procBtn) procBtn.disabled = false;
+    }
+
+    function checkRunAutoDetectReference() {
+        if (checkActivePool.count <= 1 || checkCurrentSheet > 1 || checkSetCode) {
+            return Promise.resolve({ status: 'single_active' });
+        }
+        if (!checkAllFourSplitsDone()) {
+            return Promise.resolve({ status: 'idle' });
+        }
+        var sig = checkGetSplitSignature();
+        if (checkAutoDetectState.resolvedForSignature === sig && checkAutoDetectState.status !== 'idle') {
+            return Promise.resolve({ status: checkAutoDetectState.status });
+        }
+        if (checkAutoDetectState.inFlightPromise) {
+            return checkAutoDetectState.inFlightPromise;
+        }
+
+        var token = checkGetToken();
+        if (!token) return Promise.resolve({ status: 'idle' });
+
+        checkAutoDetectState.status = 'detecting';
+        checkRenderAutoDetectBanner();
+
+        var payload = {
+            slot_texts: {
+                front1: checkSplitRawTexts.front[1] || '',
+                front2: checkSplitRawTexts.front[2] || '',
+                back1:  checkSplitRawTexts.back[1] || '',
+                back2:  checkSplitRawTexts.back[2] || ''
+            },
+            slot_icons: {
+                front1: checkSplitIconSummaries.front[1] || null,
+                front2: checkSplitIconSummaries.front[2] || null,
+                back1:  checkSplitIconSummaries.back[1] || null,
+                back2:  checkSplitIconSummaries.back[2] || null
+            }
+        };
+
+        var p = fetch('/api/check/detect-reference', {
+            method: 'POST',
+            headers: {
+                'Authorization': 'Bearer ' + token,
+                'Content-Type': 'application/json',
+                'Accept': 'application/json'
+            },
+            body: JSON.stringify(payload)
+        }).then(function (res) {
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return res.json();
+        }).then(function (json) {
+            var d = (json && json.data) ? json.data : {};
+            checkAutoDetectState.status = d.status || 'fallback_manual';
+            checkAutoDetectState.matchedSetKey = d.matched_set_key || null;
+            checkAutoDetectState.confidence = (d.confidence !== undefined && d.confidence !== null) ? Number(d.confidence) : null;
+            checkAutoDetectState.candidates = Array.isArray(d.candidates) ? d.candidates : [];
+            checkAutoDetectState.resolvedForSignature = sig;
+            checkAutoDetectState.inFlightPromise = null;
+
+            if (checkAutoDetectState.status === 'confident' && d.matched_set_key) {
+                return checkSwitchPoolReference(
+                    d.matched_set_key,
+                    d.matched_reference || null,
+                    'auto_confident',
+                    checkAutoDetectState.confidence
+                ).then(function () {
+                    checkRenderAutoDetectBanner();
+                    return d;
+                });
+            }
+            checkRenderAutoDetectBanner();
+            return d;
+        }).catch(function () {
+            checkAutoDetectState.status = 'fallback_manual';
+            checkAutoDetectState.matchedSetKey = null;
+            checkAutoDetectState.candidates = checkActivePool.items || [];
+            checkAutoDetectState.resolvedForSignature = sig;
+            checkAutoDetectState.inFlightPromise = null;
+            checkRenderAutoDetectBanner();
+            return { status: 'fallback_manual' };
+        });
+
+        checkAutoDetectState.inFlightPromise = p;
+        return p;
+    }
+
     // ===== Dual-side Scan UI Functions (UI only, mirrors Reference DUAL-SIDE) =====
     function checkDualResetAll(preserveSet) {
         // AUTO-DIRECT effortless (2026-10-09): Reset membatalkan semua auto pending + buka flag lagi.
@@ -4584,6 +4942,7 @@
         // Reset OCR split + sesi (full reset = pasangan baru berikutnya).
         try { checkSplitOcrResetSide('front'); } catch (e) {}
         try { checkSplitOcrResetSide('back'); } catch (e) {}
+        try { checkResetAutoDetectBanner(); } catch (e) {}
         checkSplitSessionCode = null;
         checkSession1Tab = 1;
         // PLAN_CHECKING_LABEL_BACK_SIDE_OCR B4: reset tab Sesi 2 ke Label 1.
@@ -4970,10 +5329,11 @@
         try { if (checkGetSplit('front', 1) && checkGetSplit('front', 2)) checkRenderSplitSide('front'); } catch (e) {}
         try { if (checkGetSplit('back', 1) && checkGetSplit('back', 2)) checkRenderSplitSide('back'); } catch (e) {}
         try { checkUpdateProcessAllState(); } catch (e) {}
-        // AUTO-DIRECT #3 effortless (2026-10-09): Capture Result tampil → auto Process.
+        // AUTO-DIRECT #3 effortless (2026-10-09): Capture Result tampil → tunggu auto-detect pool bila >1 set, lalu auto Process bila confident.
         try {
             checkAutoFired.toProcess = false; checkAutoClear('toProcess');
-            if (checkAutoEnabled()) {
+            var _triggerAutoProcessIfReady = function () {
+                if (!checkAutoEnabled()) return;
                 checkAutoTimers.toProcess = setTimeout(function () {
                     try {
                         var card = document.getElementById('check-dual-result-card');
@@ -4981,7 +5341,7 @@
                         if (!card || card.classList.contains('hidden')) return;
                         if (!acts || acts.classList.contains('hidden')) return;
                         var proc = document.getElementById('check-proceed-check');
-                        if (!proc) return;
+                        if (!proc || proc.disabled) return;
                         var ok4 = !!(checkGetSplit('front', 1) && checkGetSplit('front', 2)
                             && checkGetSplit('back', 1) && checkGetSplit('back', 2));
                         if (!ok4 || checkUploadInProgress) return;
@@ -4993,6 +5353,16 @@
                         proc.click();
                     } catch (e) { console.warn('[CHECK AUTO] toProcess failed', e); }
                 }, 1000);
+            };
+            if (checkActivePool.count > 1 && checkCurrentSheet === 1 && !checkSetCode && checkAllFourSplitsDone()) {
+                checkRunAutoDetectReference().then(function (detRes) {
+                    var st = detRes && detRes.status;
+                    if (st === 'confident' || st === 'single_active') {
+                        _triggerAutoProcessIfReady();
+                    }
+                });
+            } else {
+                _triggerAutoProcessIfReady();
             }
         } catch (e) {}
     }
@@ -5585,6 +5955,12 @@
         fd.append('batch_code', batchCode);
         fd.append('sheet_no', String(checkCurrentSheet || 1));
         fd.append('sheet_count', String(checkSheetCount || 1));
+        if (checkMatchMode) {
+            fd.append('match_mode', String(checkMatchMode));
+        }
+        if (checkAutoMatchScore !== null && !isNaN(Number(checkAutoMatchScore))) {
+            fd.append('auto_match_score', String(checkAutoMatchScore));
+        }
         if (checkSheetCount > 1) {
             fd.append('set_code', checkEnsureSetCode());
             checkPersistSetState();
@@ -6041,17 +6417,20 @@
                         } else {
                             checkInitRefSet(front, back);
                         }
+                        checkLoadActivePool(token);
                         initNotifDropdown();
                         checkInitScanControls();
                         checkTryRestoreSet(token);
                     }).catch(function () {
                         checkInitRefSet(front, back);
+                        checkLoadActivePool(token);
                         initNotifDropdown();
                         checkInitScanControls();
                         checkTryRestoreSet(token);
                     });
                 }
                 checkInitRefSet(front, back);
+                checkLoadActivePool(token);
                 initNotifDropdown();
                 checkInitScanControls();
                 checkTryRestoreSet(token);
@@ -6141,6 +6520,7 @@
             }
             initNotifDropdown();
             checkInitScanControls();
+            checkLoadActivePool(token);
             checkTryRestoreSet(token);
         }).catch(function (err) {
             if (err.message === 'UNAUTHORIZED') {

@@ -15,6 +15,13 @@ class UserActiveReference extends Model
         'user_id',
         'active_set_key',
         'reference_id',
+        'is_primary',
+        'sort_order',
+    ];
+
+    protected $casts = [
+        'is_primary' => 'boolean',
+        'sort_order' => 'integer',
     ];
 
     /**

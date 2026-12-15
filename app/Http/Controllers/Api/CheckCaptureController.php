@@ -8,6 +8,7 @@ use App\Models\CheckingSession;
 use App\Models\Reference;
 use App\Services\ActiveReferenceService;
 use App\Services\CheckStoragePath;
+use App\Services\ReferenceMatcherClient;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -41,6 +42,8 @@ class CheckCaptureController extends Controller
             'filenames.*'       => 'nullable|string|max:255',
             'slot_numbers'      => 'nullable|array|between:1,5',
             'slot_numbers.*'    => 'nullable|integer|min:1|max:5',
+            'match_mode'        => 'nullable|string|in:single,auto_confident,auto_override,ambiguous_picked,manual_pool',
+            'auto_match_score'  => 'nullable|numeric|min:0|max:1',
         ]);
 
         // Guard acuan aktif per-user: checking wajib punya acuan aktif (auto-default ke katalog global bila baru login)
@@ -148,21 +151,28 @@ class CheckCaptureController extends Controller
         $captures = [];
         $writtenPaths = [];
 
+        $matchMode = $validated['match_mode'] ?? null;
+        $autoMatchScore = array_key_exists('auto_match_score', $validated) && $validated['auto_match_score'] !== null
+            ? round((float) $validated['auto_match_score'], 4)
+            : null;
+
         try {
-            DB::transaction(function () use ($request, $reference, $batchCode, $setCode, $sheetNo, $sheetCount, $images, $filenames, $slots, $indices, &$session, &$captures, &$writtenPaths, $imageCount) {
+            DB::transaction(function () use ($request, $reference, $batchCode, $setCode, $sheetNo, $sheetCount, $matchMode, $autoMatchScore, $images, $filenames, $slots, $indices, &$session, &$captures, &$writtenPaths, $imageCount) {
                 $session = CheckingSession::create([
-                    'user_id'         => $request->user()->id,
-                    'reference_id'    => $reference->id,
-                    'batch_code'      => $batchCode,
-                    'set_code'        => $setCode,
-                    'sheet_no'        => $sheetNo,
-                    'sheet_count'     => $sheetCount,
-                    'template_id'     => $reference->template_id,
-                    'template_name'   => $reference->template_name,
-                    'template_width'  => $reference->template_width,
-                    'template_height' => $reference->template_height,
-                    'total_slots'     => $imageCount, // 1 new, compat sampai 5 old
-                    'status'          => 'pending',
+                    'user_id'          => $request->user()->id,
+                    'reference_id'     => $reference->id,
+                    'batch_code'       => $batchCode,
+                    'set_code'         => $setCode,
+                    'sheet_no'         => $sheetNo,
+                    'sheet_count'      => $sheetCount,
+                    'template_id'      => $reference->template_id,
+                    'template_name'    => $reference->template_name,
+                    'template_width'   => $reference->template_width,
+                    'template_height'  => $reference->template_height,
+                    'total_slots'      => $imageCount, // 1 new, compat sampai 5 old
+                    'status'           => 'pending',
+                    'match_mode'       => $matchMode,
+                    'auto_match_score' => $autoMatchScore,
                 ]);
 
                 // Sequential file write — loop sorted indices
@@ -1124,6 +1134,168 @@ class CheckCaptureController extends Controller
                 'set_status'       => $setStatus,
                 'set_verdict'      => $setVerdict,
                 'sheets'           => $sheets,
+            ],
+        ], 200);
+    }
+
+    /**
+     * Auto-deteksi kategori Reference dari Pool Aktif berdasarkan hasil teks & ikon split-preview.
+     *
+     * POST /api/check/detect-reference
+     */
+    public function detectReference(Request $request, ReferenceMatcherClient $matcher)
+    {
+        $validated = $request->validate([
+            'slot_texts'           => 'required|array',
+            'slot_texts.front1'    => 'nullable|string|max:20000',
+            'slot_texts.front2'    => 'nullable|string|max:20000',
+            'slot_texts.back1'     => 'nullable|string|max:20000',
+            'slot_texts.back2'     => 'nullable|string|max:20000',
+            'slot_icons'           => 'nullable|array',
+            'candidate_set_keys'   => 'nullable|array|max:15',
+            'candidate_set_keys.*' => 'required|string|max:64|regex:/^[A-Za-z0-9\-_]+$/',
+        ]);
+
+        $uid = (int) $request->user()->id;
+        $requestedKeys = $validated['candidate_set_keys'] ?? null;
+        $setKeys = !empty($requestedKeys)
+            ? array_values(array_unique(array_map('strval', $requestedKeys)))
+            : ActiveReferenceService::getActivePoolSetKeys($uid, true);
+
+        $candidates = [];
+        $metaByKey = [];
+        foreach ($setKeys as $sk) {
+            $cand = ActiveReferenceService::buildSheetOneMatchCandidate($sk);
+            if ($cand) {
+                $canonKey = $cand['set_key'];
+                if (!isset($metaByKey[$canonKey])) {
+                    $metaByKey[$canonKey] = $cand;
+                    $candidates[] = [
+                        'set_key'        => $canonKey,
+                        'name'           => $cand['name'],
+                        'sheet_count'    => $cand['sheet_count'],
+                        'match_keywords' => $cand['match_keywords'],
+                        'slots'          => $cand['slots'],
+                        'icons'          => $cand['icons'],
+                    ];
+                }
+            }
+        }
+
+        if (empty($candidates)) {
+            return response()->json([
+                'success' => false,
+                'error'   => 'no_active_reference',
+                'message' => 'Belum ada Reference aktif di Pool. Pilih atau aktifkan minimal 1 Reference terlebih dahulu.',
+            ], 422);
+        }
+
+        // Fast-path: jika Pool hanya berisi 1 set, langsung kembalikan tanpa panggil FastAPI (0 ms overhead).
+        if (count($candidates) === 1) {
+            $only = $candidates[0];
+            $meta = $metaByKey[$only['set_key']];
+            $fullRef = ActiveReferenceService::buildFullSetPayloadForSetKey($only['set_key'], $uid);
+
+            return response()->json([
+                'success' => true,
+                'data'    => [
+                    'status'            => 'single_active',
+                    'matched_set_key'   => $only['set_key'],
+                    'confidence'        => 1.0,
+                    'margin'            => 1.0,
+                    'pool_count'        => 1,
+                    'matched_reference' => $fullRef,
+                    'candidates'        => [[
+                        'set_key'      => $only['set_key'],
+                        'reference_id' => $meta['reference_id'],
+                        'name'         => $meta['name'],
+                        'template_id'  => $meta['template_id'],
+                        'sheet_count'  => $meta['sheet_count'],
+                        'score'        => 1.0,
+                    ]],
+                ],
+            ], 200);
+        }
+
+        $slotTexts = [
+            'front1' => (string) ($validated['slot_texts']['front1'] ?? ''),
+            'front2' => (string) ($validated['slot_texts']['front2'] ?? ''),
+            'back1'  => (string) ($validated['slot_texts']['back1'] ?? ''),
+            'back2'  => (string) ($validated['slot_texts']['back2'] ?? ''),
+        ];
+        $slotIcons = $validated['slot_icons'] ?? null;
+
+        $res = $matcher->matchReference($slotTexts, $candidates, $slotIcons);
+
+        if (!$res['success'] || empty($res['data'])) {
+            $fallbackCandidates = array_map(function ($c) use ($metaByKey) {
+                $m = $metaByKey[$c['set_key']] ?? [];
+                return [
+                    'set_key'      => $c['set_key'],
+                    'reference_id' => $m['reference_id'] ?? null,
+                    'name'         => $c['name'],
+                    'template_id'  => $m['template_id'] ?? '-',
+                    'sheet_count'  => $c['sheet_count'],
+                    'score'        => null,
+                ];
+            }, $candidates);
+
+            return response()->json([
+                'success' => true,
+                'data'    => [
+                    'status'            => 'fallback_manual',
+                    'matched_set_key'   => null,
+                    'confidence'        => 0.0,
+                    'margin'            => 0.0,
+                    'pool_count'        => count($candidates),
+                    'fallback_reason'   => $res['error'] ?? 'FastAPI matcher unavailable',
+                    'matched_reference' => null,
+                    'candidates'        => $fallbackCandidates,
+                ],
+            ], 200);
+        }
+
+        $matchData = $res['data'];
+        $status = (string) ($matchData['status'] ?? 'unknown');
+        $matchedKey = $matchData['matched_set_key'] ?? null;
+
+        $enrichedCandidates = [];
+        foreach (($matchData['candidates'] ?? []) as $candOut) {
+            $sk = $candOut['set_key'] ?? '';
+            $meta = $metaByKey[$sk] ?? [];
+            $enrichedCandidates[] = array_merge($candOut, [
+                'reference_id' => $meta['reference_id'] ?? null,
+                'template_id'  => $meta['template_id'] ?? '-',
+            ]);
+        }
+
+        $matchedRefPayload = null;
+        if ($status === 'confident' && !empty($matchedKey)) {
+            $matchedRefPayload = ActiveReferenceService::buildFullSetPayloadForSetKey((string) $matchedKey, $uid);
+        }
+
+        Log::info('[CHECK] detect-reference', [
+            'user_id'         => $uid,
+            'pool_count'      => count($candidates),
+            'status'          => $status,
+            'matched_set_key' => $matchedKey,
+            'confidence'      => $matchData['confidence'] ?? null,
+            'margin'          => $matchData['margin'] ?? null,
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'data'    => [
+                'status'            => $status,
+                'matched_set_key'   => $matchedKey,
+                'confidence'        => (float) ($matchData['confidence'] ?? 0.0),
+                'margin'            => (float) ($matchData['margin'] ?? 0.0),
+                'min_score'         => (float) ($matchData['min_score'] ?? 0.70),
+                'min_margin'        => (float) ($matchData['min_margin'] ?? 0.05),
+                'pool_count'        => count($candidates),
+                'elapsed_ms'        => $matchData['elapsed_ms'] ?? null,
+                'matched_reference' => $matchedRefPayload,
+                'candidates'        => $enrichedCandidates,
             ],
         ], 200);
     }

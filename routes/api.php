@@ -55,6 +55,8 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/references', [ReferenceController::class, 'index'])->middleware('throttle:references-read');
     Route::get('/references/latest', [ReferenceController::class, 'latest'])->middleware('throttle:references-read');
+    Route::get('/references/active-pool', [ReferenceController::class, 'activePool'])->middleware('throttle:references-read');
+    Route::post('/references/active-pool', [ReferenceController::class, 'updateActivePool'])->middleware('throttle:references-write');
     Route::get('/references/session/{session_key}', [ReferenceController::class, 'session'])->middleware('throttle:references-read');
     Route::delete('/references/session/{session_key}', [ReferenceController::class, 'destroySession'])->middleware('throttle:references-write');
     // Library Global FastAPI — WAJIB sebelum /references/{reference} agar tidak tertangkap sebagai {reference}=library
@@ -83,6 +85,8 @@ Route::middleware('auth:sanctum')->group(function () {
     // Opsi C (Snap & Auto-Detect OpenCV): deteksi & pelurusan wilayah label
     Route::post('/check/detect-regions', [ReferenceController::class, 'detectRegions'])
         ->middleware('throttle:detect-regions');
+    Route::post('/check/detect-reference', [CheckCaptureController::class, 'detectReference'])
+        ->middleware('throttle:split-preview');
     // FIX 429 (2026-10-08): named limiter per-route agar polling status
     // tidak memakan kuota preview. Definisi di RouteServiceProvider.
     Route::post('/check/split-preview', [CheckSplitOcrController::class, 'preview'])

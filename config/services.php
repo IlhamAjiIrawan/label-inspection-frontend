@@ -74,12 +74,14 @@ return [
     ],
 
     'check_ocr' => [
-        'ocr_url'      => env('CHECK_OCR_URL', 'http://127.0.0.1:9000/api/check/process'),
+        'ocr_url'       => env('CHECK_OCR_URL', 'http://127.0.0.1:9000/api/check/process'),
+        'match_url'     => env('CHECK_MATCH_REF_URL', 'http://127.0.0.1:9000/api/check/match-reference'),
+        'match_timeout' => (int) env('CHECK_MATCH_REF_TIMEOUT', 5),
         // Tuning RapidOCR (2026-09-12): trigger batch 5 slot bisa antre di engine
         // lock FastAPI (medium ~5.4s/slot). ACK tetap cepat, tapi longgarkan default.
-        'timeout'      => (int) env('CHECK_OCR_TIMEOUT', 30),
-        'api_key'      => env('CHECK_OCR_API_KEY', env('CHECK_EXTERNAL_API_KEY', env('OCR_CALLBACK_API_KEY', 'label-inspection-2026-key'))),
-        'callback_url' => env('CHECK_OCR_CALLBACK_URL', 'http://127.0.0.1:8000/api/check/ocr/callback'),
+        'timeout'       => (int) env('CHECK_OCR_TIMEOUT', 30),
+        'api_key'       => env('CHECK_OCR_API_KEY', env('CHECK_EXTERNAL_API_KEY', env('OCR_CALLBACK_API_KEY', 'label-inspection-2026-key'))),
+        'callback_url'  => env('CHECK_OCR_CALLBACK_URL', 'http://127.0.0.1:8000/api/check/ocr/callback'),
     ],
 
     'check_compare' => [

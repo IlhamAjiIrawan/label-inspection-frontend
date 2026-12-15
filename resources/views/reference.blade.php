@@ -184,6 +184,10 @@
                         <span class="text-xs font-semibold text-[#5B6673]">Daftar set reference</span>
                         <span id="choose-set-count" class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white border border-[#DCE1E7] text-[#141A21] tabular-nums">0 set</span>
                     </div>
+                    <div id="choose-pool-bar" class="hidden px-4 py-2 bg-[#EFF6FA] border-b border-[#DCE1E7] flex items-center justify-between gap-2 text-[11px]">
+                        <span id="choose-pool-summary" class="font-semibold text-[#0B6E99] tabular-nums">Pool Aktif: 0 set</span>
+                        <a href="/check" class="font-semibold text-[#0B6E99] hover:underline">Buka Check</a>
+                    </div>
 
                     <div id="choose-list" role="listbox" aria-label="Daftar set reference"
                          class="divide-y divide-[#EEF1F4] max-h-[360px] lg:max-h-[540px] overflow-y-auto"></div>
@@ -227,10 +231,16 @@
                         <p id="choose-insp-note" class="mt-3 text-xs text-[#5B6673]"></p>
 
                         <div class="mt-5 pt-4 border-t border-[#EEF1F4] flex flex-wrap items-center justify-between gap-2.5">
-                            <button id="choose-insp-use-btn" type="button"
-                                    class="flex-1 sm:flex-none min-w-[200px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#0B6E99] hover:bg-[#08587B] text-white text-sm font-semibold transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed">
-                                Gunakan Reference
-                            </button>
+                            <div class="flex-1 sm:flex-none flex flex-wrap items-center gap-2">
+                                <button id="choose-insp-use-btn" type="button"
+                                        class="flex-1 sm:flex-none min-w-[180px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#0B6E99] hover:bg-[#08587B] text-white text-sm font-semibold transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed">
+                                    Gunakan Reference
+                                </button>
+                                <button id="choose-insp-pool-btn" type="button" title="Tambahkan atau keluarkan set ini dari Pool Aktif untuk deteksi otomatis"
+                                        class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#0B6E99]/40 bg-[#EFF6FA] text-[#0B6E99] hover:bg-[#0B6E99] hover:text-white text-xs font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed">
+                                    + Tambah ke Pool
+                                </button>
+                            </div>
                             <div class="flex flex-wrap items-center gap-2">
                                 <button id="choose-insp-rename-btn" type="button" title="Ubah nama set reference ini"
                                         class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#DCE1E7] text-[#141A21] hover:text-[#0B6E99] hover:border-[#0B6E99]/40 hover:bg-[#EFF6FA] text-xs font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed">
@@ -1064,6 +1074,12 @@
                     <label for="refname-input" class="mt-4 block text-xs font-semibold text-[#212529]">Nama reference label</label>
                     <input id="refname-input" type="text" maxlength="80" minlength="3" autocomplete="off" placeholder="Test 1"
                            class="mt-1.5 w-full px-4 py-2.5 rounded-xl bg-white border border-[#6C757D]/30 text-base text-[#212529] placeholder-[#6C757D]/60 focus:outline-none focus:ring-2 focus:ring-[#0284C7]" />
+                    <div id="refname-keywords-wrap" class="hidden mt-3">
+                        <label for="refname-keywords-input" class="block text-xs font-semibold text-[#212529]">Kata kunci pembeda <span class="font-normal text-[#6C757D]">(opsional)</span></label>
+                        <input id="refname-keywords-input" type="text" maxlength="255" autocomplete="off" placeholder="Misal: SIZE M, POLO-2026"
+                               class="mt-1 w-full px-3.5 py-2 rounded-xl bg-white border border-[#6C757D]/30 text-sm text-[#212529] placeholder-[#6C757D]/60 focus:outline-none focus:ring-2 focus:ring-[#0284C7]" />
+                        <p class="mt-1 text-[11px] text-[#6C757D]">Membantu auto-deteksi saat membedakan beberapa ukuran atau style di Pool Aktif.</p>
+                    </div>
                     <p id="refname-error" class="hidden mt-2 text-xs font-medium text-[#E04438]"></p>
                     <div class="mt-5 flex items-center gap-2">
                         <button id="refname-cancel" type="button"

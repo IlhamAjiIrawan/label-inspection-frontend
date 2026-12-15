@@ -32,7 +32,7 @@
     // Session Detail Modal Elements
     var dashSessionModal, dashModalClose, dashModalCloseBtn, dashModalTitle;
     var dashModalVerdictBadge, dashModalSetBadge, dashModalLoading, dashModalError, dashModalContent;
-    var dashModalRef, dashModalOperator, dashModalTime, dashModalSummary, dashModalSlots, dashModalResumeLink;
+    var dashModalRef, dashModalMatchNote, dashModalOperator, dashModalTime, dashModalSummary, dashModalSlots, dashModalResumeLink;
     var modalBlobUrls = [];
     var modalAbort = null;
 
@@ -94,6 +94,7 @@
         dashModalError = document.getElementById('dash-modal-error');
         dashModalContent = document.getElementById('dash-modal-content');
         dashModalRef = document.getElementById('dash-modal-ref');
+        dashModalMatchNote = document.getElementById('dash-modal-match-note');
         dashModalOperator = document.getElementById('dash-modal-operator');
         dashModalTime = document.getElementById('dash-modal-time');
         dashModalSummary = document.getElementById('dash-modal-summary');
@@ -390,6 +391,33 @@
             if (refObj && refObj.template_id) refLabel += ' (' + refObj.template_id + ')';
             dashModalRef.textContent = refLabel;
             dashModalRef.title = refLabel;
+        }
+        if (dashModalMatchNote) {
+            var matchMode = sess.match_mode ? String(sess.match_mode) : '';
+            var rawScore = (sess.auto_match_score !== undefined && sess.auto_match_score !== null)
+                ? Number(sess.auto_match_score)
+                : null;
+            var scorePct = (rawScore !== null && !isNaN(rawScore))
+                ? (Math.round((rawScore <= 1 ? rawScore * 100 : rawScore)) + '%')
+                : '';
+            var matchNote = '';
+            if (matchMode === 'auto_confident') {
+                matchNote = 'Deteksi otomatis' + (scorePct ? ' (' + scorePct + ')' : '');
+            } else if (matchMode === 'ambiguous_picked') {
+                matchNote = 'Dipilih dari kandidat ambigu' + (scorePct ? ' (' + scorePct + ')' : '');
+            } else if (matchMode === 'auto_override') {
+                matchNote = 'Diubah manual dari hasil deteksi';
+            } else if (matchMode === 'manual_pool') {
+                matchNote = 'Dipilih dari Pool Aktif';
+            }
+            if (matchNote) {
+                dashModalMatchNote.textContent = matchNote;
+                dashModalMatchNote.title = matchNote;
+                dashModalMatchNote.classList.remove('hidden');
+            } else {
+                dashModalMatchNote.textContent = '';
+                dashModalMatchNote.classList.add('hidden');
+            }
         }
 
         if (dashModalOperator) {

@@ -29,6 +29,8 @@ class CheckingSession extends Model
         'notes',
         // Visual Compare Mode (PLAN_VISUAL_COMPARE_MODE §7)
         'compare_status',
+        'match_mode',
+        'auto_match_score',
         'compare_summary',
         'compared_at',
         'external_status',
@@ -47,6 +49,7 @@ class CheckingSession extends Model
         'total_slots'            => 'integer',
         'retry_count'            => 'integer',
         'compare_summary'        => 'array',
+        'auto_match_score'       => 'float',
         'compared_at'            => 'datetime',
         'external_response'      => 'array',
         'external_dispatched_at' => 'datetime',

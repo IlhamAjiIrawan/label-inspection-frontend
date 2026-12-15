@@ -53,8 +53,16 @@
             <div id="check-notif-bar" class="flex items-center gap-3 bg-[#E9ECEF] border border-[#6C757D]/20 rounded-xl px-4 py-3.5 shadow-sm">
                 <span id="check-notif-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-500 flex-shrink-0"></span>
                 <div class="flex-1 min-w-0">
-                    <h2 class="text-sm font-bold text-[#212529] leading-none">Reference Acuan</h2>
-                    <p id="check-notif-subtitle" class="text-xs text-[#6C757D] truncate">-</p>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <h2 class="text-sm font-bold text-[#212529] leading-none">Reference Acuan</h2>
+                        <span id="check-pool-badge" class="hidden text-[11px] font-medium text-[#0284C7]">Pool Aktif</span>
+                    </div>
+                    <p id="check-notif-subtitle" class="text-xs text-[#6C757D] truncate mt-0.5">-</p>
+                </div>
+                <div id="check-pool-wrap" class="hidden flex items-center gap-2 shrink-0">
+                    <select id="check-pool-switcher" aria-label="Pilih Reference dari Pool Aktif"
+                            class="h-8 max-w-[200px] sm:max-w-[240px] rounded-lg border border-[#6C757D]/30 bg-[#F8F9FA] px-2.5 text-xs font-semibold text-[#212529] focus:outline-none focus:ring-2 focus:ring-[#0284C7]">
+                    </select>
                 </div>
                 <button id="check-notif-toggle" type="button" aria-expanded="false" aria-controls="check-notif-dropdown"
                         class="flex-shrink-0 inline-flex items-center justify-center w-8 h-8 rounded-lg border border-[#6C757D]/20 bg-[#F8F9FA] hover:bg-white text-[#212529] transition focus:outline-none focus:ring-2 focus:ring-sky-300">
@@ -716,6 +724,23 @@
                     </div>
 
                     <p id="check-dual-result-meta" class="mt-3 text-xs text-[#6C757D]">-</p>
+                </div>
+
+                {{-- Banner Auto-Deteksi Kategori Reference (muncul bila Pool Aktif > 1 set) --}}
+                <div id="check-autodetect-banner" class="hidden mt-3 rounded-xl border px-3.5 py-2.5 text-xs">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="min-w-0 flex-1">
+                            <span id="check-autodetect-title" class="font-semibold text-[#212529]">Mendeteksi kategori reference...</span>
+                            <span id="check-autodetect-sub" class="ml-1.5 text-[#6C757D]"></span>
+                        </div>
+                        <div id="check-autodetect-override-wrap" class="hidden flex items-center gap-1.5 shrink-0">
+                            <label for="check-autodetect-select" class="text-[11px] text-[#6C757D]">Ganti:</label>
+                            <select id="check-autodetect-select"
+                                    class="h-7 max-w-[190px] rounded-lg border border-[#6C757D]/30 bg-white px-2 text-[11px] font-semibold text-[#212529] focus:outline-none focus:ring-2 focus:ring-[#0284C7]">
+                            </select>
+                        </div>
+                    </div>
+                    <div id="check-autodetect-choices" class="hidden mt-2 flex flex-wrap items-center gap-1.5"></div>
                 </div>
 
                 {{-- Aksi preview gabungan — Process tahap berikutnya (inert, UI saja) --}}

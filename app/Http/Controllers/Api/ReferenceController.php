@@ -700,12 +700,17 @@ class ReferenceController extends Controller
 
     /**
      * Format 1 baris Reference untuk response JSON Choose/Detail/Check
-     * dengan flag `active` per-user dan metadata pembuat.
+     * dengan flag `active` (primary), `in_pool` per-user, dan metadata pembuat.
      */
-    private function formatReferenceItem(Reference $ref, ?string $activeSetKey): array
+    private function formatReferenceItem(Reference $ref, ?string $activeSetKey, array $poolKeys = []): array
     {
         $arr = $ref->toArray();
-        $arr['active'] = ActiveReferenceService::isRowActiveForUser($ref, $activeSetKey);
+        $isPrimary = ActiveReferenceService::isRowActiveForUser($ref, $activeSetKey);
+        $arr['active'] = $isPrimary;
+        $arr['is_primary'] = $isPrimary;
+        $arr['in_pool'] = !empty($poolKeys)
+            ? ActiveReferenceService::isRowInPool($ref, $poolKeys)
+            : $isPrimary;
         $arr['ocr_result'] = $ref->ocrResult ? $ref->ocrResult->toArray() : null;
         $arr['image_url'] = '/api/references/' . $ref->id . '/image';
         $arr['created_by_name'] = $ref->user ? $ref->user->name : null;
@@ -782,11 +787,12 @@ class ReferenceController extends Controller
         }
 
         $activeSetKey = ActiveReferenceService::getActiveSetKey($uid, true);
+        $poolKeys = ActiveReferenceService::getActivePoolSetKeys($uid, false);
 
         Log::info('[REF] index', ['user_id' => $uid, 'scope' => $scope, 'count' => $pageItems->count()]);
 
-        $data = $pageItems->map(function ($ref) use ($activeSetKey) {
-            return $this->formatReferenceItem($ref, $activeSetKey);
+        $data = $pageItems->map(function ($ref) use ($activeSetKey, $poolKeys) {
+            return $this->formatReferenceItem($ref, $activeSetKey, $poolKeys);
         })->all();
 
         return response()->json([
@@ -797,6 +803,12 @@ class ReferenceController extends Controller
                 'per_page'     => $refs->perPage(),
                 'total'        => $refs->total(),
                 'last_page'    => $refs->lastPage(),
+                'active_pool'  => [
+                    'primary_set_key' => $activeSetKey,
+                    'set_keys'        => $poolKeys,
+                    'count'           => count($poolKeys),
+                    'max_pool'        => ActiveReferenceService::MAX_ACTIVE_POOL,
+                ],
             ],
         ], 200);
     }
@@ -818,10 +830,11 @@ class ReferenceController extends Controller
         }
 
         $activeSetKey = ActiveReferenceService::getActiveSetKey($uid, true);
+        $poolKeys = ActiveReferenceService::getActivePoolSetKeys($uid, false);
 
         Log::info('[REF] show', ['user_id' => $uid, 'reference_id' => $ref->id]);
 
-        $payload = $this->formatReferenceItem($ref, $activeSetKey);
+        $payload = $this->formatReferenceItem($ref, $activeSetKey, $poolKeys);
         try {
             $sk = trim((string) ($ref->session_key ?? ''));
             if ($sk !== '') {
@@ -830,8 +843,8 @@ class ReferenceController extends Controller
                     ->where('session_key', $sk)
                     ->where('id', '!=', $ref->id)
                     ->get();
-                $payload['pair'] = $siblings->map(function ($s) use ($activeSetKey) {
-                    return $this->formatReferenceItem($s, $activeSetKey);
+                $payload['pair'] = $siblings->map(function ($s) use ($activeSetKey, $poolKeys) {
+                    return $this->formatReferenceItem($s, $activeSetKey, $poolKeys);
                 })->all();
                 $payload['session_key'] = $sk;
             } else {
@@ -848,17 +861,25 @@ class ReferenceController extends Controller
     }
 
     /**
-     * Ubah nama Reference (diizinkan untuk Admin maupun Operator QC).
-     * PATCH /api/references/{reference} {name, apply_to_set?}
-     * - Validasi 3..80 selaras FastAPI.
+     * Ubah nama Reference dan/atau match_keywords (diizinkan untuk Admin maupun Operator QC).
+     * PATCH /api/references/{reference} {name?, match_keywords?, apply_to_set?}
+     * - Validasi 3..80 selaras FastAPI untuk name.
      * - Sinkron best-effort ke library FastAPI bila baris menautkan fastapi_ref_id.
      */
     public function update(Request $request, $id)
     {
         $validated = $request->validate([
-            'name'         => 'required|string|min:3|max:80',
-            'apply_to_set' => 'nullable|boolean',
+            'name'           => 'sometimes|required|string|min:3|max:80',
+            'match_keywords' => 'nullable|string|max:255',
+            'apply_to_set'   => 'nullable|boolean',
         ]);
+
+        if (!array_key_exists('name', $validated) && !array_key_exists('match_keywords', $validated)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Minimal isi name atau match_keywords.',
+            ], 422);
+        }
 
         $ref = Reference::find($id);
         if (!$ref) {
@@ -868,12 +889,22 @@ class ReferenceController extends Controller
             ], 404);
         }
 
-        $clean = mb_substr(trim((string) $validated['name']), 0, 80);
-        if (mb_strlen($clean) < 3) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Nama minimal 3 karakter.',
-            ], 422);
+        $updates = [];
+        $clean = null;
+        if (array_key_exists('name', $validated)) {
+            $clean = mb_substr(trim((string) $validated['name']), 0, 80);
+            if (mb_strlen($clean) < 3) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Nama minimal 3 karakter.',
+                ], 422);
+            }
+            $updates['name'] = $clean;
+        }
+
+        if (array_key_exists('match_keywords', $validated)) {
+            $kw = trim((string) ($validated['match_keywords'] ?? ''));
+            $updates['match_keywords'] = $kw !== '' ? mb_substr($kw, 0, 255) : null;
         }
 
         $applyToSet = $request->boolean('apply_to_set', false);
@@ -882,11 +913,13 @@ class ReferenceController extends Controller
 
         if ($applyToSet && $setKey !== '') {
             $setRows = Reference::forSet($setKey)->get(['id', 'fastapi_ref_id']);
-            Reference::forSet($setKey)->update(['name' => $clean]);
-            $fastapiIds = $setRows->pluck('fastapi_ref_id')->filter()->unique()->values()->all();
+            Reference::forSet($setKey)->update($updates);
+            if ($clean !== null) {
+                $fastapiIds = $setRows->pluck('fastapi_ref_id')->filter()->unique()->values()->all();
+            }
         } else {
-            $ref->update(['name' => $clean]);
-            if (!empty($ref->fastapi_ref_id)) {
+            $ref->update($updates);
+            if ($clean !== null && !empty($ref->fastapi_ref_id)) {
                 $fastapiIds = [(string) $ref->fastapi_ref_id];
             }
         }
@@ -895,7 +928,7 @@ class ReferenceController extends Controller
 
         // Sinkron nama ke library global bila tertaut (best effort, timeout pendek di client).
         $librarySynced = null;
-        if (!empty($fastapiIds)) {
+        if ($clean !== null && !empty($fastapiIds)) {
             try {
                 $library = new FastApiReferenceLibrary();
                 $anySynced = false;
@@ -914,16 +947,16 @@ class ReferenceController extends Controller
             }
         }
 
-        Log::info('[REF] rename ok', [
+        Log::info('[REF] update ok', [
             'user_id'      => $request->user()->id,
             'reference_id' => $ref->id,
             'apply_to_set' => $applyToSet,
-            'name'         => $clean,
+            'updates'      => array_keys($updates),
         ]);
 
         return response()->json([
             'success' => true,
-            'message' => 'Nama reference berhasil diperbarui.',
+            'message' => $clean !== null ? 'Nama reference berhasil diperbarui.' : 'Metadata reference berhasil diperbarui.',
             'data'    => array_merge($ref->fresh()->toArray(), ['library_synced' => $librarySynced]),
         ], 200);
     }
@@ -989,7 +1022,7 @@ class ReferenceController extends Controller
 
     /**
      * Aktifkan 1 sesi/set acuan khusus untuk user yang login di user_active_references.
-     * POST /api/references/activate  {ids: [int]} | {session_key: string} | {template_set_key: string}
+     * POST /api/references/activate  {ids: [int]} | {session_key: string} | {template_set_key: string}, mode?: replace|add
      */
     public function activate(Request $request)
     {
@@ -998,9 +1031,11 @@ class ReferenceController extends Controller
             'ids.*'            => 'required|integer|min:1|distinct',
             'session_key'      => 'sometimes|required|string|max:64|regex:/^[A-Za-z0-9\-_]+$/',
             'template_set_key' => 'sometimes|required|string|max:64|regex:/^[A-Za-z0-9\-_]+$/',
+            'mode'             => 'nullable|string|in:replace,add',
         ]);
 
         $uid = (int) $request->user()->id;
+        $mode = $validated['mode'] ?? 'replace';
 
         $keyInput = !empty($validated['template_set_key'])
             ? $validated['template_set_key']
@@ -1015,12 +1050,24 @@ class ReferenceController extends Controller
                     'message' => 'Reference tidak ditemukan',
                 ], 404);
             }
-            $activeIds = $this->activateSession($uid, $sessionKey);
-            Log::info('[REF] activate ok (by session/set)', ['user_id' => $uid, 'key' => $sessionKey, 'active_ids' => $activeIds]);
+            if ($mode === 'add') {
+                $res = ActiveReferenceService::addToPool($uid, $sessionKey, true);
+                if (!$res['ok']) {
+                    return response()->json([
+                        'success' => false,
+                        'error'   => $res['error'] ?? 'pool_error',
+                        'message' => $res['message'],
+                    ], ($res['error'] ?? '') === 'not_found' ? 404 : 422);
+                }
+                $activeIds = $res['active_ids'] ?? [];
+            } else {
+                $activeIds = $this->activateSession($uid, $sessionKey);
+            }
+            Log::info('[REF] activate ok (by session/set)', ['user_id' => $uid, 'key' => $sessionKey, 'mode' => $mode, 'active_ids' => $activeIds]);
             return response()->json([
                 'success' => true,
                 'message' => 'Reference acuan diaktifkan.',
-                'data'    => ['active_ids' => $activeIds, 'session_key' => $sessionKey],
+                'data'    => ['active_ids' => $activeIds, 'session_key' => $sessionKey, 'mode' => $mode],
             ], 200);
         }
 
@@ -1065,14 +1112,99 @@ class ReferenceController extends Controller
         }
         $sessionKey = array_keys($setKeys)[0];
 
-        // Aktifkan SELURUH set/sesi khusus untuk user ini di user_active_references.
-        $activeIds = ActiveReferenceService::activateSetForUser($uid, $sessionKey, (int) $ids[0]);
-        Log::info('[REF] activate ok', ['user_id' => $uid, 'session_key' => $sessionKey, 'active_ids' => $activeIds, 'requested_ids' => $ids]);
+        if ($mode === 'add') {
+            $res = ActiveReferenceService::addToPool($uid, $sessionKey, true, (int) $ids[0]);
+            if (!$res['ok']) {
+                return response()->json([
+                    'success' => false,
+                    'error'   => $res['error'] ?? 'pool_error',
+                    'message' => $res['message'],
+                ], ($res['error'] ?? '') === 'not_found' ? 404 : 422);
+            }
+            $activeIds = $res['active_ids'] ?? [];
+        } else {
+            $activeIds = ActiveReferenceService::activateSetForUser($uid, $sessionKey, (int) $ids[0], 'replace');
+        }
+        Log::info('[REF] activate ok', ['user_id' => $uid, 'session_key' => $sessionKey, 'mode' => $mode, 'active_ids' => $activeIds, 'requested_ids' => $ids]);
 
         return response()->json([
             'success' => true,
             'message' => 'Reference acuan diaktifkan.',
-            'data'    => ['active_ids' => $activeIds, 'session_key' => $sessionKey],
+            'data'    => ['active_ids' => $activeIds, 'session_key' => $sessionKey, 'mode' => $mode],
+        ], 200);
+    }
+
+    /**
+     * Ambil daftar Pool Reference Aktif milik user saat ini.
+     * GET /api/references/active-pool
+     */
+    public function activePool(Request $request)
+    {
+        $uid = (int) $request->user()->id;
+        $pool = ActiveReferenceService::getActivePoolForUser($uid, true);
+
+        return response()->json([
+            'success' => true,
+            'data'    => $pool,
+        ], 200);
+    }
+
+    /**
+     * Kelola Pool Reference Aktif milik user (add / remove / sync / set_primary).
+     * POST /api/references/active-pool
+     */
+    public function updateActivePool(Request $request)
+    {
+        $validated = $request->validate([
+            'action'          => 'required|string|in:add,remove,sync,set_primary',
+            'set_key'         => 'required_unless:action,sync|string|max:64|regex:/^[A-Za-z0-9\-_]+$/',
+            'make_primary'    => 'nullable|boolean',
+            'set_keys'        => 'required_if:action,sync|array|max:' . ActiveReferenceService::MAX_ACTIVE_POOL,
+            'set_keys.*'      => 'required|string|max:64|regex:/^[A-Za-z0-9\-_]+$/',
+            'primary_set_key' => 'nullable|string|max:64|regex:/^[A-Za-z0-9\-_]+$/',
+        ]);
+
+        $uid = (int) $request->user()->id;
+        $action = $validated['action'];
+
+        if ($action === 'add') {
+            $res = ActiveReferenceService::addToPool(
+                $uid,
+                $validated['set_key'],
+                $request->boolean('make_primary', false)
+            );
+        } elseif ($action === 'remove') {
+            $res = ActiveReferenceService::removeFromPool($uid, $validated['set_key']);
+        } elseif ($action === 'set_primary') {
+            $res = ActiveReferenceService::setPrimaryInPool($uid, $validated['set_key']);
+        } else {
+            $res = ActiveReferenceService::syncPool(
+                $uid,
+                $validated['set_keys'] ?? [],
+                $validated['primary_set_key'] ?? null
+            );
+        }
+
+        if (!$res['ok']) {
+            $errCode = $res['error'] ?? 'pool_error';
+            $httpCode = $errCode === 'not_found' ? 404 : 422;
+            return response()->json([
+                'success' => false,
+                'error'   => $errCode,
+                'message' => $res['message'],
+            ], $httpCode);
+        }
+
+        Log::info('[REF] active-pool updated', [
+            'user_id' => $uid,
+            'action'  => $action,
+            'count'   => $res['pool']['count'] ?? 0,
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => $res['message'],
+            'data'    => $res['pool'],
         ], 200);
     }
 

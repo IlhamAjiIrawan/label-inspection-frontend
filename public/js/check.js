@@ -75,6 +75,9 @@
     };
     var checkMatchMode = 'single'; // single | auto_confident | auto_override | ambiguous_picked | manual_pool
     var checkAutoMatchScore = null;
+    var checkFlowStartMs = null;
+    var checkSplitDoneMs = null;
+    var checkSplitTimings = { front: { 1: null, 2: null }, back: { 1: null, 2: null } };
 
     function getRefIdFromUrl() {
         try {
@@ -1671,7 +1674,7 @@
     // COMPARE_TEXT_SIMILARITY (2026-09-12 / 2026-11-12): verdict teks reference-vs-slot.
     // Menampilkan persentase kemiripan teks langsung di badge & visual progress bar card
     var checkOcrVerdictSlots = {};
-    function checkRenderSlotVerdict(slot, verdict, score, extra) {
+    function checkRenderSlotVerdict(slot, verdict, score, extra, capObj) {
         if (!verdict) return;
         checkOcrVerdictSlots[slot] = verdict;
 
@@ -1720,6 +1723,12 @@
                     scoreTarget.className = 'text-[10px] font-semibold text-amber-700';
                 } else if (Number(extra.icon_count_check || 0) > 0) {
                     targetTxt += ' · Simbol ' + Number(extra.icon_count_check) + '/' + Number(extra.icon_count_ref || extra.icon_count_check);
+                }
+                if (capObj && capObj.processing_time_seconds !== undefined && capObj.processing_time_seconds !== null && !isNaN(Number(capObj.processing_time_seconds))) {
+                    targetTxt += ' · ' + Number(capObj.processing_time_seconds).toFixed(2) + 's';
+                }
+                if (capObj && capObj.ocr_confidence !== undefined && capObj.ocr_confidence !== null && !isNaN(Number(capObj.ocr_confidence))) {
+                    targetTxt += ' · OCR ' + Math.round(Number(capObj.ocr_confidence) * 100) + '%';
                 }
                 scoreTarget.textContent = targetTxt;
             }
@@ -2032,12 +2041,18 @@
 
     // COMPARE_TEXT_SIMILARITY (2026-09-12 / 2026-11-12): ringkasan verdict ke banner OCR.
     // Menampilkan total PASS/FAIL, % Keberhasilan Batch, dan % Rata-rata Kemiripan Teks
-    function checkRenderOcrBannerSummary(capList) {
+    function checkRenderOcrBannerSummary(capList, sessionObj, ocrSummaryObj) {
         var pass = 0, fail = 0, skip = 0;
         var totalScore = 0;
         var scoreCount = 0;
+        var totalOcrConf = 0;
+        var ocrConfCount = 0;
         for (var k = 0; k < (capList || []).length; k++) {
             var c = capList[k];
+            if (c && c.ocr_confidence !== undefined && c.ocr_confidence !== null && !isNaN(Number(c.ocr_confidence))) {
+                totalOcrConf += Number(c.ocr_confidence);
+                ocrConfCount++;
+            }
             var s = (c && c.similarity) || null;
             if (s && s.verdict) {
                 if (s.verdict === 'PASS') pass++;
@@ -2071,6 +2086,17 @@
 
         var t = 'Inspeksi Selesai — PASS ' + pass + ' · FAIL ' + fail;
         if (skip > 0) t += ' · SKIP ' + skip;
+        var batchSec = null;
+        if (ocrSummaryObj && ocrSummaryObj.processing_time_total_seconds !== undefined && ocrSummaryObj.processing_time_total_seconds !== null && !isNaN(Number(ocrSummaryObj.processing_time_total_seconds))) {
+            batchSec = Number(ocrSummaryObj.processing_time_total_seconds);
+        } else if (sessionObj && sessionObj.processing_time_total_seconds !== undefined && sessionObj.processing_time_total_seconds !== null && !isNaN(Number(sessionObj.processing_time_total_seconds))) {
+            batchSec = Number(sessionObj.processing_time_total_seconds);
+        }
+        var avgOcrConf = (sessionObj && sessionObj.avg_ocr_confidence !== undefined && sessionObj.avg_ocr_confidence !== null && !isNaN(Number(sessionObj.avg_ocr_confidence)))
+            ? Number(sessionObj.avg_ocr_confidence)
+            : (ocrConfCount > 0 ? (totalOcrConf / ocrConfCount) : null);
+        if (batchSec !== null) t += ' · ' + batchSec.toFixed(2) + ' dtk';
+        if (avgOcrConf !== null) t += ' · OCR ' + Math.round(avgOcrConf * 100) + '%';
         checkEl.ocrTitle.textContent = t;
 
         var metricsEl = document.getElementById('check-ocr-metrics');
@@ -3092,7 +3118,7 @@
                         ocr.className = 'mt-4 p-3 rounded-xl border bg-emerald-50 border-emerald-200 text-sm flex flex-col items-center gap-2';
                         ocr.classList.remove('hidden');
                         // COMPARE_TEXT_SIMILARITY (2026-09-12): judul bawa hitungan verdict.
-                        checkRenderOcrBannerSummary(caps);
+                        checkRenderOcrBannerSummary(caps, session, j.data.ocr_batch_summary || session.ocr_batch_summary || null);
                     }
                     checkOnSheetProcessComplete(caps, session);
                     var retryBtn = document.getElementById('check-ocr-retry-poll-btn');
@@ -3108,7 +3134,7 @@
                         ocr2.className = 'mt-4 p-3 rounded-xl border bg-emerald-50 border-emerald-200 text-sm flex flex-col items-center gap-2';
                         ocr2.classList.remove('hidden');
                         // COMPARE_TEXT_SIMILARITY (2026-09-12): judul bawa hitungan verdict.
-                        checkRenderOcrBannerSummary(caps);
+                        checkRenderOcrBannerSummary(caps, session, j.data.ocr_batch_summary || session.ocr_batch_summary || null);
                     }
                     checkOnSheetProcessComplete(caps, session);
                     var retryBtn2 = document.getElementById('check-ocr-retry-poll-btn');
@@ -4479,10 +4505,26 @@
                         isBlankSlot ? null : (d.icon_summary || null),
                         txt
                     );
-                    if (checkAllFourSplitsDone() && checkActivePool.count > 1) {
-                        checkRunAutoDetectReference();
+                    if (checkSplitTimings[side]) {
+                        checkSplitTimings[side][idx] = (d.processing_time_seconds !== undefined && d.processing_time_seconds !== null && !isNaN(Number(d.processing_time_seconds)))
+                            ? Number(d.processing_time_seconds)
+                            : null;
+                    }
+                    if (checkAllFourSplitsDone()) {
+                        if (checkFlowStartMs && !checkSplitDoneMs) {
+                            checkSplitDoneMs = Date.now();
+                        }
+                        if (checkActivePool.count > 1) {
+                            checkRunAutoDetectReference();
+                        }
                     }
                     var eng = isBlankSlot ? 'Label kosong (valid)' : (d.engine ? ('engine ' + d.engine) : 'OCR success');
+                    if (d.processing_time_seconds !== undefined && d.processing_time_seconds !== null && !isNaN(Number(d.processing_time_seconds))) {
+                        eng += ' · ' + Number(d.processing_time_seconds).toFixed(2) + 's';
+                    }
+                    if (!isBlankSlot && d.ocr_confidence !== undefined && d.ocr_confidence !== null && !isNaN(Number(d.ocr_confidence))) {
+                        eng += ' · conf ' + Math.round(Number(d.ocr_confidence) * 100) + '%';
+                    }
                     checkSplitSetMeta(side, idx, eng);
                     console.log('[CHECK SPLIT] success side=' + side + ' idx=' + idx + ' (' + txt.length + ' char)');
                     return;
@@ -4548,6 +4590,7 @@
             checkSplitSaved[side][idx] = null;
             checkSplitTexts[side][idx] = '';
             checkSplitRawTexts[side][idx] = '';
+            if (checkSplitTimings[side]) checkSplitTimings[side][idx] = null;
             checkSplitBoldLines[side][idx] = [];
             checkSplitIconSummaries[side][idx] = null;
             checkSplitSetBadge(side, idx, 'idle', 'Label ' + idx + ' · idle');
@@ -4943,6 +4986,8 @@
         try { checkSplitOcrResetSide('front'); } catch (e) {}
         try { checkSplitOcrResetSide('back'); } catch (e) {}
         try { checkResetAutoDetectBanner(); } catch (e) {}
+        checkFlowStartMs = null;
+        checkSplitDoneMs = null;
         checkSplitSessionCode = null;
         checkSession1Tab = 1;
         // PLAN_CHECKING_LABEL_BACK_SIDE_OCR B4: reset tab Sesi 2 ke Label 1.
@@ -5537,6 +5582,8 @@
             pFb.className = 'text-xs font-semibold text-sky-600';
         }
 
+        checkFlowStartMs = Date.now();
+        checkSplitDoneMs = null;
         checkCropSide('front');
         setTimeout(function () {
             checkCropSide('back');
@@ -5960,6 +6007,24 @@
         }
         if (checkAutoMatchScore !== null && !isNaN(Number(checkAutoMatchScore))) {
             fd.append('auto_match_score', String(checkAutoMatchScore));
+        }
+        var splitPreviewSec = null;
+        if (checkFlowStartMs && checkSplitDoneMs && checkSplitDoneMs >= checkFlowStartMs) {
+            splitPreviewSec = (checkSplitDoneMs - checkFlowStartMs) / 1000;
+        } else {
+            var maxSplit = null;
+            ['front', 'back'].forEach(function (sd) {
+                [1, 2].forEach(function (si) {
+                    var tv = checkSplitTimings[sd] && checkSplitTimings[sd][si];
+                    if (tv !== null && tv !== undefined && !isNaN(Number(tv))) {
+                        if (maxSplit === null || Number(tv) > maxSplit) maxSplit = Number(tv);
+                    }
+                });
+            });
+            splitPreviewSec = maxSplit;
+        }
+        if (splitPreviewSec !== null && !isNaN(splitPreviewSec) && splitPreviewSec >= 0) {
+            fd.append('split_preview_time_seconds', splitPreviewSec.toFixed(3));
         }
         if (checkSheetCount > 1) {
             fd.append('set_code', checkEnsureSetCode());

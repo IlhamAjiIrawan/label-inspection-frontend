@@ -275,12 +275,14 @@ class CheckSplitOcrController extends Controller
                 // Simpan agar next poll DB-hit (hemat request FastAPI).
                 if ($row) {
                     $row->update([
-                        'cleaned_text' => $cleaned,
-                        'lines'        => $lines,
-                        'status'       => $status,
-                        'is_empty'     => (bool) ($body['is_empty'] ?? false),
-                        'engine'       => $body['engine'] ?? $row->engine,
-                        'processed_at' => isset($body['processed_at']) ? \Carbon\Carbon::parse($body['processed_at']) : now(),
+                        'cleaned_text'            => $cleaned,
+                        'lines'                   => $lines,
+                        'status'                  => $status,
+                        'is_empty'                => (bool) ($body['is_empty'] ?? false),
+                        'engine'                  => $body['engine'] ?? $row->engine,
+                        'processing_time_seconds' => isset($body['processing_time_seconds']) && is_numeric($body['processing_time_seconds']) ? round((float) $body['processing_time_seconds'], 3) : $row->processing_time_seconds,
+                        'ocr_confidence'          => isset($body['ocr_confidence']) && is_numeric($body['ocr_confidence']) ? round((float) $body['ocr_confidence'], 4) : $row->ocr_confidence,
+                        'processed_at'            => isset($body['processed_at']) ? \Carbon\Carbon::parse($body['processed_at']) : now(),
                     ]);
                     $row->refresh();
                     if (isset($body['bold_lines']) && is_array($body['bold_lines']) && $row->saved_filename) {
@@ -412,9 +414,11 @@ class CheckSplitOcrController extends Controller
             'bold_lines'         => $row->saved_filename ? \Illuminate\Support\Facades\Cache::get('ocr:bold:' . $row->saved_filename, []) : [],
             'icon_summary'       => $row->saved_filename ? \Illuminate\Support\Facades\Cache::get('ocr:icon:' . $row->saved_filename, null) : null,
             'status'             => $row->status,
-            'is_empty'           => (bool) $row->is_empty,
-            'engine'             => $row->engine,
-            'processed_at'       => $row->processed_at ? $row->processed_at->toIso8601String() : null,
+            'is_empty'                => (bool) $row->is_empty,
+            'engine'                  => $row->engine,
+            'processing_time_seconds' => $row->processing_time_seconds !== null ? (float) $row->processing_time_seconds : null,
+            'ocr_confidence'          => $row->ocr_confidence !== null ? (float) $row->ocr_confidence : null,
+            'processed_at'            => $row->processed_at ? $row->processed_at->toIso8601String() : null,
         ];
     }
 }

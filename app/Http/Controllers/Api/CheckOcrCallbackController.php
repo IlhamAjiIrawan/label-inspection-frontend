@@ -202,7 +202,7 @@ class CheckOcrCallbackController extends Controller
                     $ocrVerdict = $allPass ? 'pass' : 'failed';
                     $sessionCompareStatus = $allPass ? 'match' : (($passCount === 0) ? 'mismatch' : 'partial');
                     try {
-                        $sess->update([
+                        $sessUpdate = [
                             'compared_at'     => now(),
                             'compare_status'  => $sessionCompareStatus,
                             'compare_summary' => [
@@ -211,7 +211,11 @@ class CheckOcrCallbackController extends Controller
                                 'total'    => $totalCount,
                                 'source'   => 'ocr_similarity',
                             ],
-                        ]);
+                        ];
+                        if (isset($validatedSummary['processing_time_total_seconds']) && is_numeric($validatedSummary['processing_time_total_seconds'])) {
+                            $sessUpdate['processing_time_total_seconds'] = round((float) $validatedSummary['processing_time_total_seconds'], 3);
+                        }
+                        $sess->update($sessUpdate);
                     } catch (\Exception $e) {
                         Log::warning('[CHECK CALLBACK SUMMARY] session touch failed', ['batch' => $sumBatch, 'error' => $e->getMessage()]);
                     }
@@ -317,7 +321,9 @@ class CheckOcrCallbackController extends Controller
             'preprocessing_attempts' => 'nullable|array',
             'preprocessed_pass' => 'nullable|integer',
             'processed_at' => 'nullable|string|max:50',
-            'processing_time_seconds' => 'nullable|numeric',
+            'processing_time_seconds' => 'nullable|numeric|min:0|max:3600',
+            'ocr_confidence' => 'nullable|numeric|min:0|max:1',
+            'timings' => 'nullable|array',
             'file_size_bytes' => 'nullable|integer|min:0',
             // COMPARE_TEXT_SIMILARITY_PLAN (2026-09-12): blok similarity per slot.
             // REVIEW_FLOW_COMPARE_FRONT_BACK_PLAN (2026-10-05) TAHAP L4: + field side.
@@ -539,14 +545,17 @@ class CheckOcrCallbackController extends Controller
                     $ocrStatus = $validated['is_empty'] ? 'empty' : ($validated['status'] === 'success' ? 'success' : $validated['status']);
                     if ($ocrStatus === 'pending') $ocrStatus = 'success';
                     $capture->update([
-                        'cleaned_text' => $cleaned,
-                        'raw_text'     => $validated['raw_text'] ?? null,
-                        'ocr_status'   => $ocrStatus,
-                        'ocr_engine'   => $validated['engine'] ?? 'tesseract',
-                        'ocr_det_model'=> $validated['det_model'] ?? null,
-                        'ocr_rec_model'=> $validated['rec_model'] ?? null,
-                        'error_message'=> $validated['error'] ?? ($validated['is_empty'] ? ($validated['empty_reason'] ?? null) : null),
-                        'status'       => 'processed',
+                        'cleaned_text'            => $cleaned,
+                        'raw_text'                => $validated['raw_text'] ?? null,
+                        'ocr_status'              => $ocrStatus,
+                        'ocr_engine'              => $validated['engine'] ?? 'tesseract',
+                        'ocr_det_model'           => $validated['det_model'] ?? null,
+                        'ocr_rec_model'           => $validated['rec_model'] ?? null,
+                        'processing_time_seconds' => isset($validated['processing_time_seconds']) ? round((float) $validated['processing_time_seconds'], 3) : $capture->processing_time_seconds,
+                        'ocr_confidence'          => isset($validated['ocr_confidence']) ? round((float) $validated['ocr_confidence'], 4) : $capture->ocr_confidence,
+                        'ocr_timings_json'        => (isset($validated['timings']) && is_array($validated['timings'])) ? $validated['timings'] : $capture->ocr_timings_json,
+                        'error_message'           => $validated['error'] ?? ($validated['is_empty'] ? ($validated['empty_reason'] ?? null) : null),
+                        'status'                  => 'processed',
                     ]);
                     // PLAN_GEMINI_API_TEXT_COMPARE (2026-10-07): audit aditif
                     // hasil similarity FastAPI (v1 difflib / v2-gemini). Guard:
@@ -584,6 +593,9 @@ class CheckOcrCallbackController extends Controller
                 $cacheKey = 'check:ocr:result:'.$batch.':'.$slot;
                 Cache::put($cacheKey, [
                     'batch_code'=>$batch,'slot'=>$slot,'cleaned_text'=>$cleaned,'raw_text'=>$validated['raw_text']??'','is_empty'=>$validated['is_empty'],'status'=>$status,'lines'=>$validated['lines']??[],'engine'=>$validated['engine']??null,'text_present'=>$validated['text_present']??null,'det_model'=>$validated['det_model']??null,'rec_model'=>$validated['rec_model']??null,'processed_at'=>$validated['processed_at']??now()->toIso8601String(),
+                    'processing_time_seconds' => isset($validated['processing_time_seconds']) ? round((float) $validated['processing_time_seconds'], 3) : null,
+                    'ocr_confidence' => isset($validated['ocr_confidence']) ? round((float) $validated['ocr_confidence'], 4) : null,
+                    'timings' => (isset($validated['timings']) && is_array($validated['timings'])) ? $validated['timings'] : null,
                     // COMPARE_TEXT_SIMILARITY_PLAN (2026-09-12): teruskan ke browser.
                     // REVIEW_FLOW_COMPARE_FRONT_BACK_PLAN (2026-10-05): + side.
                     // FIX_WRONG_REFERENCE (2026-10-07): + ref_source diagnostik.

@@ -379,6 +379,7 @@
                     <div class="px-5 py-3">
                         <span class="block text-[11px] text-[#6C757D]">Waktu Pemeriksaan</span>
                         <span id="dash-modal-time" class="block font-semibold text-[#212529] mt-0.5 tabular-nums">-</span>
+                        <span id="dash-modal-duration" class="hidden block text-[11px] text-[#6C757D] mt-0.5 tabular-nums truncate"></span>
                     </div>
                     <div class="px-5 py-3">
                         <span class="block text-[11px] text-[#6C757D]">Ringkasan Slot</span>

@@ -42,8 +42,10 @@ class CheckCaptureController extends Controller
             'filenames.*'       => 'nullable|string|max:255',
             'slot_numbers'      => 'nullable|array|between:1,5',
             'slot_numbers.*'    => 'nullable|integer|min:1|max:5',
-            'match_mode'        => 'nullable|string|in:single,auto_confident,auto_override,ambiguous_picked,manual_pool',
-            'auto_match_score'  => 'nullable|numeric|min:0|max:1',
+            'match_mode'                 => 'nullable|string|in:single,auto_confident,auto_override,ambiguous_picked,manual_pool',
+            'auto_match_score'           => 'nullable|numeric|min:0|max:1',
+            'split_preview_time_seconds' => 'nullable|numeric|min:0|max:3600',
+            'client_elapsed_seconds'     => 'nullable|numeric|min:0|max:3600',
         ]);
 
         // Guard acuan aktif per-user: checking wajib punya acuan aktif (auto-default ke katalog global bila baru login)
@@ -155,24 +157,32 @@ class CheckCaptureController extends Controller
         $autoMatchScore = array_key_exists('auto_match_score', $validated) && $validated['auto_match_score'] !== null
             ? round((float) $validated['auto_match_score'], 4)
             : null;
+        $splitPreviewTime = array_key_exists('split_preview_time_seconds', $validated) && $validated['split_preview_time_seconds'] !== null
+            ? round((float) $validated['split_preview_time_seconds'], 3)
+            : null;
+        $clientElapsed = array_key_exists('client_elapsed_seconds', $validated) && $validated['client_elapsed_seconds'] !== null
+            ? round((float) $validated['client_elapsed_seconds'], 3)
+            : null;
 
         try {
-            DB::transaction(function () use ($request, $reference, $batchCode, $setCode, $sheetNo, $sheetCount, $matchMode, $autoMatchScore, $images, $filenames, $slots, $indices, &$session, &$captures, &$writtenPaths, $imageCount) {
+            DB::transaction(function () use ($request, $reference, $batchCode, $setCode, $sheetNo, $sheetCount, $matchMode, $autoMatchScore, $splitPreviewTime, $clientElapsed, $images, $filenames, $slots, $indices, &$session, &$captures, &$writtenPaths, $imageCount) {
                 $session = CheckingSession::create([
-                    'user_id'          => $request->user()->id,
-                    'reference_id'     => $reference->id,
-                    'batch_code'       => $batchCode,
-                    'set_code'         => $setCode,
-                    'sheet_no'         => $sheetNo,
-                    'sheet_count'      => $sheetCount,
-                    'template_id'      => $reference->template_id,
-                    'template_name'    => $reference->template_name,
-                    'template_width'   => $reference->template_width,
-                    'template_height'  => $reference->template_height,
-                    'total_slots'      => $imageCount, // 1 new, compat sampai 5 old
-                    'status'           => 'pending',
-                    'match_mode'       => $matchMode,
-                    'auto_match_score' => $autoMatchScore,
+                    'user_id'                    => $request->user()->id,
+                    'reference_id'               => $reference->id,
+                    'batch_code'                 => $batchCode,
+                    'set_code'                   => $setCode,
+                    'sheet_no'                   => $sheetNo,
+                    'sheet_count'                => $sheetCount,
+                    'template_id'                => $reference->template_id,
+                    'template_name'              => $reference->template_name,
+                    'template_width'             => $reference->template_width,
+                    'template_height'            => $reference->template_height,
+                    'total_slots'                => $imageCount, // 1 new, compat sampai 5 old
+                    'status'                     => 'pending',
+                    'match_mode'                 => $matchMode,
+                    'auto_match_score'           => $autoMatchScore,
+                    'split_preview_time_seconds' => $splitPreviewTime,
+                    'client_elapsed_seconds'     => $clientElapsed,
                 ]);
 
                 // Sequential file write — loop sorted indices
@@ -380,7 +390,7 @@ class CheckCaptureController extends Controller
             ->with([
                 'reference:id,name,template_name,template_id',
                 'user:id,name,nik',
-                'captures:id,checking_session_id,slot_number,status,compare_verdict,compare_match,compare_score,compare_confidence,image_purged_at',
+                'captures:id,checking_session_id,slot_number,status,compare_verdict,compare_match,compare_score,compare_confidence,processing_time_seconds,ocr_confidence,image_purged_at',
             ]);
 
         if ($user->role !== 'admin') {
@@ -448,6 +458,8 @@ class CheckCaptureController extends Controller
             $pendingSlots = 0;
             $scoreSum = 0.0;
             $scoreCount = 0;
+            $ocrConfSum = 0.0;
+            $ocrConfCount = 0;
 
             foreach ($s->captures as $c) {
                 $cv = strtoupper(trim((string) ($c->compare_verdict ?? '')));
@@ -469,6 +481,10 @@ class CheckCaptureController extends Controller
                     $scoreSum += (float) $sc;
                     $scoreCount++;
                 }
+                if ($c->ocr_confidence !== null && is_numeric($c->ocr_confidence)) {
+                    $ocrConfSum += (float) $c->ocr_confidence;
+                    $ocrConfCount++;
+                }
             }
 
             $arr['verdict'] = $verdict;
@@ -481,11 +497,12 @@ class CheckCaptureController extends Controller
             $arr['operator_name'] = $s->user ? $s->user->name : null;
             $arr['operator_nik'] = $s->user ? $s->user->nik : null;
             $arr['slot_summary'] = [
-                'passed'    => $passedSlots,
-                'failed'    => $failedSlots,
-                'skipped'   => $skippedSlots,
-                'pending'   => $pendingSlots,
-                'avg_score' => $scoreCount > 0 ? round($scoreSum / $scoreCount, 4) : null,
+                'passed'             => $passedSlots,
+                'failed'             => $failedSlots,
+                'skipped'            => $skippedSlots,
+                'pending'            => $pendingSlots,
+                'avg_score'          => $scoreCount > 0 ? round($scoreSum / $scoreCount, 4) : null,
+                'avg_ocr_confidence' => $ocrConfCount > 0 ? round($ocrConfSum / $ocrConfCount, 4) : null,
             ];
             return $arr;
         })->all();
@@ -739,6 +756,15 @@ class CheckCaptureController extends Controller
         $sessionArray = $session->toArray();
         if (is_array($ocrBatchSummary)) {
             $sessionArray['ocr_batch_summary'] = $ocrBatchSummary;
+        }
+        $ocrConfs = $session->captures->pluck('ocr_confidence')->filter(function ($v) {
+            return $v !== null && is_numeric($v);
+        })->map(function ($v) {
+            return (float) $v;
+        })->values();
+        $sessionArray['avg_ocr_confidence'] = $ocrConfs->isNotEmpty() ? round($ocrConfs->avg(), 4) : null;
+        if ($session->external_dispatched_at && $session->compared_at) {
+            $sessionArray['roundtrip_seconds'] = max(0, $session->compared_at->diffInSeconds($session->external_dispatched_at));
         }
 
         return response()->json([
@@ -1077,11 +1103,13 @@ class CheckCaptureController extends Controller
                 }
 
                 $capturesOut[] = [
-                    'id'          => $cap->id,
-                    'slot_number' => (int) $cap->slot_number,
-                    'status'      => $cap->status,
-                    'verdict'     => $slotVerdict ?? 'PENDING',
-                    'compare_score' => $cap->compare_score,
+                    'id'                      => $cap->id,
+                    'slot_number'             => (int) $cap->slot_number,
+                    'status'                  => $cap->status,
+                    'verdict'                 => $slotVerdict ?? 'PENDING',
+                    'compare_score'           => $cap->compare_score,
+                    'processing_time_seconds' => $cap->processing_time_seconds,
+                    'ocr_confidence'          => $cap->ocr_confidence,
                 ];
             }
 
@@ -1101,12 +1129,14 @@ class CheckCaptureController extends Controller
             }
 
             $sheets[] = [
-                'sheet_no'      => $sNo,
-                'session_id'    => $s->id,
-                'batch_code'    => $s->batch_code,
-                'reference_id'  => $s->reference_id,
-                'verdict'       => $sheetVerdict,
-                'total_slots'   => $totalSlots,
+                'sheet_no'                      => $sNo,
+                'session_id'                    => $s->id,
+                'batch_code'                    => $s->batch_code,
+                'reference_id'                  => $s->reference_id,
+                'verdict'                       => $sheetVerdict,
+                'processing_time_total_seconds' => $s->processing_time_total_seconds,
+                'split_preview_time_seconds'    => $s->split_preview_time_seconds,
+                'total_slots'                   => $totalSlots,
                 'passed_slots'  => $passedSlots,
                 'failed_slots'  => $failedSlots,
                 'skipped_slots' => $skippedSlots,

@@ -32,6 +32,9 @@ class CheckCapture extends Model
         // Tuning RapidOCR (2026-09-12): nama model det/rec dari callback FastAPI.
         'ocr_det_model',
         'ocr_rec_model',
+        'processing_time_seconds',
+        'ocr_confidence',
+        'ocr_timings_json',
         'error_message',
         // Visual Compare Mode (PLAN_VISUAL_COMPARE_MODE §7)
         'compare_match',
@@ -66,6 +69,9 @@ class CheckCapture extends Model
         'compare_confidence'     => 'float',
         'compared_at'            => 'datetime',
         'image_purged_at'        => 'datetime',
+        'processing_time_seconds' => 'float',
+        'ocr_confidence'         => 'float',
+        'ocr_timings_json'       => 'array',
         // Gemini Text Compare (2026-10-07): audit aditif.
         'compare_score'          => 'float',
         'critical_diff_count'    => 'integer',

@@ -32,7 +32,7 @@
     // Session Detail Modal Elements
     var dashSessionModal, dashModalClose, dashModalCloseBtn, dashModalTitle;
     var dashModalVerdictBadge, dashModalSetBadge, dashModalLoading, dashModalError, dashModalContent;
-    var dashModalRef, dashModalMatchNote, dashModalOperator, dashModalTime, dashModalSummary, dashModalSlots, dashModalResumeLink;
+    var dashModalRef, dashModalMatchNote, dashModalOperator, dashModalTime, dashModalDuration, dashModalSummary, dashModalSlots, dashModalResumeLink;
     var modalBlobUrls = [];
     var modalAbort = null;
 
@@ -97,6 +97,7 @@
         dashModalMatchNote = document.getElementById('dash-modal-match-note');
         dashModalOperator = document.getElementById('dash-modal-operator');
         dashModalTime = document.getElementById('dash-modal-time');
+        dashModalDuration = document.getElementById('dash-modal-duration');
         dashModalSummary = document.getElementById('dash-modal-summary');
         dashModalSlots = document.getElementById('dash-modal-slots');
         dashModalResumeLink = document.getElementById('dash-modal-resume-link');
@@ -439,6 +440,32 @@
             }
             dashModalTime.textContent = dtStr;
         }
+        if (dashModalDuration) {
+            var procSec = (sess.processing_time_total_seconds !== undefined && sess.processing_time_total_seconds !== null && !isNaN(Number(sess.processing_time_total_seconds)))
+                ? Number(sess.processing_time_total_seconds)
+                : ((sess.roundtrip_seconds !== undefined && sess.roundtrip_seconds !== null && !isNaN(Number(sess.roundtrip_seconds)))
+                    ? Number(sess.roundtrip_seconds)
+                    : null);
+            var durParts = [];
+            if (procSec !== null) {
+                durParts.push('Proses AI ' + procSec.toFixed(2) + ' dtk');
+            }
+            if (sess.split_preview_time_seconds !== undefined && sess.split_preview_time_seconds !== null && !isNaN(Number(sess.split_preview_time_seconds))) {
+                durParts.push('Preview ' + Number(sess.split_preview_time_seconds).toFixed(1) + ' dtk');
+            }
+            if (sess.avg_ocr_confidence !== undefined && sess.avg_ocr_confidence !== null && !isNaN(Number(sess.avg_ocr_confidence))) {
+                durParts.push('OCR ' + Math.round(Number(sess.avg_ocr_confidence) * 100) + '%');
+            }
+            if (durParts.length) {
+                var durText = durParts.join(' · ');
+                dashModalDuration.textContent = durText;
+                dashModalDuration.title = durText;
+                dashModalDuration.classList.remove('hidden');
+            } else {
+                dashModalDuration.textContent = '';
+                dashModalDuration.classList.add('hidden');
+            }
+        }
 
         var passCnt = 0, failCnt = 0, skipCnt = 0, scoreSum = 0, scoreCnt = 0;
         caps.forEach(function (c) {
@@ -531,9 +558,15 @@
                     }
                     var compEng = (sim && sim.compare_engine) || c.compare_engine || c.compare_model;
                     if (compEng) engineParts.push(compEng);
+                    if (c.processing_time_seconds !== undefined && c.processing_time_seconds !== null && !isNaN(Number(c.processing_time_seconds))) {
+                        engineParts.push(Number(c.processing_time_seconds).toFixed(2) + ' dtk');
+                    }
+                    if (c.ocr_confidence !== undefined && c.ocr_confidence !== null && !isNaN(Number(c.ocr_confidence))) {
+                        engineParts.push('OCR ' + Math.round(Number(c.ocr_confidence) * 100) + '%');
+                    }
 
                     var engineInfo = document.createElement('span');
-                    engineInfo.className = 'text-[11px] text-[#6C757D]';
+                    engineInfo.className = 'text-[11px] text-[#6C757D] tabular-nums';
                     engineInfo.textContent = engineParts.join(' / ');
 
                     header.appendChild(titleGroup);

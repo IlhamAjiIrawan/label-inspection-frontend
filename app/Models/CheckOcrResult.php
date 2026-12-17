@@ -25,15 +25,19 @@ class CheckOcrResult extends Model
         'status',
         'is_empty',
         'engine',
+        'processing_time_seconds',
+        'ocr_confidence',
         'processed_at',
     ];
 
     protected $casts = [
         'sheet_no'     => 'integer',
         'label_slot'   => 'integer',
-        'lines'        => 'array',
-        'is_empty'     => 'boolean',
-        'processed_at' => 'datetime',
+        'lines'                   => 'array',
+        'is_empty'                => 'boolean',
+        'processing_time_seconds' => 'float',
+        'ocr_confidence'          => 'float',
+        'processed_at'            => 'datetime',
     ];
 
     public function user()

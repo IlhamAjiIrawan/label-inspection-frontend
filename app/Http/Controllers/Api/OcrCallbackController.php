@@ -400,9 +400,10 @@ class OcrCallbackController extends Controller
             'text_present'        => 'nullable|boolean',
             'det_model'           => 'nullable|string|max:100',
             'rec_model'           => 'nullable|string|max:100',
-            'processed_at'        => 'nullable|string|max:50',
-            'processing_time_seconds' => 'nullable|numeric',
-            'file_size_bytes'     => 'nullable|integer|min:0',
+            'processed_at'            => 'nullable|string|max:50',
+            'processing_time_seconds' => 'nullable|numeric|min:0|max:3600',
+            'ocr_confidence'          => 'nullable|numeric|min:0|max:1',
+            'file_size_bytes'         => 'nullable|integer|min:0',
             'callback_attempt'    => 'nullable|integer|min:1',
             'error'               => 'nullable|string|max:1000',
         ]);
@@ -469,13 +470,15 @@ class OcrCallbackController extends Controller
         }
 
         $row->update([
-            'saved_filename' => $saved,
-            'cleaned_text'   => $cleaned,
-            'lines'          => $lines,
-            'status'         => $status,
-            'is_empty'       => (bool) ($validated['is_empty'] ?? ($status === 'failed')),
-            'engine'         => $validated['engine'] ?? $row->engine,
-            'processed_at'   => $processedAt,
+            'saved_filename'          => $saved,
+            'cleaned_text'            => $cleaned,
+            'lines'                   => $lines,
+            'status'                  => $status,
+            'is_empty'                => (bool) ($validated['is_empty'] ?? ($status === 'failed')),
+            'engine'                  => $validated['engine'] ?? $row->engine,
+            'processing_time_seconds' => isset($validated['processing_time_seconds']) ? round((float) $validated['processing_time_seconds'], 3) : $row->processing_time_seconds,
+            'ocr_confidence'          => isset($validated['ocr_confidence']) ? round((float) $validated['ocr_confidence'], 4) : $row->ocr_confidence,
+            'processed_at'            => $processedAt,
         ]);
         if (isset($validated['bold_lines']) && is_array($validated['bold_lines'])) {
             \Illuminate\Support\Facades\Cache::put('ocr:bold:' . $saved, $validated['bold_lines'], now()->addHours(12));

@@ -35,6 +35,12 @@ class CheckCapture extends Model
         'processing_time_seconds',
         'ocr_confidence',
         'ocr_timings_json',
+        'icon_labels_text',
+        'icon_count',
+        'icon_match',
+        'icon_score',
+        'icon_summary_json',
+        'visual_checks_json',
         'error_message',
         // Visual Compare Mode (PLAN_VISUAL_COMPARE_MODE §7)
         'compare_match',
@@ -72,6 +78,11 @@ class CheckCapture extends Model
         'processing_time_seconds' => 'float',
         'ocr_confidence'         => 'float',
         'ocr_timings_json'       => 'array',
+        'icon_count'             => 'integer',
+        'icon_match'             => 'boolean',
+        'icon_score'             => 'float',
+        'icon_summary_json'      => 'array',
+        'visual_checks_json'     => 'array',
         // Gemini Text Compare (2026-10-07): audit aditif.
         'compare_score'          => 'float',
         'critical_diff_count'    => 'integer',
@@ -95,5 +106,95 @@ class CheckCapture extends Model
     public function reference()
     {
         return $this->belongsTo(Reference::class);
+    }
+
+    /**
+     * Bersihkan patch_b64 dari icon_summary agar ukuran MySQL tetap ringan,
+     * sambil mempertahankan code, label, score, bbox, dan formatted_text.
+     */
+    public static function sanitizeIconSummary(?array $iconSummary): ?array
+    {
+        if (!is_array($iconSummary) || empty($iconSummary)) {
+            return null;
+        }
+
+        $clean = $iconSummary;
+        $labels = [];
+        if (isset($clean['icons']) && is_array($clean['icons'])) {
+            $cleanIcons = [];
+            foreach ($clean['icons'] as $ic) {
+                if (!is_array($ic)) {
+                    continue;
+                }
+                unset($ic['patch_b64'], $ic['patch']);
+                if (!empty($ic['label'])) {
+                    $labels[] = (string) $ic['label'];
+                }
+                $cleanIcons[] = $ic;
+            }
+            $clean['icons'] = $cleanIcons;
+        }
+
+        if (empty($clean['labels']) && !empty($labels)) {
+            $clean['labels'] = $labels;
+        }
+        $finalLabels = is_array($clean['labels'] ?? null) ? array_values($clean['labels']) : $labels;
+        if (empty($clean['formatted_text'])) {
+            $clean['formatted_text'] = !empty($finalLabels) ? ('[' . implode(', ', $finalLabels) . ']') : '[]';
+        }
+        if (!isset($clean['icon_count']) || $clean['icon_count'] === null) {
+            $clean['icon_count'] = count($clean['icons'] ?? $finalLabels);
+        }
+
+        return $clean;
+    }
+
+    /**
+     * Ekstrak kolom siap-simpan SQL dari icon_summary, visual_checks, dan blok similarity.
+     */
+    public static function extractIconDbFields(?array $iconSummary, ?array $visualChecks = null, ?array $sim = null): array
+    {
+        $sanitized = self::sanitizeIconSummary($iconSummary);
+        $fields = [
+            'icon_labels_text'   => $sanitized['formatted_text'] ?? null,
+            'icon_count'         => isset($sanitized['icon_count']) ? (int) $sanitized['icon_count'] : null,
+            'icon_summary_json'  => $sanitized,
+            'icon_match'         => null,
+            'icon_score'         => null,
+            'visual_checks_json' => is_array($visualChecks) && !empty($visualChecks) ? $visualChecks : null,
+        ];
+
+        $vc = $fields['visual_checks_json'];
+        if (is_array($vc)) {
+            if (array_key_exists('icon_match', $vc) && $vc['icon_match'] !== null) {
+                $fields['icon_match'] = (bool) $vc['icon_match'];
+            }
+            if (isset($vc['icon_score']) && is_numeric($vc['icon_score'])) {
+                $fields['icon_score'] = round((float) $vc['icon_score'], 4);
+            }
+            if ($fields['icon_count'] === null && isset($vc['icon_count_check']) && is_numeric($vc['icon_count_check'])) {
+                $fields['icon_count'] = (int) $vc['icon_count_check'];
+            }
+            if ($fields['icon_labels_text'] === null && !empty($vc['icon_labels_check'])) {
+                $fields['icon_labels_text'] = (string) $vc['icon_labels_check'];
+            }
+        }
+
+        if (is_array($sim)) {
+            if ($fields['icon_match'] === null && array_key_exists('icon_match', $sim) && $sim['icon_match'] !== null) {
+                $fields['icon_match'] = (bool) $sim['icon_match'];
+            }
+            if ($fields['icon_score'] === null && isset($sim['icon_score']) && is_numeric($sim['icon_score'])) {
+                $fields['icon_score'] = round((float) $sim['icon_score'], 4);
+            }
+            if ($fields['icon_count'] === null && isset($sim['icon_count_check']) && is_numeric($sim['icon_count_check'])) {
+                $fields['icon_count'] = (int) $sim['icon_count_check'];
+            }
+            if ($fields['icon_labels_text'] === null && !empty($sim['icon_labels_check'])) {
+                $fields['icon_labels_text'] = (string) $sim['icon_labels_check'];
+            }
+        }
+
+        return $fields;
     }
 }

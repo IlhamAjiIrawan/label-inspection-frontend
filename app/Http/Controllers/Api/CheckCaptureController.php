@@ -608,9 +608,23 @@ class CheckCaptureController extends Controller
             $arr['image_url'] = $hasImage ? ('/api/check/captures/' . $c->id . '/image') : null;
 
             // Fallback dari kolom DB apabila cache slot (TTL 5 menit) sudah kedaluwarsa.
+            if (!isset($arr['icon_summary'])) {
+                if (is_array($c->icon_summary_json) && !empty($c->icon_summary_json)) {
+                    $arr['icon_summary'] = $c->icon_summary_json;
+                } elseif ($c->icon_labels_text !== null || $c->icon_count !== null) {
+                    $arr['icon_summary'] = [
+                        'icon_count'     => (int) ($c->icon_count ?? 0),
+                        'formatted_text' => $c->icon_labels_text ?? '[]',
+                    ];
+                }
+            }
+            if (!isset($arr['visual_checks']) && is_array($c->visual_checks_json) && !empty($c->visual_checks_json)) {
+                $arr['visual_checks'] = $c->visual_checks_json;
+            }
             if (!isset($arr['similarity']) && ($c->compare_verdict !== null || $c->compare_score !== null || $c->compare_match !== null)) {
                 $verdict = $c->compare_verdict ?: ($c->compare_match !== null ? ($c->compare_match ? 'PASS' : 'FAIL') : null);
-                $arr['similarity'] = [
+                $vc = is_array($c->visual_checks_json) ? $c->visual_checks_json : [];
+                $simFallback = [
                     'verdict'        => $verdict,
                     'score'          => $c->compare_score ?? $c->compare_confidence,
                     'compare_engine' => $c->compare_engine ?? $c->compare_model ?? null,
@@ -621,6 +635,22 @@ class CheckCaptureController extends Controller
                     'reason'         => $c->compare_notes,
                     'from_db'        => true,
                 ];
+                if ($c->icon_match !== null) {
+                    $simFallback['icon_match'] = (bool) $c->icon_match;
+                    $simFallback['icon_diff'] = !$c->icon_match;
+                } elseif (array_key_exists('icon_match', $vc) && $vc['icon_match'] !== null) {
+                    $simFallback['icon_match'] = (bool) $vc['icon_match'];
+                    $simFallback['icon_diff'] = !$vc['icon_match'];
+                }
+                if ($c->icon_score !== null) {
+                    $simFallback['icon_score'] = (float) $c->icon_score;
+                } elseif (isset($vc['icon_score'])) {
+                    $simFallback['icon_score'] = (float) $vc['icon_score'];
+                }
+                if (isset($vc['bold_match']) && $vc['bold_match'] === false) {
+                    $simFallback['bold_diff'] = true;
+                }
+                $arr['similarity'] = $simFallback;
             }
 
             return $arr;

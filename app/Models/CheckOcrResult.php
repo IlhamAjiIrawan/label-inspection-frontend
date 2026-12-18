@@ -27,6 +27,10 @@ class CheckOcrResult extends Model
         'engine',
         'processing_time_seconds',
         'ocr_confidence',
+        'icon_labels_text',
+        'icon_count',
+        'icon_summary_json',
+        'bold_lines_json',
         'processed_at',
     ];
 
@@ -37,6 +41,9 @@ class CheckOcrResult extends Model
         'is_empty'                => 'boolean',
         'processing_time_seconds' => 'float',
         'ocr_confidence'          => 'float',
+        'icon_count'              => 'integer',
+        'icon_summary_json'       => 'array',
+        'bold_lines_json'         => 'array',
         'processed_at'            => 'datetime',
     ];
 

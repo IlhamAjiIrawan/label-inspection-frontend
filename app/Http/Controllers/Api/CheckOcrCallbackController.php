@@ -544,6 +544,11 @@ class CheckOcrCallbackController extends Controller
                 if ($capture) {
                     $ocrStatus = $validated['is_empty'] ? 'empty' : ($validated['status'] === 'success' ? 'success' : $validated['status']);
                     if ($ocrStatus === 'pending') $ocrStatus = 'success';
+                    $iconFields = CheckCapture::extractIconDbFields(
+                        $validated['icon_summary'] ?? null,
+                        $validated['visual_checks'] ?? null,
+                        (isset($validated['similarity']) && is_array($validated['similarity'])) ? $validated['similarity'] : null
+                    );
                     $capture->update([
                         'cleaned_text'            => $cleaned,
                         'raw_text'                => $validated['raw_text'] ?? null,
@@ -554,6 +559,12 @@ class CheckOcrCallbackController extends Controller
                         'processing_time_seconds' => isset($validated['processing_time_seconds']) ? round((float) $validated['processing_time_seconds'], 3) : $capture->processing_time_seconds,
                         'ocr_confidence'          => isset($validated['ocr_confidence']) ? round((float) $validated['ocr_confidence'], 4) : $capture->ocr_confidence,
                         'ocr_timings_json'        => (isset($validated['timings']) && is_array($validated['timings'])) ? $validated['timings'] : $capture->ocr_timings_json,
+                        'icon_labels_text'        => $iconFields['icon_labels_text'] ?? $capture->icon_labels_text,
+                        'icon_count'              => $iconFields['icon_count'] ?? $capture->icon_count,
+                        'icon_match'              => $iconFields['icon_match'] ?? $capture->icon_match,
+                        'icon_score'              => $iconFields['icon_score'] ?? $capture->icon_score,
+                        'icon_summary_json'       => $iconFields['icon_summary_json'] ?? $capture->icon_summary_json,
+                        'visual_checks_json'      => $iconFields['visual_checks_json'] ?? $capture->visual_checks_json,
                         'error_message'           => $validated['error'] ?? ($validated['is_empty'] ? ($validated['empty_reason'] ?? null) : null),
                         'status'                  => 'processed',
                     ]);

@@ -274,6 +274,12 @@ class CheckSplitOcrController extends Controller
             if ($code === 200 && ($status === 'success' || $status === 'failed') && $this->isTextPresent($cleaned, $lines)) {
                 // Simpan agar next poll DB-hit (hemat request FastAPI).
                 if ($row) {
+                    $iconFields = \App\Models\CheckCapture::extractIconDbFields(
+                        (isset($body['icon_summary']) && is_array($body['icon_summary'])) ? $body['icon_summary'] : null
+                    );
+                    $boldLinesForDb = (isset($body['bold_lines']) && is_array($body['bold_lines']))
+                        ? array_values($body['bold_lines'])
+                        : $row->bold_lines_json;
                     $row->update([
                         'cleaned_text'            => $cleaned,
                         'lines'                   => $lines,
@@ -282,6 +288,10 @@ class CheckSplitOcrController extends Controller
                         'engine'                  => $body['engine'] ?? $row->engine,
                         'processing_time_seconds' => isset($body['processing_time_seconds']) && is_numeric($body['processing_time_seconds']) ? round((float) $body['processing_time_seconds'], 3) : $row->processing_time_seconds,
                         'ocr_confidence'          => isset($body['ocr_confidence']) && is_numeric($body['ocr_confidence']) ? round((float) $body['ocr_confidence'], 4) : $row->ocr_confidence,
+                        'icon_labels_text'        => $iconFields['icon_labels_text'] ?? $row->icon_labels_text,
+                        'icon_count'              => $iconFields['icon_count'] ?? $row->icon_count,
+                        'icon_summary_json'       => $iconFields['icon_summary_json'] ?? $row->icon_summary_json,
+                        'bold_lines_json'         => $boldLinesForDb,
                         'processed_at'            => isset($body['processed_at']) ? \Carbon\Carbon::parse($body['processed_at']) : now(),
                     ]);
                     $row->refresh();
@@ -400,6 +410,9 @@ class CheckSplitOcrController extends Controller
 
     private function rowToData(CheckOcrResult $row): array
     {
+        $cachedBold = $row->saved_filename ? \Illuminate\Support\Facades\Cache::get('ocr:bold:' . $row->saved_filename, null) : null;
+        $cachedIcon = $row->saved_filename ? \Illuminate\Support\Facades\Cache::get('ocr:icon:' . $row->saved_filename, null) : null;
+
         return [
             'check_session_code' => $row->check_session_code,
             'sheet_no'           => (int) ($row->sheet_no ?? 1),
@@ -411,8 +424,8 @@ class CheckSplitOcrController extends Controller
             'request_id'         => $row->request_id,
             'cleaned_text'       => $row->cleaned_text,
             'lines'              => $row->lines ?? [],
-            'bold_lines'         => $row->saved_filename ? \Illuminate\Support\Facades\Cache::get('ocr:bold:' . $row->saved_filename, []) : [],
-            'icon_summary'       => $row->saved_filename ? \Illuminate\Support\Facades\Cache::get('ocr:icon:' . $row->saved_filename, null) : null,
+            'bold_lines'         => is_array($cachedBold) ? $cachedBold : ($row->bold_lines_json ?? []),
+            'icon_summary'       => is_array($cachedIcon) ? $cachedIcon : $row->icon_summary_json,
             'status'             => $row->status,
             'is_empty'                => (bool) $row->is_empty,
             'engine'                  => $row->engine,

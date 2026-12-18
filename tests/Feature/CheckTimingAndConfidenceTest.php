@@ -129,6 +129,26 @@ class CheckTimingAndConfidenceTest extends TestCase
             'processing_time_seconds' => 1.234,
             'ocr_confidence'          => 0.9625,
             'timings'                 => ['decode_s' => 0.02, 'det_s' => 0.35, 'rec_s' => 0.72, 'total_s' => 1.234],
+            'bold_lines'              => [['text' => '100% COTTON', 'is_bold' => true]],
+            'icon_summary'            => [
+                'icon_count'     => 2,
+                'labels'         => ['Machine Wash Cold', 'Do Not Bleach'],
+                'formatted_text' => '[Machine Wash Cold, Do Not Bleach]',
+                'icons'          => [
+                    ['code' => 'wash_30', 'label' => 'Machine Wash Cold', 'score' => 0.94, 'patch_b64' => 'BASE64_HUGE_BLOB'],
+                    ['code' => 'no_bleach', 'label' => 'Do Not Bleach', 'score' => 0.91, 'patch_b64' => 'BASE64_HUGE_BLOB_2'],
+                ],
+            ],
+            'visual_checks'           => [
+                'bold_match'        => true,
+                'bold_diffs'        => [],
+                'icon_match'        => true,
+                'icon_score'        => 0.925,
+                'icon_count_ref'    => 2,
+                'icon_count_check'  => 2,
+                'icon_labels_ref'   => '[Machine Wash Cold, Do Not Bleach]',
+                'icon_labels_check' => '[Machine Wash Cold, Do Not Bleach]',
+            ],
             'similarity'              => [
                 'verdict'        => 'PASS',
                 'score'          => 0.98,
@@ -175,6 +195,11 @@ class CheckTimingAndConfidenceTest extends TestCase
         $this->assertEqualsWithDelta(1.234, $cap1->processing_time_seconds, 0.001);
         $this->assertEqualsWithDelta(0.9625, $cap1->ocr_confidence, 0.0001);
         $this->assertSame(0.35, $cap1->ocr_timings_json['det_s']);
+        $this->assertSame('[Machine Wash Cold, Do Not Bleach]', $cap1->icon_labels_text);
+        $this->assertSame(2, $cap1->icon_count);
+        $this->assertTrue($cap1->icon_match);
+        $this->assertEqualsWithDelta(0.925, $cap1->icon_score, 0.0001);
+        $this->assertArrayNotHasKey('patch_b64', $cap1->icon_summary_json['icons'][0]);
         $this->assertEqualsWithDelta(2.115, $session->processing_time_total_seconds, 0.001);
 
         // Clear cache to verify DB persistence is exposed by /sessions endpoints.
@@ -192,6 +217,9 @@ class CheckTimingAndConfidenceTest extends TestCase
         $showResp->assertJsonPath('data.session.avg_ocr_confidence', 0.9425);
         $showResp->assertJsonPath('data.captures.0.processing_time_seconds', 1.234);
         $showResp->assertJsonPath('data.captures.0.ocr_confidence', 0.9625);
+        $showResp->assertJsonPath('data.captures.0.icon_summary.formatted_text', '[Machine Wash Cold, Do Not Bleach]');
+        $showResp->assertJsonPath('data.captures.0.visual_checks.icon_match', true);
+        $showResp->assertJsonPath('data.captures.0.similarity.icon_match', true);
 
         $indexResp = $this->actingAs($this->user, 'sanctum')
             ->getJson('/api/check/sessions?q=' . $batchCode)
@@ -227,12 +255,25 @@ class CheckTimingAndConfidenceTest extends TestCase
                 'engine'                  => 'rapidocr',
                 'processing_time_seconds' => 0.945,
                 'ocr_confidence'          => 0.9511,
+                'bold_lines'              => [['text' => '100% POLYESTER', 'is_bold' => true]],
+                'icon_summary'            => [
+                    'icon_count'     => 1,
+                    'labels'         => ['Cool Iron'],
+                    'formatted_text' => '[Cool Iron]',
+                    'icons'          => [['code' => 'cool_iron', 'label' => 'Cool Iron', 'patch_b64' => 'REMOVE_ME']],
+                ],
             ])
             ->assertStatus(200);
 
         $row->refresh();
         $this->assertEqualsWithDelta(0.945, $row->processing_time_seconds, 0.001);
         $this->assertEqualsWithDelta(0.9511, $row->ocr_confidence, 0.0001);
+        $this->assertSame('[Cool Iron]', $row->icon_labels_text);
+        $this->assertSame(1, $row->icon_count);
+        $this->assertArrayNotHasKey('patch_b64', $row->icon_summary_json['icons'][0]);
+
+        Cache::forget('ocr:bold:saved_crop1_time.png');
+        Cache::forget('ocr:icon:saved_crop1_time.png');
 
         $statusResp = $this->actingAs($this->user, 'sanctum')
             ->getJson('/api/check/split-ocr-status?filename=saved_crop1_time.png&wait=0')
@@ -240,5 +281,7 @@ class CheckTimingAndConfidenceTest extends TestCase
 
         $statusResp->assertJsonPath('data.processing_time_seconds', 0.945);
         $statusResp->assertJsonPath('data.ocr_confidence', 0.9511);
+        $statusResp->assertJsonPath('data.icon_summary.formatted_text', '[Cool Iron]');
+        $statusResp->assertJsonPath('data.bold_lines.0.text', '100% POLYESTER');
     }
 }

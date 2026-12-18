@@ -469,6 +469,11 @@ class OcrCallbackController extends Controller
             ], 200);
         }
 
+        $iconFields = \App\Models\CheckCapture::extractIconDbFields($validated['icon_summary'] ?? null);
+        $boldLinesForDb = (isset($validated['bold_lines']) && is_array($validated['bold_lines']))
+            ? array_values($validated['bold_lines'])
+            : $row->bold_lines_json;
+
         $row->update([
             'saved_filename'          => $saved,
             'cleaned_text'            => $cleaned,
@@ -478,6 +483,10 @@ class OcrCallbackController extends Controller
             'engine'                  => $validated['engine'] ?? $row->engine,
             'processing_time_seconds' => isset($validated['processing_time_seconds']) ? round((float) $validated['processing_time_seconds'], 3) : $row->processing_time_seconds,
             'ocr_confidence'          => isset($validated['ocr_confidence']) ? round((float) $validated['ocr_confidence'], 4) : $row->ocr_confidence,
+            'icon_labels_text'        => $iconFields['icon_labels_text'] ?? $row->icon_labels_text,
+            'icon_count'              => $iconFields['icon_count'] ?? $row->icon_count,
+            'icon_summary_json'       => $iconFields['icon_summary_json'] ?? $row->icon_summary_json,
+            'bold_lines_json'         => $boldLinesForDb,
             'processed_at'            => $processedAt,
         ]);
         if (isset($validated['bold_lines']) && is_array($validated['bold_lines'])) {

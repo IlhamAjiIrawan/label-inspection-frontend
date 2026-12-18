@@ -588,12 +588,28 @@
                     }
                     rightCol.appendChild(pre);
 
-                    // Care symbols if available
-                    if (c.icon_summary && c.icon_summary.formatted_text && c.icon_summary.formatted_text !== '[]') {
+                    // Care symbols if available (cache or DB fallback)
+                    var iconFmt = (c.icon_summary && c.icon_summary.formatted_text) ? c.icon_summary.formatted_text : (c.icon_labels_text || '');
+                    var iconCnt = (c.icon_summary && c.icon_summary.icon_count !== undefined && c.icon_summary.icon_count !== null)
+                        ? Number(c.icon_summary.icon_count)
+                        : (c.icon_count !== undefined && c.icon_count !== null ? Number(c.icon_count) : 0);
+                    if (iconFmt && iconFmt !== '[]') {
                         var iconLine = document.createElement('p');
                         iconLine.className = 'text-[11px] text-[#6C757D]';
-                        iconLine.innerHTML = '<span class="font-semibold text-[#212529]">Simbol perawatan (' + Number(c.icon_summary.icon_count || 0) + '):</span> ' +
-                            escapeHtml(c.icon_summary.formatted_text);
+                        var matchMeta = '';
+                        var iMatch = (c.icon_match !== undefined && c.icon_match !== null)
+                            ? Boolean(c.icon_match)
+                            : ((c.visual_checks && c.visual_checks.icon_match !== undefined && c.visual_checks.icon_match !== null) ? Boolean(c.visual_checks.icon_match) : null);
+                        var iScore = (c.icon_score !== undefined && c.icon_score !== null && !isNaN(Number(c.icon_score)))
+                            ? Math.round(Number(c.icon_score) * 100) + '%'
+                            : ((c.visual_checks && c.visual_checks.icon_score !== undefined && c.visual_checks.icon_score !== null) ? Math.round(Number(c.visual_checks.icon_score) * 100) + '%' : '');
+                        if (iMatch !== null) {
+                            matchMeta = iMatch
+                                ? (' <span class="text-emerald-700 font-medium">· Sesuai' + (iScore ? ' (' + iScore + ')' : '') + '</span>')
+                                : (' <span class="text-[#B42318] font-medium">· Berbeda' + (iScore ? ' (' + iScore + ')' : '') + '</span>');
+                        }
+                        iconLine.innerHTML = '<span class="font-semibold text-[#212529]">Simbol perawatan (' + iconCnt + '):</span> ' +
+                            escapeHtml(iconFmt) + matchMeta;
                         rightCol.appendChild(iconLine);
                     }
 

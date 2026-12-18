@@ -1081,6 +1081,11 @@
                             {{-- Dynamically populated --}}
                         </div>
                     </div>
+
+                    {{-- Koreksi Teks Hasil OCR (Khusus slot berstatus PASS — Tahap 4) --}}
+                    <div id="check-sim-modal-text-edit-wrap" class="hidden pt-2 border-t border-[#6C757D]/15 space-y-2.5">
+                        {{-- Populated by checkOpenSimilarityDetailModal() --}}
+                    </div>
                 </div>
 
                 {{-- Modal Footer --}}

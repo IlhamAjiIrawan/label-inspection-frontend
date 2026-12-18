@@ -10,6 +10,7 @@ use App\Http\Controllers\Api\CheckOcrCallbackController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\LabelCaptureController;
 use App\Http\Controllers\Api\OcrCallbackController;
+use App\Http\Controllers\Api\OcrTextEditController;
 use App\Http\Controllers\Api\ReferenceController;
 use App\Http\Controllers\Api\TestSignalController;
 use App\Http\Controllers\Api\UserManagementController;
@@ -69,12 +70,16 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::delete('/references-library/{ref_id}', [ReferenceController::class, 'destroyLibrary'])->middleware('throttle:references-write');
     Route::get('/references/{reference}/image', [ReferenceController::class, 'image'])->middleware('throttle:reference-image');
     Route::get('/references/{reference}', [ReferenceController::class, 'show'])->middleware('throttle:references-read');
+    Route::patch('/references/{reference}/ocr-text', [OcrTextEditController::class, 'updateReferenceOcrText'])->middleware('throttle:references-write');
+    Route::post('/references/{reference}/ocr-text/revert', [OcrTextEditController::class, 'revertReferenceOcrText'])->middleware('throttle:references-write');
     Route::patch('/references/{reference}', [ReferenceController::class, 'update'])->middleware('throttle:references-write');
     Route::delete('/references/{reference}', [ReferenceController::class, 'destroy'])->middleware('throttle:references-write');
     Route::post('/references', [ReferenceController::class, 'store'])->middleware('throttle:references-write');
 
     // Auto OCR preview — dipanggil otomatis setelah Capture (tanpa simpan DB)
     Route::post('/ocr/preview', [TestSignalController::class, 'preview'])
+        ->middleware('throttle:ocr-preview');
+    Route::post('/ocr/suggest-corrections', [OcrTextEditController::class, 'suggestCorrections'])
         ->middleware('throttle:ocr-preview');
 
     // CP-016: Retake cleanup — hapus pending OCR + file untuk filename lama (single flight, anti stale)
@@ -113,6 +118,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/check/captures', [CheckCaptureController::class, 'storeBatch'])->middleware('throttle:30,1');
     Route::get('/check/sessions', [CheckCaptureController::class, 'index'])->middleware('throttle:30,1');
     Route::get('/check/captures/{capture}/image', [CheckCaptureController::class, 'image'])->middleware('throttle:reference-image');
+    Route::patch('/check/captures/{capture}/text', [OcrTextEditController::class, 'updateCheckCaptureText'])->middleware('throttle:check-process');
+    Route::post('/check/captures/{capture}/text/revert', [OcrTextEditController::class, 'revertCheckCaptureText'])->middleware('throttle:check-process');
+    Route::post('/check/captures/{capture}/recompare-preview', [OcrTextEditController::class, 'recomparePreview'])->middleware('throttle:check-process');
+    Route::get('/ocr-text-edits', [OcrTextEditController::class, 'indexEditLogs'])->middleware('throttle:references-read');
     Route::get('/check/sessions/{session}', [CheckCaptureController::class, 'show'])->middleware('throttle:sessions-show');
     Route::get('/check/sets/{set_code}', [CheckCaptureController::class, 'showSet'])->middleware('throttle:sessions-show');
     Route::post('/check/sessions/{session}/retry-external', [CheckCaptureController::class, 'retryExternal'])->middleware('throttle:10,1');

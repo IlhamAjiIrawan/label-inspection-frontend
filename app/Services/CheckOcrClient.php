@@ -564,4 +564,95 @@ class CheckOcrClient
     {
         return self::buildReferenceExtMap($session, $slotCount, 'icon_summary');
     }
+
+    /**
+     * Ambil teks acuan read-only untuk 1 slot capture (dipakai oleh recompare & validasi edit Check).
+     */
+    public static function resolveReferenceTextForSlot(?CheckingSession $session, int $slotNumber): ?string
+    {
+        if (!$session) {
+            return null;
+        }
+        $session->loadMissing('captures', 'reference', 'reference.ocrResult');
+        $slotCount = max(1, (int) ($session->captures ? $session->captures->count() : 1));
+
+        $slotMap = self::buildReferenceTextsMap($session, $slotCount);
+        if (is_array($slotMap) && array_key_exists($slotNumber, $slotMap)) {
+            $t = $slotMap[$slotNumber];
+            return ($t !== null && trim((string) $t) !== '') ? (string) $t : null;
+        }
+
+        $refOcr = $session->reference ? $session->reference->ocrResult : null;
+        $pair = self::resolvePairTexts($session);
+
+        if ($slotCount === 1) {
+            $single = $refOcr ? ($refOcr->cleaned_text ?? null) : null;
+            $cand = (is_string($single) && trim($single) !== '') ? $single : ($pair['front'] ?? $pair['back'] ?? null);
+            return ($cand !== null && trim((string) $cand) !== '') ? (string) $cand : null;
+        }
+
+        if ($slotNumber <= 2) {
+            $cand = $pair['front'] ?? ($refOcr ? ($refOcr->cleaned_text ?? null) : null);
+            return ($cand !== null && trim((string) $cand) !== '') ? (string) $cand : null;
+        }
+
+        $cand = $pair['back'] ?? $pair['front'] ?? ($refOcr ? ($refOcr->cleaned_text ?? null) : null);
+        return ($cand !== null && trim((string) $cand) !== '') ? (string) $cand : null;
+    }
+
+    /**
+     * Evaluasi ulang skor similarity teks Check terhadap teks Reference via FastAPI
+     * POST /api/check/recompare-text (stateless).
+     *
+     * @return array{success: bool, unavailable?: bool, similarity?: array, error?: string}
+     */
+    public function recompareText(
+        string $referenceText,
+        string $correctedText,
+        ?array $correctedLines = null,
+        ?float $threshold = null
+    ): array {
+        $defaultUrl = preg_replace('#/api/check/.*$#', '/api/check/recompare-text', rtrim((string) $this->ocrUrl, '/'));
+        if (!$defaultUrl || strpos($defaultUrl, 'recompare-text') === false) {
+            $defaultUrl = 'http://127.0.0.1:9000/api/check/recompare-text';
+        }
+        $url = config('services.check_ocr.recompare_url', $defaultUrl);
+
+        $payload = [
+            'reference_text' => $referenceText,
+            'corrected_text' => $correctedText,
+        ];
+        if ($correctedLines !== null) {
+            $payload['corrected_lines'] = array_values($correctedLines);
+        }
+        if ($threshold !== null) {
+            $payload['threshold'] = $threshold;
+        }
+
+        try {
+            $response = $this->client->post($url, [
+                'headers' => $this->headers(),
+                'json'    => $payload,
+            ]);
+            $code = $response->getStatusCode();
+            $body = json_decode($response->getBody()->getContents(), true);
+
+            if ($code >= 200 && $code < 300 && is_array($body) && !empty($body['success']) && is_array($body['similarity'] ?? null)) {
+                return ['success' => true, 'unavailable' => false, 'similarity' => $body['similarity']];
+            }
+
+            $msg = is_array($body) ? ($body['message'] ?? $body['detail'] ?? "HTTP {$code}") : "HTTP {$code}";
+            Log::warning('[CHECK RECOMPARE] FastAPI non-2xx', ['http_code' => $code, 'error' => $msg]);
+            return ['success' => false, 'unavailable' => true, 'error' => $msg];
+        } catch (ConnectException $e) {
+            Log::debug('[CHECK RECOMPARE] FastAPI unreachable', ['error' => $e->getMessage()]);
+            return ['success' => false, 'unavailable' => true, 'error' => $e->getMessage()];
+        } catch (RequestException $e) {
+            Log::warning('[CHECK RECOMPARE] HTTP exception', ['error' => $e->getMessage()]);
+            return ['success' => false, 'unavailable' => true, 'error' => $e->getMessage()];
+        } catch (\Exception $e) {
+            Log::warning('[CHECK RECOMPARE] Exception', ['error' => $e->getMessage()]);
+            return ['success' => false, 'unavailable' => true, 'error' => $e->getMessage()];
+        }
+    }
 }

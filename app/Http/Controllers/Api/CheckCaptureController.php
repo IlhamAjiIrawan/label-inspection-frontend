@@ -390,7 +390,7 @@ class CheckCaptureController extends Controller
             ->with([
                 'reference:id,name,template_name,template_id',
                 'user:id,name,nik',
-                'captures:id,checking_session_id,slot_number,status,compare_verdict,compare_match,compare_score,compare_confidence,processing_time_seconds,ocr_confidence,image_purged_at',
+                'captures:id,checking_session_id,slot_number,status,compare_verdict,compare_match,compare_score,compare_confidence,processing_time_seconds,ocr_confidence,manual_corrected,text_edited_by_name,image_purged_at',
             ]);
 
         if ($user->role !== 'admin') {
@@ -417,6 +417,12 @@ class CheckCaptureController extends Controller
         if ($dateScope === 'today') {
             $startOfDay = \Illuminate\Support\Carbon::now($tz)->startOfDay()->setTimezone(config('app.timezone'));
             $query->where('created_at', '>=', $startOfDay);
+        }
+
+        if ($request->boolean('manual_corrected', false)) {
+            $query->whereHas('captures', function ($cq) {
+                $cq->where('manual_corrected', true);
+            });
         }
 
         $q = trim((string) $request->query('q', ''));
@@ -460,8 +466,12 @@ class CheckCaptureController extends Controller
             $scoreCount = 0;
             $ocrConfSum = 0.0;
             $ocrConfCount = 0;
+            $manualCorrectedCount = 0;
 
             foreach ($s->captures as $c) {
+                if (!empty($c->manual_corrected)) {
+                    $manualCorrectedCount++;
+                }
                 $cv = strtoupper(trim((string) ($c->compare_verdict ?? '')));
                 if ($cv === '' && $c->compare_match !== null) {
                     $cv = $c->compare_match ? 'PASS' : 'FAIL';
@@ -501,8 +511,9 @@ class CheckCaptureController extends Controller
                 'failed'             => $failedSlots,
                 'skipped'            => $skippedSlots,
                 'pending'            => $pendingSlots,
-                'avg_score'          => $scoreCount > 0 ? round($scoreSum / $scoreCount, 4) : null,
-                'avg_ocr_confidence' => $ocrConfCount > 0 ? round($ocrConfSum / $ocrConfCount, 4) : null,
+                'avg_score'              => $scoreCount > 0 ? round($scoreSum / $scoreCount, 4) : null,
+                'avg_ocr_confidence'     => $ocrConfCount > 0 ? round($ocrConfSum / $ocrConfCount, 4) : null,
+                'manual_corrected_count' => $manualCorrectedCount,
             ];
             return $arr;
         })->all();

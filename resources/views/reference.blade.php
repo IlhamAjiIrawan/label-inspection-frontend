@@ -242,6 +242,14 @@
                                 </button>
                             </div>
                             <div class="flex flex-wrap items-center gap-2">
+                                <button id="choose-insp-edit-ocr-btn" type="button" title="Edit teks hasil pembacaan OCR reference ini"
+                                        class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#0B6E99]/40 bg-[#EFF6FA] text-[#0B6E99] hover:bg-[#0B6E99] hover:text-white text-xs font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z"/>
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 7.125L16.862 4.487"/>
+                                    </svg>
+                                    <span>Edit Teks OCR</span>
+                                </button>
                                 <button id="choose-insp-rename-btn" type="button" title="Ubah nama set reference ini"
                                         class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#DCE1E7] text-[#141A21] hover:text-[#0B6E99] hover:border-[#0B6E99]/40 hover:bg-[#EFF6FA] text-xs font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed">
                                     <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">

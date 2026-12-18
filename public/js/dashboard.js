@@ -14,7 +14,7 @@
     var currentAiCapabilities = null;
 
     // Inspection Log Table & Filter Elements
-    var logTotalBadge, logSearchInput, logVerdictFilter, logDateFilter;
+    var logTotalBadge, logSearchInput, logVerdictFilter, logDateFilter, logCorrectedFilter;
     var logColOperator, logPageSummary, logPageInfo, logPrevBtn, logNextBtn;
     var logState = {
         page: 1,
@@ -23,11 +23,13 @@
         perPage: 10,
         q: '',
         verdict: '',
-        dateScope: 'all'
+        dateScope: 'all',
+        manualCorrected: ''
     };
     var logSearchTimer = null;
     var logAbort = null;
     var currentUserRole = 'operator';
+    var currentUserId = null;
 
     // Session Detail Modal Elements
     var dashSessionModal, dashModalClose, dashModalCloseBtn, dashModalTitle;
@@ -77,6 +79,7 @@
         logSearchInput = document.getElementById('log-search-input');
         logVerdictFilter = document.getElementById('log-verdict-filter');
         logDateFilter = document.getElementById('log-date-filter');
+        logCorrectedFilter = document.getElementById('log-corrected-filter');
         logColOperator = document.getElementById('log-col-operator');
         logPageSummary = document.getElementById('log-page-summary');
         logPageInfo = document.getElementById('log-page-info');
@@ -167,7 +170,7 @@
         var colSpan = isAdmin ? 7 : 6;
 
         if (!sessions || sessions.length === 0) {
-            var hasFilter = !!(logState.q || logState.verdict || logState.dateScope === 'today');
+            var hasFilter = !!(logState.q || logState.verdict || logState.dateScope === 'today' || logState.manualCorrected === '1');
             recentTableBody.innerHTML =
                 '<tr>' +
                 '  <td colspan="' + colSpan + '" class="px-5 py-8 text-center text-[#6C757D]">' +
@@ -205,6 +208,9 @@
                 else if (sum.passed > 0) subParts.push('<span class="text-emerald-700">' + sum.passed + ' lulus</span>');
                 if (sum.avg_score !== null && sum.avg_score !== undefined) {
                     subParts.push('<span>' + Math.round(Number(sum.avg_score) * 100) + '%</span>');
+                }
+                if (sum.manual_corrected_count > 0) {
+                    subParts.push('<span class="text-[#0284C7] font-medium">' + sum.manual_corrected_count + ' dikoreksi</span>');
                 }
                 if (subParts.length) {
                     slotSummaryHtml += '<div class="text-[11px] text-[#6C757D] mt-0.5 tabular-nums">' + subParts.join(' &bull; ') + '</div>';
@@ -292,6 +298,7 @@
         if (logState.q) params.set('q', logState.q);
         if (logState.verdict) params.set('verdict', logState.verdict);
         if (logState.dateScope) params.set('date_scope', logState.dateScope);
+        if (logState.manualCorrected === '1') params.set('manual_corrected', '1');
 
         var opts = { method: 'GET', headers: App.authHeaders() };
         if (logAbort && logAbort.signal) opts.signal = logAbort.signal;
@@ -641,6 +648,457 @@
                         rightCol.appendChild(noteBox);
                     }
 
+                    // Tahap 4: Riwayat koreksi manual + tombol Koreksi slot PASS di Modal Detail
+                    var isOwnerOrAdmin = currentUserRole === 'admin' ||
+                        (currentUserId !== null && sess.user_id != null && Number(currentUserId) === Number(sess.user_id));
+
+                    if (c.manual_corrected || c.cleaned_text_original !== null) {
+                        var auditWrap = document.createElement('div');
+                        auditWrap.className = 'border-l-2 border-[#0284C7] pl-3 py-0.5 text-xs text-[#212529] space-y-1';
+
+                        var auditTxt = c.manual_corrected
+                            ? ('Dikoreksi oleh <strong>' + escapeHtml(c.text_edited_by_name || 'User') + '</strong>')
+                            : ('Terakhir diperbarui oleh <strong>' + escapeHtml(c.text_edited_by_name || 'User') + '</strong>');
+                        if (c.text_edited_at) {
+                            try {
+                                var dObj = new Date(c.text_edited_at);
+                                if (!isNaN(dObj.getTime())) {
+                                    auditTxt += ' pada ' + escapeHtml(dObj.toLocaleString('id-ID', {
+                                        day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
+                                    }));
+                                }
+                            } catch (e) {}
+                        }
+                        if (c.manual_corrected && c.compare_score_original !== undefined && c.compare_score_original !== null && !isNaN(Number(c.compare_score_original))) {
+                            var origP = Math.round(Number(c.compare_score_original) * 100) + '%';
+                            var nowP = (c.compare_score !== undefined && c.compare_score !== null && !isNaN(Number(c.compare_score)))
+                                ? Math.round(Number(c.compare_score) * 100) + '%'
+                                : pctText;
+                            auditTxt += ', skor asli ' + escapeHtml(origP) + ' menjadi ' + escapeHtml(nowP);
+                        }
+                        var auditLine = document.createElement('p');
+                        auditLine.className = 'text-[11px] leading-relaxed text-[#212529]';
+                        auditLine.innerHTML = auditTxt;
+                        auditWrap.appendChild(auditLine);
+
+                        if (c.text_edit_note) {
+                            var auditNote = document.createElement('p');
+                            auditNote.className = 'text-[11px] text-[#6C757D]';
+                            auditNote.textContent = 'Catatan: ' + c.text_edit_note;
+                            auditWrap.appendChild(auditNote);
+                        }
+
+                        if (c.cleaned_text_original !== undefined && c.cleaned_text_original !== null) {
+                            var origDetails = document.createElement('details');
+                            origDetails.className = 'pt-0.5';
+                            var origSum = document.createElement('summary');
+                            origSum.className = 'cursor-pointer text-[11px] font-medium text-[#0284C7] hover:underline select-none';
+                            origSum.textContent = 'Lihat teks asli model';
+                            var origPre = document.createElement('pre');
+                            origPre.className = 'mt-1.5 text-[11px] font-mono leading-5 bg-[#F8F9FA] border border-[#DEE2E6] rounded-lg px-2.5 py-2 whitespace-pre-wrap break-words text-[#495057] max-h-28 overflow-y-auto';
+                            origPre.textContent = String(c.cleaned_text_original || '');
+                            origDetails.appendChild(origSum);
+                            origDetails.appendChild(origPre);
+                            auditWrap.appendChild(origDetails);
+                        }
+
+                        rightCol.appendChild(auditWrap);
+                    }
+
+                    if (isOwnerOrAdmin && sv === 'PASS' && c.id) {
+                        var modalEditBar = document.createElement('div');
+                        modalEditBar.className = 'flex flex-wrap items-center gap-3 pt-0.5';
+
+                        var modalEditBtn = document.createElement('button');
+                        modalEditBtn.type = 'button';
+                        modalEditBtn.className = 'text-xs font-semibold text-[#0284C7] hover:underline cursor-pointer';
+                        modalEditBtn.textContent = 'Koreksi teks';
+                        modalEditBar.appendChild(modalEditBtn);
+
+                        if (c.cleaned_text_original !== undefined && c.cleaned_text_original !== null) {
+                            var modalRevBtn = document.createElement('button');
+                            modalRevBtn.type = 'button';
+                            modalRevBtn.className = 'text-xs font-medium text-[#6C757D] hover:text-[#E04438] hover:underline cursor-pointer';
+                            modalRevBtn.textContent = 'Kembalikan ke teks asli';
+                            modalRevBtn.onclick = function () {
+                                if (!window.confirm('Kembalikan teks dan skor slot ini ke hasil asli model?')) return;
+                                modalRevBtn.disabled = true;
+                                fetch('/api/check/captures/' + encodeURIComponent(c.id) + '/text/revert', {
+                                    method: 'POST',
+                                    headers: App.authHeaders({ 'Accept': 'application/json' })
+                                }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, json: j }; }); })
+                                  .then(function (resp) {
+                                      if (!resp.ok || !resp.json || !resp.json.success) {
+                                          throw new Error((resp.json && resp.json.message) || 'Gagal mengembalikan teks.');
+                                      }
+                                      openSessionDetailModal(sess.id);
+                                      fetchInspectionLogs();
+                                  })
+                                  .catch(function (err) {
+                                      modalRevBtn.disabled = false;
+                                      window.alert((err && err.message) || 'Gagal mengembalikan teks.');
+                                  });
+                            };
+                            modalEditBar.appendChild(modalRevBtn);
+                        }
+
+                        var inlineForm = document.createElement('div');
+                        inlineForm.className = 'hidden space-y-2.5 pt-1';
+
+                        var mHintBar = document.createElement('div');
+                        mHintBar.className = 'flex items-center justify-between text-[11px] text-[#6C757D]';
+                        mHintBar.innerHTML = '<span>Bandingkan langsung dengan foto di kiri</span><span>Ctrl+Enter simpan · Esc tutup</span>';
+
+                        var mFrame = document.createElement('div');
+                        mFrame.className = 'rounded-lg border border-[#CBD5E1] bg-white overflow-hidden transition-shadow focus-within:ring-2 focus-within:ring-[#0284C7]/25 focus-within:border-[#0284C7]';
+
+                        var mCodeSurface = document.createElement('div');
+                        mCodeSurface.className = 'flex items-stretch';
+
+                        var mGutter = document.createElement('pre');
+                        mGutter.setAttribute('aria-hidden', 'true');
+                        mGutter.className = 'w-9 shrink-0 select-none bg-[#F8F9FA] border-r border-[#DEE2E6] py-2 px-2 text-right font-mono text-[11px] leading-6 text-[#6C757D] tabular-nums overflow-hidden';
+
+                        var mTa = document.createElement('textarea');
+                        mTa.rows = 6;
+                        mTa.spellcheck = false;
+                        mTa.className = 'w-full min-h-[152px] resize-y bg-white py-2 px-3 text-[13px] font-mono leading-6 text-[#212529] focus:outline-none';
+                        mTa.value = String(c.cleaned_text || '');
+
+                        function syncModalGutter() {
+                            var cnt = Math.max(1, String(mTa.value || '').split(/\r?\n/).length);
+                            var nums = [];
+                            for (var n = 1; n <= cnt; n++) nums.push(String(n));
+                            mGutter.textContent = nums.join('\n');
+                        }
+                        syncModalGutter();
+                        mTa.addEventListener('scroll', function () {
+                            mGutter.scrollTop = mTa.scrollTop;
+                        });
+
+                        mCodeSurface.appendChild(mGutter);
+                        mCodeSurface.appendChild(mTa);
+
+                        var mSugRibbon = document.createElement('div');
+                        mSugRibbon.className = 'border-t border-[#DEE2E6] bg-[#F8F9FA] px-3 py-2 space-y-1.5';
+                        var mSugHead = document.createElement('div');
+                        mSugHead.className = 'flex items-center justify-between text-[11px]';
+                        var mSugTitle = document.createElement('span');
+                        mSugTitle.className = 'font-medium text-[#6C757D]';
+                        mSugTitle.textContent = 'Pemeriksa ejaan (opsional)';
+                        var mSugReload = document.createElement('button');
+                        mSugReload.type = 'button';
+                        mSugReload.className = 'font-medium text-[#0284C7] hover:underline cursor-pointer';
+                        mSugReload.textContent = 'Periksa ulang';
+                        mSugHead.appendChild(mSugTitle);
+                        mSugHead.appendChild(mSugReload);
+                        var mSugBody = document.createElement('div');
+                        mSugBody.className = 'flex flex-wrap items-center gap-1.5 text-[11px] text-[#6C757D]';
+                        mSugRibbon.appendChild(mSugHead);
+                        mSugRibbon.appendChild(mSugBody);
+
+                        mFrame.appendChild(mCodeSurface);
+                        mFrame.appendChild(mSugRibbon);
+
+                        var mNote = document.createElement('input');
+                        mNote.type = 'text';
+                        mNote.maxLength = 255;
+                        mNote.className = 'w-full rounded-lg border border-[#DEE2E6] bg-[#F8F9FA] px-3 py-1.5 text-xs text-[#212529] placeholder-[#6C757D]/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0284C7]/25 focus:border-[#0284C7]';
+                        mNote.placeholder = 'Catatan alasan koreksi (opsional)';
+
+                        var mPreview = document.createElement('div');
+                        mPreview.className = 'hidden rounded-lg px-3 py-1.5 text-xs font-medium';
+
+                        var mErr = document.createElement('p');
+                        mErr.className = 'hidden text-xs font-medium text-[#E04438]';
+
+                        var mBtns = document.createElement('div');
+                        mBtns.className = 'flex flex-wrap items-center gap-2';
+
+                        var mRecBtn = document.createElement('button');
+                        mRecBtn.type = 'button';
+                        mRecBtn.className = 'px-3 py-1.5 rounded-lg border border-[#CED4DA] bg-white text-xs font-semibold text-[#212529] hover:bg-[#E9ECEF] cursor-pointer disabled:opacity-50';
+                        mRecBtn.textContent = 'Hitung ulang';
+
+                        var mSaveBtn = document.createElement('button');
+                        mSaveBtn.type = 'button';
+                        mSaveBtn.className = 'px-3.5 py-1.5 rounded-lg bg-[#0284C7] text-white text-xs font-semibold hover:bg-[#0369A1] cursor-pointer disabled:opacity-50';
+                        mSaveBtn.textContent = 'Simpan perubahan';
+
+                        var mCancelBtn = document.createElement('button');
+                        mCancelBtn.type = 'button';
+                        mCancelBtn.className = 'px-3 py-1.5 rounded-lg border border-[#CED4DA] bg-white text-xs font-medium text-[#6C757D] hover:text-[#212529] cursor-pointer';
+                        mCancelBtn.textContent = 'Batal';
+
+                        mBtns.appendChild(mRecBtn);
+                        mBtns.appendChild(mSaveBtn);
+                        mBtns.appendChild(mCancelBtn);
+
+                        inlineForm.appendChild(mHintBar);
+                        inlineForm.appendChild(mFrame);
+                        inlineForm.appendChild(mNote);
+                        inlineForm.appendChild(mPreview);
+                        inlineForm.appendChild(mErr);
+                        inlineForm.appendChild(mBtns);
+
+                        var mBlocked = false;
+                        var mAccepted = [];
+                        var mIgnored = {};
+                        var mSugSeq = 0;
+                        var mSugTimer = null;
+
+                        function modalSugLineIdx(sug) {
+                            if (!sug || typeof sug !== 'object') return -1;
+                            if (sug.line_index !== undefined && sug.line_index !== null && !isNaN(Number(sug.line_index))) {
+                                return Number(sug.line_index);
+                            }
+                            if (sug.line !== undefined && sug.line !== null && !isNaN(Number(sug.line))) {
+                                return Math.max(0, Number(sug.line) - 1);
+                            }
+                            return -1;
+                        }
+
+                        function applyModalToken(text, sug, next) {
+                            var raw = String(text || '');
+                            var lines = raw.split(/\r?\n/);
+                            var li = modalSugLineIdx(sug);
+                            var orig = String((sug && sug.original) || '');
+                            if (!orig || !next) return raw;
+                            if (!isNaN(li) && li >= 0 && li < lines.length) {
+                                var ln = lines[li];
+                                var sp = Array.isArray(sug.span)
+                                    ? sug.span
+                                    : ((sug && sug.start !== undefined && sug.end !== undefined) ? [sug.start, sug.end] : null);
+                                if (sp && sp.length === 2 && ln.slice(Number(sp[0]), Number(sp[1])) === orig) {
+                                    lines[li] = ln.slice(0, Number(sp[0])) + next + ln.slice(Number(sp[1]));
+                                    return lines.join('\n');
+                                }
+                                var pos = ln.indexOf(orig);
+                                if (pos !== -1) {
+                                    lines[li] = ln.slice(0, pos) + next + ln.slice(pos + orig.length);
+                                    return lines.join('\n');
+                                }
+                            }
+                            return raw;
+                        }
+
+                        function renderModalSugs(resp, loading) {
+                            mSugBody.innerHTML = '';
+                            if (loading) {
+                                mSugBody.textContent = 'Memeriksa ejaan...';
+                                return;
+                            }
+                            if (!resp || resp.unavailable) {
+                                mSugBody.textContent = 'Pemeriksa ejaan offline — silakan edit manual.';
+                                return;
+                            }
+                            var all = Array.isArray(resp.data && resp.data.suggestions) ? resp.data.suggestions : [];
+                            var visible = all.filter(function (s) {
+                                var li = modalSugLineIdx(s);
+                                return !mIgnored[String(li) + ':' + String(s.original)];
+                            });
+                            if (!visible.length) {
+                                mSugBody.textContent = 'Tidak ada saran perubahan ejaan';
+                                return;
+                            }
+                            visible.forEach(function (sug) {
+                                var li = modalSugLineIdx(sug);
+                                var key = String(li) + ':' + String(sug.original);
+                                var grp = document.createElement('div');
+                                grp.className = 'inline-flex flex-wrap items-center gap-1 rounded-md border border-[#DEE2E6] bg-white px-2 py-1';
+                                var loc = document.createElement('span');
+                                loc.className = 'text-[10px] text-[#6C757D] tabular-nums';
+                                var scTag = (sug.script && sug.script !== 'latin') ? (' · ' + String(sug.script)) : '';
+                                loc.textContent = 'B' + (li >= 0 ? (li + 1) : 1) + scTag;
+                                grp.appendChild(loc);
+                                var oSpan = document.createElement('span');
+                                oSpan.className = 'line-through font-mono text-[11px] text-[#6C757D]';
+                                oSpan.textContent = sug.original;
+                                grp.appendChild(oSpan);
+                                (Array.isArray(sug.candidates) ? sug.candidates : []).forEach(function (candRaw) {
+                                    var candText = (candRaw && typeof candRaw === 'object') ? String(candRaw.text || '') : String(candRaw || '');
+                                    var candReason = (candRaw && typeof candRaw === 'object' && candRaw.reason) ? candRaw.reason : sug.reason;
+                                    if (!candText) return;
+                                    var cb = document.createElement('button');
+                                    cb.type = 'button';
+                                    cb.className = 'px-1.5 py-0.5 rounded bg-sky-50 hover:bg-[#0284C7] hover:text-white text-[#0284C7] font-mono font-semibold text-[11px] cursor-pointer transition';
+                                    cb.textContent = candText;
+                                    cb.onclick = function () {
+                                        var nxt = applyModalToken(mTa.value, sug, candText);
+                                        if (nxt !== mTa.value) {
+                                            mTa.value = nxt;
+                                            syncModalGutter();
+                                            mAccepted.push({
+                                                from: sug.original,
+                                                to: candText,
+                                                line_index: li,
+                                                reason: candReason || 'edit_distance'
+                                            });
+                                            mBlocked = false;
+                                            mSaveBtn.disabled = false;
+                                            mPreview.classList.add('hidden');
+                                            scheduleModalSugs(60);
+                                        }
+                                        mTa.focus();
+                                    };
+                                    grp.appendChild(cb);
+                                });
+                                var ign = document.createElement('button');
+                                ign.type = 'button';
+                                ign.className = 'ml-0.5 text-[#6C757D] hover:text-[#212529] text-xs leading-none px-0.5 cursor-pointer';
+                                ign.textContent = '×';
+                                ign.onclick = function () {
+                                    mIgnored[key] = true;
+                                    renderModalSugs(resp, false);
+                                };
+                                grp.appendChild(ign);
+                                mSugBody.appendChild(grp);
+                            });
+                        }
+
+                        function scheduleModalSugs(delay) {
+                            if (mSugTimer) clearTimeout(mSugTimer);
+                            mSugTimer = setTimeout(function () {
+                                var txt = String(mTa.value || '').trim();
+                                if (!txt) {
+                                    renderModalSugs({ unavailable: false, data: { suggestions: [] } }, false);
+                                    return;
+                                }
+                                var mySeq = ++mSugSeq;
+                                renderModalSugs(null, true);
+                                fetch('/api/ocr/suggest-corrections', {
+                                    method: 'POST',
+                                    headers: App.authHeaders({ 'Accept': 'application/json', 'Content-Type': 'application/json' }),
+                                    body: JSON.stringify({ text: mTa.value, mode: 'check' })
+                                }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, json: j }; }); })
+                                  .then(function (resp) {
+                                      if (mySeq !== mSugSeq) return;
+                                      if (!resp.ok || !resp.json || !resp.json.success) {
+                                          renderModalSugs({ unavailable: true }, false);
+                                          return;
+                                      }
+                                      renderModalSugs({ unavailable: !!resp.json.unavailable, data: resp.json.data }, false);
+                                  })
+                                  .catch(function () {
+                                      if (mySeq !== mSugSeq) return;
+                                      renderModalSugs({ unavailable: true }, false);
+                                  });
+                            }, delay);
+                        }
+
+                        mSugReload.onclick = function () { mIgnored = {}; scheduleModalSugs(0); };
+                        mTa.addEventListener('input', function () {
+                            syncModalGutter();
+                            mBlocked = false;
+                            mSaveBtn.disabled = false;
+                            mPreview.classList.add('hidden');
+                            scheduleModalSugs(450);
+                        });
+                        mTa.addEventListener('keydown', function (ev) {
+                            if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+                                ev.preventDefault();
+                                mSaveBtn.click();
+                            } else if (ev.key === 'Escape') {
+                                ev.preventDefault();
+                                mCancelBtn.click();
+                            }
+                        });
+                        modalEditBtn.onclick = function () {
+                            var opening = inlineForm.classList.contains('hidden');
+                            inlineForm.classList.toggle('hidden', !opening);
+                            pre.classList.toggle('hidden', opening);
+                            modalEditBtn.textContent = opening ? 'Tutup editor' : 'Koreksi teks';
+                            if (opening) {
+                                scheduleModalSugs(50);
+                                setTimeout(function () { if (mTa.isConnected) mTa.focus(); }, 30);
+                            }
+                        };
+                        mCancelBtn.onclick = function () {
+                            inlineForm.classList.add('hidden');
+                            pre.classList.remove('hidden');
+                            modalEditBtn.textContent = 'Koreksi teks';
+                        };
+                        mRecBtn.onclick = function () {
+                            var v = String(mTa.value || '').trim();
+                            if (!v) return;
+                            mErr.classList.add('hidden');
+                            mRecBtn.disabled = true;
+                            mRecBtn.textContent = 'Menghitung...';
+                            fetch('/api/check/captures/' + encodeURIComponent(c.id) + '/recompare-preview', {
+                                method: 'POST',
+                                headers: App.authHeaders({ 'Accept': 'application/json', 'Content-Type': 'application/json' }),
+                                body: JSON.stringify({ text: v })
+                            }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, json: j }; }); })
+                              .then(function (resp) {
+                                  mRecBtn.disabled = false;
+                                  mRecBtn.textContent = 'Hitung ulang';
+                                  if (!resp.ok || !resp.json || !resp.json.success) {
+                                      throw new Error((resp.json && resp.json.message) || 'Gagal hitung ulang.');
+                                  }
+                                  var d = resp.json.data || {};
+                                  mPreview.classList.remove('hidden');
+                                  if (resp.json.unavailable) {
+                                      mPreview.className = 'rounded-lg px-3 py-1.5 text-xs font-medium bg-amber-50 border border-amber-200 text-amber-800';
+                                      mPreview.textContent = 'FastAPI offline — simpan tetap memakai skor saat ini.';
+                                      mBlocked = false;
+                                      mSaveBtn.disabled = false;
+                                  } else if (d.would_fail) {
+                                      mPreview.className = 'rounded-lg px-3 py-1.5 text-xs font-semibold bg-rose-50 border border-rose-200 text-[#E04438]';
+                                      mPreview.textContent = 'Skor turun ke ' + (d.score != null ? Math.round(Number(d.score) * 100) + '%' : '-') + ' (FAIL) — tidak dapat disimpan.';
+                                      mBlocked = true;
+                                      mSaveBtn.disabled = true;
+                                  } else {
+                                      mPreview.className = 'rounded-lg px-3 py-1.5 text-xs font-semibold bg-emerald-50 border border-emerald-200 text-emerald-700';
+                                      mPreview.textContent = 'Pratinjau skor baru: ' + (d.verdict || 'PASS') + ' (' + (d.score != null ? Math.round(Number(d.score) * 100) + '%' : '-') + ')';
+                                      mBlocked = false;
+                                      mSaveBtn.disabled = false;
+                                  }
+                              })
+                              .catch(function (err) {
+                                  mRecBtn.disabled = false;
+                                  mRecBtn.textContent = 'Hitung ulang';
+                                  mErr.textContent = (err && err.message) || 'Gagal hitung ulang.';
+                                  mErr.classList.remove('hidden');
+                              });
+                        };
+                        mSaveBtn.onclick = function () {
+                            if (mBlocked) return;
+                            var v = String(mTa.value || '').trim();
+                            if (!v) {
+                                mErr.textContent = 'Teks koreksi tidak boleh kosong.';
+                                mErr.classList.remove('hidden');
+                                return;
+                            }
+                            mErr.classList.add('hidden');
+                            mSaveBtn.disabled = true;
+                            mSaveBtn.textContent = 'Menyimpan...';
+                            var payload = { text: v };
+                            if (mNote.value && String(mNote.value).trim()) payload.note = String(mNote.value).trim();
+                            if (mAccepted.length) payload.suggestions_accepted = mAccepted;
+                            fetch('/api/check/captures/' + encodeURIComponent(c.id) + '/text', {
+                                method: 'PATCH',
+                                headers: App.authHeaders({ 'Accept': 'application/json', 'Content-Type': 'application/json' }),
+                                body: JSON.stringify(payload)
+                            }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, json: j }; }); })
+                              .then(function (resp) {
+                                  if (!resp.ok || !resp.json || !resp.json.success) {
+                                      throw new Error((resp.json && resp.json.message) || 'Gagal menyimpan koreksi.');
+                                  }
+                                  openSessionDetailModal(sess.id);
+                                  fetchInspectionLogs();
+                              })
+                              .catch(function (err) {
+                                  mSaveBtn.disabled = false;
+                                  mSaveBtn.textContent = 'Simpan perubahan';
+                                  mErr.textContent = (err && err.message) || 'Gagal menyimpan koreksi.';
+                                  mErr.classList.remove('hidden');
+                              });
+                        };
+
+                        rightCol.appendChild(modalEditBar);
+                        rightCol.appendChild(inlineForm);
+                    }
+
                     row.appendChild(rightCol);
                     dashModalSlots.appendChild(row);
                 });
@@ -711,6 +1169,7 @@
             var d = json.data;
             var user = d.user || {};
             currentUserRole = user.role || 'operator';
+            currentUserId = user.id || null;
 
             // Adjust navigation grid columns based on role
             if (mainNavGrid) {
@@ -992,6 +1451,13 @@
         if (logDateFilter) {
             logDateFilter.addEventListener('change', function () {
                 logState.dateScope = String(logDateFilter.value || 'all');
+                logState.page = 1;
+                fetchInspectionLogs();
+            });
+        }
+        if (logCorrectedFilter) {
+            logCorrectedFilter.addEventListener('change', function () {
+                logState.manualCorrected = String(logCorrectedFilter.value || '');
                 logState.page = 1;
                 fetchInspectionLogs();
             });

@@ -289,6 +289,11 @@
                     <option value="all">Semua Riwayat</option>
                     <option value="today">Shift Hari Ini</option>
                 </select>
+                <select id="log-corrected-filter" aria-label="Filter koreksi manual"
+                        class="h-9 text-xs rounded-lg border border-[#6C757D]/30 bg-white px-3 text-[#212529] focus:outline-none focus:ring-2 focus:ring-[#0284C7]">
+                    <option value="">Semua Koreksi</option>
+                    <option value="1">Hanya Dikoreksi Manual</option>
+                </select>
             </div>
         </div>
 

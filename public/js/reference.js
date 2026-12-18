@@ -30,7 +30,7 @@
         chooseInspectorPane, chooseInspectorEmpty, chooseInspectorBody,
         chooseInspTitle, chooseInspMeta, chooseInspStatus,
         chooseInspSheetTabs, chooseInspStage, chooseInspNote,
-        chooseInspUseBtn, chooseInspPoolBtn, chooseInspRenameBtn, chooseInspDeleteBtn,
+        chooseInspUseBtn, chooseInspPoolBtn, chooseInspEditOcrBtn, chooseInspRenameBtn, chooseInspDeleteBtn,
         choosePoolBar, choosePoolSummary,
         chooseLoading, chooseError, chooseEmpty,
         choosePrev, chooseNext, choosePageInfo, chooseBackBtn,
@@ -46,6 +46,7 @@
     var chooseActivePool = { primary_set_key: null, set_keys: [], count: 0, max_pool: 10 };
     var chooseSelectedSetKey = null;
     var chooseInspActiveTab = '1'; // '1'..'N' | 'all'
+    var chooseEditingRefId = null;
     var choosePollTimer = null;
     var choosePollAttempts = 0;
     var CHOOSE_POLL_MAX_ATTEMPTS = 25; // 25 attempts * 2.5s = ~60s
@@ -4966,6 +4967,10 @@
             });
             g.isActive = g.allRows.length > 0 && g.allRows.every(function (r) { return !!r.active; });
             g.inPool = g.allRows.length > 0 && g.allRows.every(function (r) { return !!(r.in_pool || r.active); });
+            g.hasEditedOcr = g.allRows.some(function (r) {
+                var o = r.ocr_result || r.ocrResult;
+                return o && Number(o.edit_count || 0) > 0 && o.cleaned_text_original !== null;
+            });
             return g;
         });
     }
@@ -5028,7 +5033,9 @@
             }
 
             chooseSets = groupReferencesBySet(rows);
-            renderChooseMasterDetail();
+            if (!(silent && chooseEditingRefId)) {
+                renderChooseMasterDetail();
+            }
             updateChoosePager();
         }).catch(function (err) {
             if (err && err.name === 'AbortError') return;
@@ -5115,6 +5122,7 @@
             var metaParts = [sheetLabel, tplTag];
             if (creatorTag) metaParts.push(creatorTag);
             if (dateStr && dateStr !== '-') metaParts.push(dateStr);
+            if (set.hasEditedOcr) metaParts.push('Teks diedit');
             var metaLine = metaParts.join(' · ');
 
             var btn = document.createElement('button');
@@ -5150,6 +5158,7 @@
         if (chooseSelectedSetKey !== setKey) {
             chooseSelectedSetKey = setKey;
             chooseInspActiveTab = '1';
+            chooseEditingRefId = null;
         }
         // Perbarui highlight daftar kiri tanpa rebuild seluruh DOM
         if (chooseList) {
@@ -5381,6 +5390,64 @@
             }
         }
 
+        if (chooseInspEditOcrBtn) {
+            var activeSheetNo = (chooseInspActiveTab === 'all') ? 1 : (parseInt(chooseInspActiveTab, 10) || 1);
+            var activeSheetObj = (set.sheets && set.sheets[activeSheetNo]) ? set.sheets[activeSheetNo] : null;
+            var sheetEditableRows = [];
+            if (activeSheetObj) {
+                [activeSheetObj.front1, activeSheetObj.front2, activeSheetObj.back1, activeSheetObj.back2].forEach(function (rr) {
+                    if (!rr) return;
+                    var inf = extractChooseOcrInfo(rr);
+                    if (inf && inf.ocrId && inf.status !== 'processing' && inf.status !== 'missing') {
+                        sheetEditableRows.push({ ref: rr, info: inf });
+                    }
+                });
+            }
+            if (!sheetEditableRows.length && Array.isArray(set.allRows)) {
+                set.allRows.forEach(function (rr) {
+                    var inf = extractChooseOcrInfo(rr);
+                    if (inf && inf.ocrId && inf.status !== 'processing' && inf.status !== 'missing') {
+                        sheetEditableRows.push({ ref: rr, info: inf });
+                    }
+                });
+            }
+            var isEditingSet = !!(chooseEditingRefId && Array.isArray(set.allRows) && set.allRows.some(function (r) { return r && r.id === chooseEditingRefId; }));
+            chooseInspEditOcrBtn.disabled = sheetEditableRows.length === 0;
+            chooseInspEditOcrBtn.title = sheetEditableRows.length
+                ? (isEditingSet ? 'Tutup editor teks OCR' : 'Buka editor untuk mengoreksi teks hasil pembacaan model OCR')
+                : 'Hasil OCR belum tersedia untuk diedit';
+            var editSpan = chooseInspEditOcrBtn.querySelector('span');
+            if (editSpan) {
+                editSpan.textContent = isEditingSet ? 'Tutup Edit OCR' : 'Edit Teks OCR';
+            }
+            chooseInspEditOcrBtn.onclick = function () {
+                if (isEditingSet) {
+                    chooseEditingRefId = null;
+                    renderChooseMasterDetail();
+                    return;
+                }
+                if (!sheetEditableRows.length) return;
+                if (chooseInspActiveTab === 'all') {
+                    chooseInspActiveTab = String(sheetEditableRows[0].ref.sheet_no || 1);
+                }
+                var nonBlank = null;
+                for (var ei = 0; ei < sheetEditableRows.length; ei++) {
+                    if (!sheetEditableRows[ei].info.isBlank && String(sheetEditableRows[ei].info.text || '').trim() !== '') {
+                        nonBlank = sheetEditableRows[ei];
+                        break;
+                    }
+                }
+                var targetEntry = nonBlank || sheetEditableRows[0];
+                chooseEditingRefId = targetEntry.ref.id;
+                renderChooseMasterDetail();
+                if (chooseInspStage) {
+                    setTimeout(function () {
+                        try { chooseInspStage.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (e) {}
+                    }, 40);
+                }
+            };
+        }
+
         if (chooseInspRenameBtn) {
             chooseInspRenameBtn.onclick = function () {
                 openRenameChooseModal(set);
@@ -5419,7 +5486,18 @@
         loader.textContent = 'Memuat...';
         var img = document.createElement('img');
         img.alt = sideLabel + (slotNum ? (' ' + slotNum) : '');
-        img.className = 'hidden w-full h-full object-contain';
+        img.className = 'hidden w-full h-full object-contain transition-transform duration-200 select-none cursor-zoom-in';
+        var isZoomed = false;
+        box.title = 'Klik untuk perbesar / perkecil foto label';
+        box.addEventListener('click', function () {
+            if (img.classList.contains('hidden')) return;
+            isZoomed = !isZoomed;
+            img.style.transform = isZoomed ? 'scale(1.65)' : 'scale(1)';
+            img.classList.toggle('cursor-zoom-in', !isZoomed);
+            img.classList.toggle('cursor-zoom-out', isZoomed);
+            box.classList.toggle('overflow-auto', isZoomed);
+            box.classList.toggle('overflow-hidden', !isZoomed);
+        });
         box.appendChild(loader);
         box.appendChild(img);
         loadChooseRefImage(ref.id, img, loader);
@@ -5451,8 +5529,18 @@
         var isBlank = trimmed.toLowerCase() === 'none';
         var boldLines = (!isBlank && Array.isArray(ext.bold_lines)) ? ext.bold_lines : null;
         var iconSummary = (!isBlank && ext.icon_summary && typeof ext.icon_summary === 'object') ? ext.icon_summary : null;
+        var lineScores = null;
+        if (Array.isArray(ext.line_scores) && ext.line_scores.length) {
+            lineScores = ext.line_scores;
+        } else if (Array.isArray(ext.lines) && ext.lines.length) {
+            var parsedScores = ext.lines.map(function (ln) {
+                return (ln && ln.rec_score != null && !isNaN(Number(ln.rec_score))) ? Number(ln.rec_score) : null;
+            }).filter(function (v) { return v !== null; });
+            if (parsedScores.length) lineScores = parsedScores;
+        }
 
         return {
+            ocrId: o.id || null,
             status: o.status || 'unknown',
             text: rawTxt,
             isBlank: isBlank,
@@ -5464,8 +5552,216 @@
                 : null,
             error: o.error || '',
             boldLines: boldLines,
-            iconSummary: iconSummary
+            iconSummary: iconSummary,
+            lineScores: lineScores,
+            editedByName: o.edited_by_name || '',
+            editedAt: o.edited_at || null,
+            editNote: o.edit_note || '',
+            editCount: Number(o.edit_count || 0),
+            originalText: (o.cleaned_text_original !== undefined && o.cleaned_text_original !== null) ? String(o.cleaned_text_original) : null
         };
+    }
+
+    function applyUpdatedOcrToChooseRef(ref, updatedOcr) {
+        if (!ref || !updatedOcr) return;
+        ref.ocr_result = updatedOcr;
+        if (ref.ocrResult) ref.ocrResult = updatedOcr;
+        var curSet = getSelectedChooseSet();
+        if (curSet && Array.isArray(curSet.allRows)) {
+            curSet.hasEditedOcr = curSet.allRows.some(function (r) {
+                var o = r.ocr_result || r.ocrResult;
+                return o && Number(o.edit_count || 0) > 0 && o.cleaned_text_original !== null;
+            });
+        }
+    }
+
+    function fetchChooseTypoSuggestions(text, lineScores) {
+        var token = getChooseToken();
+        if (!token) return Promise.reject(new Error('Sesi berakhir.'));
+        var payload = {
+            text: String(text || ''),
+            mode: 'reference'
+        };
+        if (Array.isArray(lineScores) && lineScores.length) {
+            payload.line_scores = lineScores;
+        }
+        return fetch('/api/ocr/suggest-corrections', {
+            method: 'POST',
+            headers: {
+                'Authorization': 'Bearer ' + token,
+                'Accept': 'application/json',
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(payload)
+        }).then(function (res) {
+            return res.json().catch(function () { return {}; }).then(function (json) {
+                if (!res.ok || !json || !json.success) {
+                    return { unavailable: true, data: { suggestions: [], flags: [] } };
+                }
+                return {
+                    unavailable: !!json.unavailable,
+                    data: json.data || { suggestions: [], flags: [] }
+                };
+            });
+        }).catch(function () {
+            return { unavailable: true, data: { suggestions: [], flags: [] } };
+        });
+    }
+
+    function resolveSugLineIdx(sug) {
+        if (!sug || typeof sug !== 'object') return -1;
+        if (sug.line_index !== undefined && sug.line_index !== null && !isNaN(Number(sug.line_index))) {
+            return Number(sug.line_index);
+        }
+        if (sug.line !== undefined && sug.line !== null && !isNaN(Number(sug.line))) {
+            return Math.max(0, Number(sug.line) - 1);
+        }
+        return -1;
+    }
+
+    function applyTypoSuggestionReplacement(text, sug, replacement) {
+        var raw = String(text || '');
+        var lines = raw.split(/\r?\n/);
+        var lineIdx = resolveSugLineIdx(sug);
+        var orig = String((sug && sug.original) || '');
+        var next = String(replacement || '');
+        if (!orig || !next) return raw;
+
+        if (!isNaN(lineIdx) && lineIdx >= 0 && lineIdx < lines.length) {
+            var line = lines[lineIdx];
+            var span = Array.isArray(sug.span)
+                ? sug.span
+                : ((sug && sug.start !== undefined && sug.end !== undefined) ? [sug.start, sug.end] : null);
+            if (span && span.length === 2) {
+                var s0 = Number(span[0]);
+                var s1 = Number(span[1]);
+                if (!isNaN(s0) && !isNaN(s1) && line.slice(s0, s1) === orig) {
+                    lines[lineIdx] = line.slice(0, s0) + next + line.slice(s1);
+                    return lines.join('\n');
+                }
+            }
+            var idx = line.indexOf(orig);
+            if (idx !== -1) {
+                lines[lineIdx] = line.slice(0, idx) + next + line.slice(idx + orig.length);
+                return lines.join('\n');
+            }
+        }
+        return raw;
+    }
+
+    function saveChooseOcrEdit(ref, sideHint, newText, note, force, acceptedSuggestions) {
+        var token = getChooseToken();
+        if (!token || !ref || !ref.id) return Promise.reject(new Error('Sesi berakhir.'));
+        var url = '/api/references/' + encodeURIComponent(ref.id) + '/ocr-text' + (force ? '?force=1' : '');
+        var body = {
+            text: newText,
+            side: (sideHint === 'front' || sideHint === 'back' || sideHint === 'single') ? sideHint : (ref.side || 'front')
+        };
+        if (note && String(note).trim() !== '') {
+            body.note = String(note).trim();
+        }
+        if (Array.isArray(acceptedSuggestions) && acceptedSuggestions.length) {
+            body.suggestions_accepted = acceptedSuggestions;
+        }
+        return fetch(url, {
+            method: 'PATCH',
+            headers: {
+                'Authorization': 'Bearer ' + token,
+                'Accept': 'application/json',
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(body)
+        }).then(function (res) {
+            return res.json().catch(function () { return {}; }).then(function (json) {
+                return { status: res.status, ok: res.ok, json: json };
+            });
+        }).then(function (resp) {
+            if (resp.status === 409 && resp.json && resp.json.error === 'recently_used' && !force) {
+                var okForce = window.confirm((resp.json.message || 'Reference ini baru saja dipakai Check.') + '\n\nTetap simpan perubahan teks?');
+                if (!okForce) {
+                    var abortErr = new Error('CANCELLED');
+                    abortErr.isCancelled = true;
+                    throw abortErr;
+                }
+                return saveChooseOcrEdit(ref, sideHint, newText, note, true, acceptedSuggestions);
+            }
+            if (!resp.ok || !resp.json || !resp.json.success) {
+                throw new Error((resp.json && resp.json.message) || ('Gagal menyimpan (' + resp.status + ')'));
+            }
+            applyUpdatedOcrToChooseRef(ref, resp.json.data);
+            chooseEditingRefId = null;
+            renderChooseMasterDetail();
+            return resp.json.data;
+        });
+    }
+
+    function revertChooseOcrEdit(ref, force) {
+        var token = getChooseToken();
+        if (!token || !ref || !ref.id) return Promise.reject(new Error('Sesi berakhir.'));
+        var url = '/api/references/' + encodeURIComponent(ref.id) + '/ocr-text/revert' + (force ? '?force=1' : '');
+        return fetch(url, {
+            method: 'POST',
+            headers: {
+                'Authorization': 'Bearer ' + token,
+                'Accept': 'application/json'
+            }
+        }).then(function (res) {
+            return res.json().catch(function () { return {}; }).then(function (json) {
+                return { status: res.status, ok: res.ok, json: json };
+            });
+        }).then(function (resp) {
+            if (resp.status === 409 && resp.json && resp.json.error === 'recently_used' && !force) {
+                var okForce = window.confirm((resp.json.message || 'Reference ini baru saja dipakai Check.') + '\n\nTetap kembalikan ke hasil asli model?');
+                if (!okForce) {
+                    var abortErr = new Error('CANCELLED');
+                    abortErr.isCancelled = true;
+                    throw abortErr;
+                }
+                return revertChooseOcrEdit(ref, true);
+            }
+            if (!resp.ok || !resp.json || !resp.json.success) {
+                throw new Error((resp.json && resp.json.message) || ('Gagal mengembalikan (' + resp.status + ')'));
+            }
+            applyUpdatedOcrToChooseRef(ref, resp.json.data);
+            chooseEditingRefId = null;
+            renderChooseMasterDetail();
+            return resp.json.data;
+        });
+    }
+
+    function loadChooseOcrHistory(ocrId, containerEl) {
+        var token = getChooseToken();
+        if (!token || !ocrId || !containerEl) return;
+        containerEl.innerHTML = '<div class="text-[11px] text-[#5B6673]">Memuat riwayat edit...</div>';
+        fetch('/api/ocr-text-edits?target_type=reference_ocr_result&target_id=' + encodeURIComponent(ocrId), {
+            headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' }
+        }).then(function (res) {
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return res.json();
+        }).then(function (json) {
+            var list = (json && Array.isArray(json.data)) ? json.data : [];
+            if (!list.length) {
+                containerEl.innerHTML = '<div class="text-[11px] text-[#5B6673]">Belum ada catatan perubahan.</div>';
+                return;
+            }
+            containerEl.innerHTML = '';
+            list.forEach(function (item) {
+                var row = document.createElement('div');
+                row.className = 'py-1.5 border-t border-[#EEF1F4] first:border-t-0 text-[11px] space-y-0.5';
+                var actionTxt = item.action === 'revert' ? 'Kembalikan ke asli' : 'Edit teks';
+                var whoTxt = (item.editor_name || '-') + (item.editor_nik ? (' (' + item.editor_nik + ')') : '');
+                var whenTxt = item.created_at ? formatChooseDate(item.created_at) : '';
+                var headerHtml = '<div class="flex flex-wrap items-center justify-between gap-1 text-[#141A21]">' +
+                    '<span class="font-semibold">' + escChooseHtml(actionTxt) + ' · ' + escChooseHtml(whoTxt) + '</span>' +
+                    '<span class="text-[#5B6673] tabular-nums">' + escChooseHtml(whenTxt) + '</span>' +
+                    '</div>';
+                var noteHtml = item.note ? ('<div class="text-[#5B6673]">Catatan: ' + escChooseHtml(item.note) + '</div>') : '';
+                row.innerHTML = headerHtml + noteHtml;
+                containerEl.appendChild(row);
+            });
+        }).catch(function () {
+            containerEl.innerHTML = '<div class="text-[11px] text-[#E04438]">Gagal memuat riwayat edit.</div>';
+        });
     }
 
     function formatChooseOcrEngineLabel(info) {
@@ -5509,8 +5805,14 @@
         copyBtn.className = 'hidden font-semibold text-[#0B6E99] hover:underline cursor-pointer';
         copyBtn.textContent = 'Salin';
 
+        var editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'hidden font-semibold text-[#141A21] hover:text-[#0B6E99] hover:underline cursor-pointer';
+        editBtn.textContent = 'Edit teks';
+
         rightSide.appendChild(metaText);
         rightSide.appendChild(copyBtn);
+        rightSide.appendChild(editBtn);
 
         var bodyWrap = document.createElement('div');
         bodyWrap.className = 'p-3';
@@ -5518,6 +5820,18 @@
         var pre = document.createElement('pre');
         pre.className = 'text-xs font-mono text-[#141A21] whitespace-pre-wrap break-words max-h-40 overflow-y-auto leading-relaxed';
         bodyWrap.appendChild(pre);
+
+        var editFormWrap = document.createElement('div');
+        editFormWrap.className = 'hidden space-y-2';
+        bodyWrap.appendChild(editFormWrap);
+
+        var auditFooter = document.createElement('div');
+        auditFooter.className = 'hidden mt-2 pt-2 border-t border-[#EEF1F4] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#5B6673]';
+        bodyWrap.appendChild(auditFooter);
+
+        var historyBox = document.createElement('div');
+        historyBox.className = 'hidden mt-2 px-2.5 py-1.5 rounded-lg bg-[#F6F7F9] border border-[#DCE1E7]';
+        bodyWrap.appendChild(historyBox);
 
         var activeIdx = (typeof options.initialIndex === 'number') ? options.initialIndex : 0;
         var tabBtns = [];
@@ -5534,6 +5848,13 @@
 
             // Clear any previous icon strip inserted by renderSplitIconStrip
             renderSplitIconStrip(pre, null);
+            editFormWrap.classList.add('hidden');
+            editFormWrap.innerHTML = '';
+            auditFooter.classList.add('hidden');
+            auditFooter.innerHTML = '';
+            historyBox.classList.add('hidden');
+            historyBox.innerHTML = '';
+            pre.classList.remove('hidden');
 
             var entry = refs[activeIdx] || {};
             var ref = entry.ref || null;
@@ -5541,6 +5862,7 @@
                 metaText.textContent = 'Belum ada data';
                 metaText.className = 'text-[#5B6673]';
                 copyBtn.classList.add('hidden');
+                editBtn.classList.add('hidden');
                 pre.className = 'text-xs italic text-[#5B6673]';
                 pre.textContent = 'Belum ada foto acuan untuk slot ini.';
                 return;
@@ -5549,6 +5871,341 @@
             var info = extractChooseOcrInfo(ref);
             var metaParts = [formatChooseOcrEngineLabel(info)];
             if (info.procTime !== null) metaParts.push(info.procTime.toFixed(1) + 's');
+            if (info.originalText !== null && info.editCount > 0) metaParts.push('Diedit');
+
+            var canEditSlot = !!(info.ocrId && info.status !== 'processing' && info.status !== 'missing');
+            var isEditingThis = !!(canEditSlot && chooseEditingRefId === ref.id);
+
+            if (canEditSlot) {
+                editBtn.classList.remove('hidden');
+                editBtn.className = isEditingThis
+                    ? 'inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#DCE1E7] bg-white text-[#5B6673] hover:text-[#141A21] text-[11px] font-semibold transition cursor-pointer'
+                    : 'inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#0B6E99]/35 bg-[#EFF6FA] text-[#0B6E99] hover:bg-[#0B6E99] hover:text-white text-[11px] font-semibold transition cursor-pointer';
+                editBtn.textContent = isEditingThis ? 'Tutup editor' : 'Edit teks';
+                editBtn.onclick = function () {
+                    chooseEditingRefId = isEditingThis ? null : ref.id;
+                    if (typeof renderChooseMasterDetail === 'function') {
+                        renderChooseMasterDetail();
+                    } else {
+                        renderSlot(activeIdx);
+                    }
+                };
+            } else {
+                editBtn.classList.add('hidden');
+            }
+
+            if (isEditingThis) {
+                copyBtn.classList.add('hidden');
+                pre.classList.add('hidden');
+                editFormWrap.classList.remove('hidden');
+                editFormWrap.className = 'space-y-3';
+
+                // Header konteks proofreading
+                var wbBar = document.createElement('div');
+                wbBar.className = 'flex flex-wrap items-center justify-between gap-2 text-xs text-[#5B6673]';
+                wbBar.innerHTML = '<span class="font-medium text-[#141A21]">Cocokkan teks dengan foto di samping</span>' +
+                    '<span class="text-[11px]">Ctrl+Enter simpan · Esc batal</span>';
+
+                // Unified line-numbered editor frame (no nested boxes)
+                var editorFrame = document.createElement('div');
+                editorFrame.className = 'rounded-lg border border-[#CBD5E1] bg-white overflow-hidden transition-shadow focus-within:ring-2 focus-within:ring-[#0B6E99]/25 focus-within:border-[#0B6E99]';
+
+                var codeSurface = document.createElement('div');
+                codeSurface.className = 'flex items-stretch';
+
+                var gutter = document.createElement('pre');
+                gutter.setAttribute('aria-hidden', 'true');
+                gutter.className = 'w-9 shrink-0 select-none bg-[#F8FAFC] border-r border-[#E2E8F0] py-2.5 px-2 text-right font-mono text-[11px] leading-6 text-[#94A3B8] tabular-nums overflow-hidden';
+
+                var ta = document.createElement('textarea');
+                ta.rows = 7;
+                ta.spellcheck = false;
+                ta.className = 'w-full min-h-[176px] resize-y bg-white py-2.5 px-3 text-[13px] font-mono leading-6 text-[#141A21] focus:outline-none';
+                ta.value = info.isBlank ? '' : (info.text || '');
+                ta.placeholder = 'Masukkan teks hasil pembacaan OCR yang benar...';
+
+                function syncLineNumbers() {
+                    var count = Math.max(1, String(ta.value || '').split(/\r?\n/).length);
+                    var nums = [];
+                    for (var ln = 1; ln <= count; ln++) nums.push(String(ln));
+                    gutter.textContent = nums.join('\n');
+                }
+                syncLineNumbers();
+                ta.addEventListener('scroll', function () {
+                    gutter.scrollTop = ta.scrollTop;
+                });
+
+                codeSurface.appendChild(gutter);
+                codeSurface.appendChild(ta);
+
+                // Attached typo suggestion ribbon cleanly docked at bottom of editorFrame
+                var suggestRibbon = document.createElement('div');
+                suggestRibbon.className = 'border-t border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 space-y-1.5';
+
+                var suggestHead = document.createElement('div');
+                suggestHead.className = 'flex items-center justify-between gap-2 text-[11px]';
+
+                var suggestTitle = document.createElement('span');
+                suggestTitle.className = 'font-medium text-[#5B6673]';
+                suggestTitle.textContent = 'Pemeriksa ejaan kata (opsional)';
+
+                var suggestCheckBtn = document.createElement('button');
+                suggestCheckBtn.type = 'button';
+                suggestCheckBtn.className = 'font-medium text-[#0B6E99] hover:underline cursor-pointer';
+                suggestCheckBtn.textContent = 'Periksa ulang';
+
+                suggestHead.appendChild(suggestTitle);
+                suggestHead.appendChild(suggestCheckBtn);
+
+                var suggestBody = document.createElement('div');
+                suggestBody.className = 'flex flex-wrap items-center gap-1.5 text-[11px] text-[#5B6673]';
+
+                suggestRibbon.appendChild(suggestHead);
+                suggestRibbon.appendChild(suggestBody);
+
+                editorFrame.appendChild(codeSurface);
+                editorFrame.appendChild(suggestRibbon);
+
+                var noteIn = document.createElement('input');
+                noteIn.type = 'text';
+                noteIn.maxLength = 255;
+                noteIn.className = 'w-full rounded-lg border border-[#DCE1E7] bg-[#FAFBFC] px-3 py-1.5 text-xs text-[#141A21] placeholder-[#84909D] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0B6E99]/25 focus:border-[#0B6E99]';
+                noteIn.placeholder = 'Catatan alasan perubahan (opsional, misal: rapikan COTON menjadi COTTON)';
+
+                var errEl = document.createElement('p');
+                errEl.className = 'hidden text-xs font-medium text-[#E04438]';
+
+                var actionsRow = document.createElement('div');
+                actionsRow.className = 'flex flex-wrap items-center justify-between gap-2 pt-1';
+
+                var leftActs = document.createElement('div');
+                leftActs.className = 'flex items-center gap-2';
+
+                var saveBtn = document.createElement('button');
+                saveBtn.type = 'button';
+                saveBtn.className = 'px-3.5 py-1.5 rounded-lg bg-[#0B6E99] hover:bg-[#09597D] text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50';
+                saveBtn.textContent = 'Simpan perubahan';
+
+                var cancelBtn = document.createElement('button');
+                cancelBtn.type = 'button';
+                cancelBtn.className = 'px-3 py-1.5 rounded-lg border border-[#DCE1E7] bg-white text-[#5B6673] hover:text-[#141A21] text-xs font-medium transition cursor-pointer';
+                cancelBtn.textContent = 'Batal';
+                cancelBtn.onclick = function () {
+                    chooseEditingRefId = null;
+                    if (typeof renderChooseMasterDetail === 'function') renderChooseMasterDetail();
+                    else renderSlot(activeIdx);
+                };
+
+                leftActs.appendChild(saveBtn);
+                leftActs.appendChild(cancelBtn);
+                actionsRow.appendChild(leftActs);
+
+                if (info.originalText !== null) {
+                    var revBtn = document.createElement('button');
+                    revBtn.type = 'button';
+                    revBtn.className = 'text-xs font-medium text-[#5B6673] hover:text-[#E04438] hover:underline cursor-pointer disabled:opacity-50';
+                    revBtn.textContent = 'Kembalikan ke teks asli';
+                    revBtn.onclick = function () {
+                        if (!window.confirm('Kembalikan teks OCR slot ini ke pembacaan asli model?')) return;
+                        revBtn.disabled = true;
+                        saveBtn.disabled = true;
+                        errEl.classList.add('hidden');
+                        revertChooseOcrEdit(ref, false).catch(function (err) {
+                            revBtn.disabled = false;
+                            saveBtn.disabled = false;
+                            if (err && err.isCancelled) return;
+                            errEl.textContent = (err && err.message) || 'Gagal mengembalikan teks.';
+                            errEl.classList.remove('hidden');
+                        });
+                    };
+                    actionsRow.appendChild(revBtn);
+                }
+
+                var acceptedSuggestions = [];
+                var ignoredSuggestionKeys = {};
+                var suggestSeq = 0;
+                var suggestTimer = null;
+
+                function reasonLabel(reason) {
+                    if (reason === 'mixed_script') return 'campur aksara';
+                    if (reason === 'catalog_vocab') return 'katalog';
+                    return 'ejaan';
+                }
+
+                function renderSuggestResult(resp, isLoading) {
+                    suggestBody.innerHTML = '';
+                    if (isLoading) {
+                        var loadingS = document.createElement('span');
+                        loadingS.className = 'text-[11px] text-[#5B6673]';
+                        loadingS.textContent = 'Memeriksa ejaan...';
+                        suggestBody.appendChild(loadingS);
+                        return;
+                    }
+                    if (!resp || resp.unavailable) {
+                        var unavailS = document.createElement('span');
+                        unavailS.className = 'text-[11px] text-[#84909D]';
+                        unavailS.textContent = 'Pemeriksa ejaan offline — silakan edit manual.';
+                        suggestBody.appendChild(unavailS);
+                        return;
+                    }
+
+                    var data = resp.data || {};
+                    var flags = Array.isArray(data.flags) ? data.flags : [];
+                    var hasFlag = function (name) {
+                        return flags.some(function (f) {
+                            return f === name || (f && typeof f === 'object' && f.reason === name);
+                        });
+                    };
+                    var allSugs = Array.isArray(data.suggestions) ? data.suggestions : [];
+
+                    if (hasFlag('low_confidence')) {
+                        var lowP = document.createElement('div');
+                        lowP.className = 'w-full text-[11px] font-medium text-[#9A6700] bg-[#FFF8E6] border border-[#F0D999] rounded px-2 py-1';
+                        lowP.textContent = 'Keyakinan OCR rendah pada beberapa baris — bandingkan teliti dengan foto di samping.';
+                        suggestBody.appendChild(lowP);
+                    }
+
+                    var visibleSugs = allSugs.filter(function (s) {
+                        var li = resolveSugLineIdx(s);
+                        return !ignoredSuggestionKeys[String(li) + ':' + String(s.original)];
+                    });
+
+                    if (!visibleSugs.length) {
+                        var emptyS = document.createElement('span');
+                        emptyS.className = 'text-[11px] text-[#5B6673]';
+                        emptyS.textContent = hasFlag('numeric_protected')
+                            ? 'Ejaan bersih · Angka & kode ukuran dilindungi'
+                            : 'Tidak ada saran perubahan ejaan';
+                        suggestBody.appendChild(emptyS);
+                        return;
+                    }
+
+                    visibleSugs.forEach(function (sug) {
+                        var li = resolveSugLineIdx(sug);
+                        var key = String(li) + ':' + String(sug.original);
+                        var cands = Array.isArray(sug.candidates) ? sug.candidates : [];
+                        var pillGroup = document.createElement('div');
+                        pillGroup.className = 'inline-flex flex-wrap items-center gap-1 rounded-md border border-[#DCE1E7] bg-white px-2 py-1';
+
+                        var loc = document.createElement('span');
+                        loc.className = 'text-[10px] text-[#84909D] tabular-nums';
+                        var scTag = (sug.script && sug.script !== 'latin') ? (' · ' + String(sug.script)) : '';
+                        loc.textContent = 'B' + (li >= 0 ? (li + 1) : 1) + scTag;
+                        pillGroup.appendChild(loc);
+
+                        var origSpan = document.createElement('span');
+                        origSpan.className = 'font-mono text-[11px] text-[#5B6673] line-through';
+                        origSpan.textContent = sug.original;
+                        pillGroup.appendChild(origSpan);
+
+                        cands.forEach(function (candRaw) {
+                            var candText = (candRaw && typeof candRaw === 'object') ? String(candRaw.text || '') : String(candRaw || '');
+                            var candReason = (candRaw && typeof candRaw === 'object' && candRaw.reason) ? candRaw.reason : sug.reason;
+                            if (!candText) return;
+                            var cBtn = document.createElement('button');
+                            cBtn.type = 'button';
+                            cBtn.className = 'px-1.5 py-0.5 rounded bg-[#EFF7FB] hover:bg-[#0B6E99] text-[#0B6E99] hover:text-white font-mono text-[11px] font-semibold transition cursor-pointer';
+                            cBtn.textContent = candText;
+                            cBtn.title = 'Ganti "' + sug.original + '" dengan "' + candText + '" (' + reasonLabel(candReason) + ')';
+                            cBtn.onclick = function () {
+                                var updated = applyTypoSuggestionReplacement(ta.value, sug, candText);
+                                if (updated !== ta.value) {
+                                    ta.value = updated;
+                                    syncLineNumbers();
+                                    acceptedSuggestions.push({
+                                        from: sug.original,
+                                        to: candText,
+                                        line_index: li,
+                                        reason: candReason || 'edit_distance'
+                                    });
+                                    scheduleSuggestCheck(50);
+                                }
+                                ta.focus();
+                            };
+                            pillGroup.appendChild(cBtn);
+                        });
+
+                        var ignBtn = document.createElement('button');
+                        ignBtn.type = 'button';
+                        ignBtn.className = 'ml-0.5 text-[#84909D] hover:text-[#141A21] text-xs leading-none px-0.5 cursor-pointer';
+                        ignBtn.textContent = '×';
+                        ignBtn.title = 'Abaikan saran ini';
+                        ignBtn.onclick = function () {
+                            ignoredSuggestionKeys[key] = true;
+                            renderSuggestResult(resp, false);
+                        };
+                        pillGroup.appendChild(ignBtn);
+
+                        suggestBody.appendChild(pillGroup);
+                    });
+                }
+
+                function runSuggestCheck() {
+                    var txt = String(ta.value || '').trim();
+                    if (!txt) {
+                        renderSuggestResult({ unavailable: false, data: { suggestions: [], flags: [] } }, false);
+                        return;
+                    }
+                    var mySeq = ++suggestSeq;
+                    renderSuggestResult(null, true);
+                    fetchChooseTypoSuggestions(ta.value, info.lineScores).then(function (resp) {
+                        if (mySeq !== suggestSeq) return;
+                        renderSuggestResult(resp, false);
+                    });
+                }
+
+                function scheduleSuggestCheck(delayMs) {
+                    if (suggestTimer) clearTimeout(suggestTimer);
+                    suggestTimer = setTimeout(runSuggestCheck, delayMs);
+                }
+
+                suggestCheckBtn.onclick = function () {
+                    ignoredSuggestionKeys = {};
+                    scheduleSuggestCheck(0);
+                };
+                ta.addEventListener('input', function () {
+                    syncLineNumbers();
+                    scheduleSuggestCheck(450);
+                });
+                ta.addEventListener('keydown', function (ev) {
+                    if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+                        ev.preventDefault();
+                        saveBtn.click();
+                    } else if (ev.key === 'Escape') {
+                        ev.preventDefault();
+                        cancelBtn.click();
+                    }
+                });
+                scheduleSuggestCheck(60);
+
+                saveBtn.onclick = function () {
+                    var val = String(ta.value || '').trim();
+                    if (!val) {
+                        errEl.textContent = 'Teks OCR tidak boleh kosong.';
+                        errEl.classList.remove('hidden');
+                        return;
+                    }
+                    errEl.classList.add('hidden');
+                    saveBtn.disabled = true;
+                    saveBtn.textContent = 'Menyimpan...';
+                    saveChooseOcrEdit(ref, ref.side || 'front', val, noteIn.value, false, acceptedSuggestions).catch(function (err) {
+                        saveBtn.disabled = false;
+                        saveBtn.textContent = 'Simpan perubahan';
+                        if (err && err.isCancelled) return;
+                        errEl.textContent = (err && err.message) || 'Gagal menyimpan koreksi.';
+                        errEl.classList.remove('hidden');
+                    });
+                };
+
+                editFormWrap.appendChild(wbBar);
+                editFormWrap.appendChild(editorFrame);
+                editFormWrap.appendChild(noteIn);
+                editFormWrap.appendChild(errEl);
+                editFormWrap.appendChild(actionsRow);
+                metaText.textContent = metaParts.join(' / ');
+                setTimeout(function () { if (ta.isConnected) ta.focus(); }, 30);
+                return;
+            }
 
             if (info.status === 'success' && info.isBlank) {
                 metaParts.push('Kosong');
@@ -5593,6 +6250,55 @@
                 pre.textContent = 'OCR sedang diproses di latar belakang...';
             }
 
+            if (info.editCount > 0 && info.editedByName) {
+                auditFooter.classList.remove('hidden');
+                var whoSpan = document.createElement('span');
+                whoSpan.className = 'min-w-0 truncate';
+                var whoText = 'Diedit oleh ' + info.editedByName;
+                if (info.editedAt) whoText += ' · ' + formatChooseDate(info.editedAt);
+                if (info.editNote) whoText += ' (' + info.editNote + ')';
+                whoSpan.textContent = whoText;
+                whoSpan.title = whoText;
+
+                var footBtns = document.createElement('div');
+                footBtns.className = 'inline-flex items-center gap-2.5 shrink-0';
+
+                var histBtn = document.createElement('button');
+                histBtn.type = 'button';
+                histBtn.className = 'font-semibold text-[#0B6E99] hover:underline cursor-pointer tabular-nums';
+                histBtn.textContent = 'Riwayat (' + info.editCount + ')';
+                histBtn.onclick = function () {
+                    var hiddenNow = historyBox.classList.contains('hidden');
+                    if (hiddenNow) {
+                        historyBox.classList.remove('hidden');
+                        loadChooseOcrHistory(info.ocrId, historyBox);
+                    } else {
+                        historyBox.classList.add('hidden');
+                    }
+                };
+                footBtns.appendChild(histBtn);
+
+                if (info.originalText !== null) {
+                    var quickRevBtn = document.createElement('button');
+                    quickRevBtn.type = 'button';
+                    quickRevBtn.className = 'font-medium text-[#5B6673] hover:text-[#E04438] hover:underline cursor-pointer';
+                    quickRevBtn.textContent = 'Kembalikan asli';
+                    quickRevBtn.onclick = function () {
+                        if (!window.confirm('Kembalikan teks OCR slot ini ke pembacaan asli model?')) return;
+                        quickRevBtn.disabled = true;
+                        revertChooseOcrEdit(ref, false).catch(function (err) {
+                            quickRevBtn.disabled = false;
+                            if (err && err.isCancelled) return;
+                            alert((err && err.message) || 'Gagal mengembalikan teks.');
+                        });
+                    };
+                    footBtns.appendChild(quickRevBtn);
+                }
+
+                auditFooter.appendChild(whoSpan);
+                auditFooter.appendChild(footBtns);
+            }
+
             metaText.textContent = metaParts.join(' · ');
         }
 
@@ -5624,14 +6330,26 @@
 
         if (set.expectedPerSheet === 1) {
             var soloRef = sh.front1 || sh.rows[0] || null;
+            var soloEditing = !!(soloRef && chooseEditingRefId && soloRef.id === chooseEditingRefId);
             var soloPanel = document.createElement('div');
-            soloPanel.className = 'rounded-xl border border-[#DCE1E7] bg-[#F6F7F9] p-3 flex flex-col gap-2.5';
-            soloPanel.innerHTML = '<div class="flex items-center justify-between"><span class="text-xs font-semibold text-[#5B6673]">Foto Acuan</span></div>';
+            soloPanel.className = 'rounded-xl border p-3 flex flex-col gap-2.5 ' +
+                (soloEditing ? 'border-[#0B6E99]/45 bg-[#F8FAFC]' : 'border-[#DCE1E7] bg-[#F6F7F9]');
+            soloPanel.innerHTML = '<div class="flex items-center justify-between"><span class="text-xs font-semibold text-[#5B6673]">' +
+                (soloEditing ? 'Mode Proofreading — Foto & Teks Acuan' : 'Foto Acuan') + '</span></div>';
+
+            var soloBody = document.createElement('div');
+            soloBody.className = soloEditing ? 'grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start' : 'flex flex-col gap-2.5';
+
             var stage = document.createElement('div');
-            stage.className = 'bg-[#1B2026] rounded-xl p-2.5';
-            stage.appendChild(createSpecimenSlotEl(soloRef, 'Acuan', '', 'h-56 sm:h-64'));
-            soloPanel.appendChild(stage);
-            soloPanel.appendChild(createChooseOcrDrawerEl({ refs: [{ label: 'Acuan', ref: soloRef }] }));
+            stage.className = 'bg-[#1B2026] rounded-xl p-2.5' + (soloEditing ? ' lg:col-span-5' : '');
+            stage.appendChild(createSpecimenSlotEl(soloRef, 'Acuan', '', soloEditing ? 'h-64 sm:h-80' : 'h-56 sm:h-64'));
+            soloBody.appendChild(stage);
+
+            var drawerEl = createChooseOcrDrawerEl({ refs: [{ label: 'Acuan', ref: soloRef }] });
+            if (soloEditing) drawerEl.className += ' lg:col-span-7';
+            soloBody.appendChild(drawerEl);
+
+            soloPanel.appendChild(soloBody);
             chooseInspStage.appendChild(soloPanel);
             return;
         }
@@ -5641,45 +6359,122 @@
         var isSplit = set.expectedPerSheet >= 4 || !!(sh.front2 || sh.back2);
 
         function buildSideCard(label, r1, r2) {
+            var isCardEditing = !!(chooseEditingRefId && ((r1 && r1.id === chooseEditingRefId) || (r2 && r2.id === chooseEditingRefId)));
             var card = document.createElement('div');
-            card.className = 'rounded-xl border border-[#DCE1E7] bg-[#F6F7F9] p-3 flex flex-col gap-2.5';
+            card.className = 'rounded-xl border p-3 flex flex-col gap-2.5 ' +
+                (isCardEditing ? 'sm:col-span-2 border-[#0B6E99]/45 bg-[#F8FAFC]' : 'border-[#DCE1E7] bg-[#F6F7F9]');
             var readyCount = isSplit ? ((r1 ? 1 : 0) + (r2 ? 1 : 0)) : (r1 ? 1 : 0);
             var reqCount = isSplit ? 2 : 1;
             card.innerHTML =
                 '<div class="flex items-center justify-between">' +
-                '<span class="text-xs font-semibold text-[#141A21]">' + label + '</span>' +
+                '<span class="text-xs font-semibold text-[#141A21]">' + label + (isCardEditing ? ' — Mode Proofreading' : '') + '</span>' +
                 '<span class="text-[11px] font-medium ' + (readyCount >= reqCount ? 'text-[#157F4D]' : 'text-[#B45309]') + ' tabular-nums">' + readyCount + '/' + reqCount + '</span>' +
                 '</div>';
-            var stage = document.createElement('div');
-            stage.className = 'bg-[#1B2026] rounded-xl p-2 grid ' + (isSplit ? 'grid-cols-2 gap-2' : 'grid-cols-1');
-            stage.appendChild(createSpecimenSlotEl(r1, label, isSplit ? '1' : '', 'h-44 sm:h-52'));
-            if (isSplit) {
-                stage.appendChild(createSpecimenSlotEl(r2, label, '2', 'h-44 sm:h-52'));
-            }
-            card.appendChild(stage);
 
+            var cardGrid = document.createElement('div');
+            cardGrid.className = isCardEditing ? 'grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start' : 'flex flex-col gap-2.5';
+
+            var stage = document.createElement('div');
+            if (isCardEditing) {
+                var activePhotoRef = (r2 && r2.id === chooseEditingRefId) ? r2 : r1;
+                var activePhotoSlot = (r2 && r2.id === chooseEditingRefId && isSplit) ? '2' : (isSplit ? '1' : '');
+                stage.className = 'bg-[#1B2026] rounded-xl p-2 lg:col-span-5';
+                stage.appendChild(createSpecimenSlotEl(activePhotoRef, label, activePhotoSlot, 'h-64 sm:h-80'));
+            } else {
+                stage.className = 'bg-[#1B2026] rounded-xl p-2 grid ' + (isSplit ? 'grid-cols-2 gap-2' : 'grid-cols-1');
+                stage.appendChild(createSpecimenSlotEl(r1, label, isSplit ? '1' : '', 'h-44 sm:h-52'));
+                if (isSplit) {
+                    stage.appendChild(createSpecimenSlotEl(r2, label, '2', 'h-44 sm:h-52'));
+                }
+            }
+            cardGrid.appendChild(stage);
+
+            var drawerOut;
             if (isSplit) {
                 var info1 = extractChooseOcrInfo(r1);
                 var info2 = extractChooseOcrInfo(r2);
-                var defaultIdx = (info1 && info1.isBlank && info2 && !info2.isBlank && info2.text.trim() !== '') ? 1 : 0;
-                card.appendChild(createChooseOcrDrawerEl({
+                var defaultIdx = (r2 && chooseEditingRefId === r2.id)
+                    ? 1
+                    : ((r1 && chooseEditingRefId === r1.id)
+                        ? 0
+                        : ((info1 && info1.isBlank && info2 && !info2.isBlank && info2.text.trim() !== '') ? 1 : 0));
+                drawerOut = createChooseOcrDrawerEl({
                     initialIndex: defaultIdx,
                     refs: [
                         { label: 'Label 1', ref: r1 },
                         { label: 'Label 2', ref: r2 }
                     ]
-                }));
+                });
             } else {
-                card.appendChild(createChooseOcrDrawerEl({
+                drawerOut = createChooseOcrDrawerEl({
                     refs: [{ label: label, ref: r1 }]
-                }));
+                });
             }
+            if (isCardEditing) drawerOut.className += ' lg:col-span-7';
+            cardGrid.appendChild(drawerOut);
+            card.appendChild(cardGrid);
 
             return card;
         }
 
         twoSide.appendChild(buildSideCard('Depan', sh.front1, sh.front2));
         twoSide.appendChild(buildSideCard('Belakang', sh.back1, sh.back2));
+
+        // Quick Slot Switcher Bar saat Mode Proofreading aktif pada set multi-slot
+        var editableSlots = [];
+        [
+            { label: isSplit ? 'Depan 1' : 'Depan', ref: sh.front1 },
+            { label: 'Depan 2', ref: isSplit ? sh.front2 : null },
+            { label: isSplit ? 'Belakang 1' : 'Belakang', ref: sh.back1 },
+            { label: 'Belakang 2', ref: isSplit ? sh.back2 : null }
+        ].forEach(function (it) {
+            if (!it.ref) return;
+            var inf = extractChooseOcrInfo(it.ref);
+            if (inf && inf.ocrId && inf.status !== 'processing' && inf.status !== 'missing') {
+                editableSlots.push({ label: it.label, ref: it.ref, isEdited: !!(inf.editCount > 0) });
+            }
+        });
+        var editingInThisSheet = !!(chooseEditingRefId && editableSlots.some(function (it) { return it.ref.id === chooseEditingRefId; }));
+        if (editingInThisSheet && editableSlots.length > 1) {
+            var swBar = document.createElement('div');
+            swBar.className = 'mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#0B6E99]/30 bg-[#EFF6FA] px-3 py-2';
+            var swLeft = document.createElement('div');
+            swLeft.className = 'flex flex-wrap items-center gap-1.5';
+            var swLabel = document.createElement('span');
+            swLabel.className = 'text-xs font-semibold text-[#141A21] mr-1';
+            swLabel.textContent = 'Slot diedit:';
+            swLeft.appendChild(swLabel);
+
+            editableSlots.forEach(function (it) {
+                var isAct = it.ref.id === chooseEditingRefId;
+                var sb = document.createElement('button');
+                sb.type = 'button';
+                sb.className = 'px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ' +
+                    (isAct
+                        ? 'bg-[#0B6E99] text-white border-[#0B6E99]'
+                        : 'bg-white text-[#141A21] border-[#DCE1E7] hover:border-[#0B6E99]/40 hover:text-[#0B6E99]');
+                sb.textContent = it.label + (it.isEdited ? ' ✓' : '');
+                sb.onclick = function () {
+                    chooseEditingRefId = it.ref.id;
+                    renderChooseMasterDetail();
+                };
+                swLeft.appendChild(sb);
+            });
+
+            var doneBtn = document.createElement('button');
+            doneBtn.type = 'button';
+            doneBtn.className = 'text-[11px] font-semibold text-[#5B6673] hover:text-[#141A21] hover:underline cursor-pointer';
+            doneBtn.textContent = 'Selesai edit';
+            doneBtn.onclick = function () {
+                chooseEditingRefId = null;
+                renderChooseMasterDetail();
+            };
+
+            swBar.appendChild(swLeft);
+            swBar.appendChild(doneBtn);
+            chooseInspStage.appendChild(swBar);
+        }
+
         chooseInspStage.appendChild(twoSide);
     }
 
@@ -6152,6 +6947,7 @@
         chooseInspNote = document.getElementById('choose-insp-note');
         chooseInspUseBtn = document.getElementById('choose-insp-use-btn');
         chooseInspPoolBtn = document.getElementById('choose-insp-pool-btn');
+        chooseInspEditOcrBtn = document.getElementById('choose-insp-edit-ocr-btn');
         chooseInspRenameBtn = document.getElementById('choose-insp-rename-btn');
         chooseInspDeleteBtn = document.getElementById('choose-insp-delete-btn');
         choosePoolBar = document.getElementById('choose-pool-bar');

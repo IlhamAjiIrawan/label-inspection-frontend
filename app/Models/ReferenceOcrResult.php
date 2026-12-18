@@ -40,6 +40,17 @@ class ReferenceOcrResult extends Model
         'processing_time_seconds',
         'processed_at',
         'external_response',
+        'cleaned_text_original',
+        'lines_original',
+        'cleaned_text_front_original',
+        'lines_front_original',
+        'cleaned_text_back_original',
+        'lines_back_original',
+        'edited_by',
+        'edited_by_name',
+        'edited_at',
+        'edit_note',
+        'edit_count',
     ];
 
     protected $casts = [
@@ -53,8 +64,13 @@ class ReferenceOcrResult extends Model
         'has_back'                => 'boolean',
         'external_response'       => 'array',
         'processed_at'            => 'datetime',
-        'processing_time_seconds' => 'float',
-        'file_size_bytes'         => 'integer',
+        'processing_time_seconds'     => 'float',
+        'file_size_bytes'             => 'integer',
+        'lines_original'              => 'array',
+        'lines_front_original'        => 'array',
+        'lines_back_original'         => 'array',
+        'edited_at'                   => 'datetime',
+        'edit_count'                  => 'integer',
     ];
 
     public function user()
@@ -70,6 +86,11 @@ class ReferenceOcrResult extends Model
     public function labelCapture()
     {
         return $this->belongsTo(LabelCapture::class);
+    }
+
+    public function editor()
+    {
+        return $this->belongsTo(User::class, 'edited_by');
     }
 
     public function isProcessing()

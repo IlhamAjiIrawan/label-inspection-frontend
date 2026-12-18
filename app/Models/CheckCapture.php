@@ -41,6 +41,13 @@ class CheckCapture extends Model
         'icon_score',
         'icon_summary_json',
         'visual_checks_json',
+        'cleaned_text_original',
+        'compare_score_original',
+        'text_edited_by',
+        'text_edited_by_name',
+        'text_edited_at',
+        'text_edit_note',
+        'manual_corrected',
         'error_message',
         // Visual Compare Mode (PLAN_VISUAL_COMPARE_MODE §7)
         'compare_match',
@@ -83,6 +90,9 @@ class CheckCapture extends Model
         'icon_score'             => 'float',
         'icon_summary_json'      => 'array',
         'visual_checks_json'     => 'array',
+        'compare_score_original' => 'float',
+        'text_edited_at'         => 'datetime',
+        'manual_corrected'       => 'boolean',
         // Gemini Text Compare (2026-10-07): audit aditif.
         'compare_score'          => 'float',
         'critical_diff_count'    => 'integer',
@@ -106,6 +116,11 @@ class CheckCapture extends Model
     public function reference()
     {
         return $this->belongsTo(Reference::class);
+    }
+
+    public function textEditor()
+    {
+        return $this->belongsTo(User::class, 'text_edited_by');
     }
 
     /**

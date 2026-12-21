@@ -705,15 +705,21 @@ class OcrTextEditController extends Controller
                 if (!is_string($txt) || strtolower(trim($txt)) === 'none') {
                     continue;
                 }
+                if (class_exists(\Normalizer::class)) {
+                    $normalizedTxt = \Normalizer::normalize($txt, \Normalizer::FORM_C);
+                    if (is_string($normalizedTxt)) {
+                        $txt = $normalizedTxt;
+                    }
+                }
                 foreach (preg_split('/\s+/u', $txt) as $raw) {
-                    $core = trim((string) preg_replace('/^[\(\[\{"\',.;:!?\x{060C}\x{061B}\x{061F}]+|[\)\]\}\"\',.;:!?\x{060C}\x{061B}\x{061F}]+$/u', '', $raw));
+                    $core = trim((string) preg_replace('/^[\(\[\{"\',.;:!?\x{060C}\x{061B}\x{061F}\/\\\\]+|[\)\]\}\"\',.;:!?\x{060C}\x{061B}\x{061F}\/\\\\]+$/u', '', $raw));
                     $len = mb_strlen($core, 'UTF-8');
-                    if ($len < 3 || $len > 32) {
+                    if ($len < 3 || $len > 40) {
                         continue;
                     }
-                    // Kumpulkan token satu-aksara (Latin, Sirilik, Yunani, atau Arab) tanpa lintas aksara.
-                    if (preg_match('/^(\p{Latin}+|\p{Cyrillic}+|\p{Greek}+|\p{Arabic}+)$/u', $core)) {
-                        $normalized = preg_match('/^\p{Arabic}+$/u', $core)
+                    // Kumpulkan token satu-aksara (termasuk majemuk slash tanpa digit seperti CHICA/EXP/EXTRA).
+                    if (preg_match('/^(\p{Latin}+(?:\/\p{Latin}+)*|\p{Cyrillic}+(?:\/\p{Cyrillic}+)*|\p{Greek}+(?:\/\p{Greek}+)*|\p{Arabic}+(?:\/\p{Arabic}+)*)$/u', $core)) {
+                        $normalized = preg_match('/^\p{Arabic}+(?:\/\p{Arabic}+)*$/u', $core)
                             ? $core
                             : mb_strtoupper($core, 'UTF-8');
                         $tokens[$normalized] = true;

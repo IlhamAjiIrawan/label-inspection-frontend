@@ -30,7 +30,7 @@ class ReferenceController extends Controller
     private function parseSideAndSession(string $filename, int $fallbackId = 0): array
     {
         $fn = trim($filename);
-        if (preg_match('/^(.*)-(front|back)(-\d+)?(\.[a-z0-9]+)?$/i', $fn, $m)) {
+        if (preg_match('/^(.*)-(front|back)(-\d+)?(?:-r\d+)?(\.[a-z0-9]+)?$/i', $fn, $m)) {
             $session = substr($m[1], 0, 64);
             $side = strtolower($m[2]);
             if ($session === '') {

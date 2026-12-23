@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\ReferenceOcrResult;
+use App\Services\CheckOcrSyncService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -119,52 +120,16 @@ class OcrCallbackController extends Controller
             $strippedSignature = substr($strippedSignature, 7);
         }
         if (!empty($strippedSignature)) {
-            $payloadRaw = $request->getContent();
-            $payloadArray = $request->all();
-            // Build canonical JSON seperti external: sort_keys recursive + no whitespace
-            $canonicalJson = null;
-            if (!empty($payloadArray)) {
-                $sorted = $payloadArray;
-                $sortRecursive = function (&$arr) use (&$sortRecursive) {
-                    if (!is_array($arr)) return;
-                    ksort($arr);
-                    foreach ($arr as &$v) {
-                        if (is_array($v)) $sortRecursive($v);
-                    }
-                };
-                $sortRecursive($sorted);
-                $canonicalJson = json_encode($sorted, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-            }
-            foreach ($allowedSecrets as $s) {
-                if (empty($s) || $s === 'change-me-64-char-secret-for-hmac') continue;
-                $candidates = [];
-                // 1. Format eksternal yang benar: timestamp.payload_canonical
-                if ($canonicalJson !== null && !empty($timestamp)) {
-                    $candidates[] = hash_hmac('sha256', $timestamp . '.' . $canonicalJson, $s);
-                }
-                // 2. Legacy Laravel: payload_raw + timestamp
-                $candidates[] = hash_hmac('sha256', $payloadRaw . ($timestamp ?? ''), $s);
-                // 3. Hanya payload canonical + timestamp (tanpa dot?) fallback
-                if ($canonicalJson !== null) {
-                    $candidates[] = hash_hmac('sha256', $canonicalJson . ($timestamp ?? ''), $s);
-                    $candidates[] = hash_hmac('sha256', $canonicalJson, $s);
-                }
-                // 4. Hanya payload raw
-                $candidates[] = hash_hmac('sha256', $payloadRaw, $s);
-
-                foreach ($candidates as $candidate) {
-                    if (hash_equals($candidate, $strippedSignature)) {
-                        $hmacValid = true;
-                        $expectedSignature = $candidate;
-                        break 2;
-                    }
-                }
-            }
+            $hmacRes = CheckOcrSyncService::verifyHmacSignature($request, $strippedSignature, $timestamp, $allowedSecrets);
+            $hmacValid = $hmacRes['valid'];
+            $expectedSignature = $hmacRes['expected'];
+            $canonicalJson = $hmacRes['canonical'];
             if (!$hmacValid) {
+                $payloadRaw = $request->getContent();
                 // Untuk debugging eksternal: log tapi jangan blok — API key sudah valid, biar flow jalan
                 // TODO: strict HMAC setelah signature stabil (hapus fallback allow)
                 Log::warning('[OCR] Callback signature mismatch — allowing (debug mode)', [
-                    'expected_sample' => $expectedSignature ? Str::limit($expectedSignature, 16) . '...' : 'none (tried ' . count($allowedSecrets) . ' secrets x 5 formats)',
+                    'expected_sample' => $expectedSignature ? Str::limit($expectedSignature, 16) . '...' : 'none (tried ' . count($allowedSecrets) . ' secrets)',
                     'received' => Str::limit($strippedSignature, 16) . '...',
                     'raw_received' => Str::limit($signature, 24) . '...',
                     'canonical_json_sample' => $canonicalJson ? Str::limit($canonicalJson, 120) : 'null',

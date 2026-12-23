@@ -5,7 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\CheckCapture;
 use App\Models\CheckingSession;
-use App\Services\CheckStoragePath;
+use App\Services\CheckOcrSyncService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -99,46 +99,13 @@ class CheckOcrCallbackController extends Controller
             'd3d583e14ed71789dc3ee4aee5cb4c4b4b94ae0bcfb5408241c79bf31c714d9a',
             'change-me-64-char-random-for-hmac-sha256-please-rotate',
         ]));
-        $hmacValid = false;
         $strippedSig = $signature;
         if (!empty($strippedSig) && strpos($strippedSig, 'sha256=') === 0) {
             $strippedSig = substr($strippedSig, 7);
         }
+        $hmacRes = CheckOcrSyncService::verifyHmacSignature($request, $strippedSig, $timestamp, $allowedSecrets);
+        $hmacValid = $hmacRes['valid'];
         if (!empty($strippedSig) && !empty($allowedSecrets)) {
-            $payloadRaw = $request->getContent();
-            $payloadArray = $request->all();
-            $canonicalJson = null;
-            if (!empty($payloadArray)) {
-                $sorted = $payloadArray;
-                $sortRec = function (&$arr) use (&$sortRec) {
-                    if (!is_array($arr)) return;
-                    ksort($arr);
-                    foreach ($arr as &$v) {
-                        if (is_array($v)) $sortRec($v);
-                    }
-                };
-                $sortRec($sorted);
-                $canonicalJson = json_encode($sorted, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-            }
-            foreach ($allowedSecrets as $s) {
-                if (empty($s) || $s === 'change-me-64-char-secret-for-hmac') continue;
-                $candidates = [];
-                if ($canonicalJson !== null && !empty($timestamp)) {
-                    $candidates[] = hash_hmac('sha256', $timestamp . '.' . $canonicalJson, $s);
-                }
-                $candidates[] = hash_hmac('sha256', $payloadRaw . ($timestamp ?? ''), $s);
-                if ($canonicalJson !== null) {
-                    $candidates[] = hash_hmac('sha256', $canonicalJson . ($timestamp ?? ''), $s);
-                    $candidates[] = hash_hmac('sha256', $canonicalJson, $s);
-                }
-                $candidates[] = hash_hmac('sha256', $payloadRaw, $s);
-                foreach ($candidates as $cand) {
-                    if (hash_equals($cand, $strippedSig)) {
-                        $hmacValid = true;
-                        break 2;
-                    }
-                }
-            }
             if (!$hmacValid) {
                 Log::warning('[CHECK CALLBACK] signature mismatch — allowing (debug mode)', [
                     'received' => Str::limit($strippedSig, 16) . '...',
@@ -181,51 +148,14 @@ class CheckOcrCallbackController extends Controller
             Log::info("[CHECK CALLBACK SUMMARY] Batch {$sumBatch} COMPLETED overall={$sumOverall} progress={$sumProgress} combined={$combined}", $request->all());
             error_log("[CHECK CALLBACK SUMMARY] Batch {$sumBatch} COMPLETED overall={$sumOverall} progress={$sumProgress} combined={$combined}");
             try {
-                $summaryPayload = array_merge($validatedSummary, [
-                    'received_at' => now()->toIso8601String(),
-                ]);
-                Cache::put('check:ocr:batch_summary:' . $sumBatch, $summaryPayload, 600);
                 $sess = CheckingSession::where('batch_code', $sumBatch)->first();
                 if ($sess) {
-                    // Catat ringkasan tanpa merusak kolom visual-compare:
-                    // simpan di notes HANYA bila kosong, update utama via cache.
-                    // compared_at diisi agar polling tahu batch selesai.
-                    // Vonis batch dihitung dari jumlah slot (combined_overall berisi
-                    // 'PASS_ALL' dst., bukan 'PASS' persis — itu penyebab vonis salah).
-                    $passCount = (int) ($sumCompare['combined_pass_count'] ?? 0);
-                    $failCount = (int) ($sumCompare['combined_fail_count'] ?? 0);
-                    $skipCount = (int) ($sumCompare['combined_skip_count'] ?? 0);
-                    $totalCount = $passCount + $failCount + $skipCount;
-                    $allPass = ($failCount === 0 && $passCount > 0)
-                        || strtoupper((string) $combined) === 'PASS_ALL'
-                        || strtoupper((string) $combined) === 'PASS';
-                    $ocrVerdict = $allPass ? 'pass' : 'failed';
-                    $sessionCompareStatus = $allPass ? 'match' : (($passCount === 0) ? 'mismatch' : 'partial');
-                    try {
-                        $sessUpdate = [
-                            'compared_at'     => now(),
-                            'compare_status'  => $sessionCompareStatus,
-                            'compare_summary' => [
-                                'match'    => $passCount,
-                                'mismatch' => $failCount,
-                                'total'    => $totalCount,
-                                'source'   => 'ocr_similarity',
-                            ],
-                        ];
-                        if (isset($validatedSummary['processing_time_total_seconds']) && is_numeric($validatedSummary['processing_time_total_seconds'])) {
-                            $sessUpdate['processing_time_total_seconds'] = round((float) $validatedSummary['processing_time_total_seconds'], 3);
-                        }
-                        $sess->update($sessUpdate);
-                    } catch (\Exception $e) {
-                        Log::warning('[CHECK CALLBACK SUMMARY] session touch failed', ['batch' => $sumBatch, 'error' => $e->getMessage()]);
-                    }
-                    try {
-                        CheckStoragePath::moveSessionCapturesToVerdict($sess, $ocrVerdict);
-                    } catch (\Exception $moveEx) {
-                        Log::warning('[CHECK CALLBACK SUMMARY] move captures failed', ['batch' => $sumBatch, 'error' => $moveEx->getMessage()]);
-                    }
+                    CheckOcrSyncService::persistBatchSummary($sess, $validatedSummary);
                     Log::info("[CHECK CALLBACK SUMMARY] session touched", ['batch' => $sumBatch, 'session_id' => $sess->id]);
                 } else {
+                    Cache::put('check:ocr:batch_summary:' . $sumBatch, array_merge($validatedSummary, [
+                        'received_at' => now()->toIso8601String(),
+                    ]), 600);
                     Log::warning('[CHECK CALLBACK SUMMARY] session not found for batch', ['batch' => $sumBatch]);
                 }
             } catch (\Exception $e) {
@@ -306,7 +236,7 @@ class CheckOcrCallbackController extends Controller
             'is_empty' => 'required|boolean',
             'empty_reason' => 'nullable|string|max:255',
             'status' => 'required|string|in:success,failed,pending,error',
-            'error' => 'nullable|string|max:1000',
+            'error' => 'nullable|string',
             'engine' => 'nullable|string|max:50',
             'language' => 'nullable|string|max:20',
             // Kontrak RapidOCR (2026-09-11): 'none' = tidak ada teks = success valid.
@@ -329,7 +259,7 @@ class CheckOcrCallbackController extends Controller
             // REVIEW_FLOW_COMPARE_FRONT_BACK_PLAN (2026-10-05) TAHAP L4: + field side.
             // FIX_WRONG_REFERENCE (2026-10-07): + ref_source diagnostik dari FastAPI.
             'side' => 'nullable|string|in:front,back,unknown',
-            'ref_source' => 'nullable|string|max:20',
+            'ref_source' => 'nullable|string|max:50',
             'similarity' => 'nullable|array',
             'similarity.version' => 'nullable|string|max:20',
             'similarity.verdict' => 'nullable|string|in:PASS,FAIL,SKIP',
@@ -338,72 +268,67 @@ class CheckOcrCallbackController extends Controller
             'similarity.ref_lines' => 'nullable|integer|min:0',
             'similarity.slot_lines' => 'nullable|integer|min:0',
             'similarity.matched_lines' => 'nullable|integer|min:0',
-            'similarity.reason' => 'nullable|string|max:255',
+            'similarity.reason' => 'nullable|string',
             // TOLERANSI TANDA BACA (2026-10-09): flag QA aditif dari FastAPI.
             // numeric_diff=true = ada perbedaan menyentuh digit (desimal/kode)
             // walau verdict PASS — operator wajib verifikasi manual.
             // punct_ignored_count = jumlah diff punct-only yang difilter.
             'similarity.numeric_diff' => 'nullable|boolean',
-            'similarity.punct_ignored_count' => 'nullable|integer|min:0|max:1000',
+            'similarity.punct_ignored_count' => 'nullable|integer|min:0|max:10000',
             // Fase 1 Bold Compare (Mode warn/fail — aditif).
             'similarity.bold_diff' => 'nullable|boolean',
             'similarity.bold_compare_mode' => 'nullable|string|in:off,warn,fail',
-            'similarity.bold_missing' => 'nullable|array|max:50',
-            'similarity.bold_missing.*' => 'nullable|string|max:255',
-            'similarity.bold_extra' => 'nullable|array|max:50',
-            'similarity.bold_extra.*' => 'nullable|string|max:255',
+            'similarity.bold_missing' => 'nullable|array|max:200',
+            'similarity.bold_missing.*' => 'nullable|string',
+            'similarity.bold_extra' => 'nullable|array|max:200',
+            'similarity.bold_extra.*' => 'nullable|string',
             // Fase 3 Icon Compare (Mode warn/strict — aditif).
             'similarity.icon_match' => 'nullable|boolean',
             'similarity.icon_diff' => 'nullable|boolean',
             'similarity.icon_score' => 'nullable|numeric|min:0|max:1',
             'similarity.icon_compare_mode' => 'nullable|string|in:off,warn,strict,fail',
-            'similarity.icon_count_ref' => 'nullable|integer|min:0|max:100',
-            'similarity.icon_count_check' => 'nullable|integer|min:0|max:100',
-            'similarity.icon_labels_ref' => 'nullable|string|max:2000',
-            'similarity.icon_labels_check' => 'nullable|string|max:2000',
-            'similarity.icon_label_diffs' => 'nullable|array|max:50',
-            'similarity.icon_notes' => 'nullable|string|max:500',
+            'similarity.icon_count_ref' => 'nullable|integer|min:0|max:500',
+            'similarity.icon_count_check' => 'nullable|integer|min:0|max:500',
+            'similarity.icon_labels_ref' => 'nullable|string',
+            'similarity.icon_labels_check' => 'nullable|string',
+            'similarity.icon_label_diffs' => 'nullable|array|max:200',
+            'similarity.icon_notes' => 'nullable|string',
             // CONTENT-GATE (2026-10-09): jumlah kata tak-terjelaskan (beda konten
             // sungguhan, verdict FAIL + reason content_mismatch). Aditif.
-            'similarity.unexplained_orphans' => 'nullable|integer|min:0|max:1000',
+            'similarity.unexplained_orphans' => 'nullable|integer|min:0|max:10000',
             // PLAN_GEMINI_API_TEXT_COMPARE (2026-10-07): field baru dari
             // FastAPI gemini_compare.gemini_result_to_verdict(). Tanpa rules
             // ini $validated memangkas field baru sehingga browser/DB tak
             // menerimanya. Semua nullable agar payload difflib lama tetap lolos.
-            'similarity.compare_engine' => 'nullable|string|max:20',
-            'similarity.critical_count' => 'nullable|integer|min:0|max:1000',
-            'similarity.minor_count' => 'nullable|integer|min:0|max:1000',
-            'similarity.total_diffs' => 'nullable|integer|min:0|max:1000',
-            'similarity.gemini_diffs' => 'nullable|array|max:50',
+            'similarity.compare_engine' => 'nullable|string|max:50',
+            'similarity.critical_count' => 'nullable|integer|min:0|max:10000',
+            'similarity.minor_count' => 'nullable|integer|min:0|max:10000',
+            'similarity.total_diffs' => 'nullable|integer|min:0|max:10000',
+            'similarity.gemini_diffs' => 'nullable|array|max:200',
             'similarity.gemini_diffs.*.id' => 'nullable|integer|min:1',
-            'similarity.gemini_diffs.*.teks_acuan' => 'nullable|string|max:10000',
-            'similarity.gemini_diffs.*.teks_check' => 'nullable|string|max:10000',
+            'similarity.gemini_diffs.*.teks_acuan' => 'nullable|string',
+            'similarity.gemini_diffs.*.teks_check' => 'nullable|string',
             'similarity.gemini_diffs.*.severity' => 'nullable|string|in:critical,minor',
-            'similarity.gemini_diffs.*.category' => 'nullable|string|max:50',
+            'similarity.gemini_diffs.*.category' => 'nullable|string|max:100',
             // PLAN_IMPROVE_COMPARE_PRECISION_WITH_DIFF_REASON (2026-10-07):
-            // diff_details dari FastAPI (aditif). max:50 (naik dari 20) karena
-            // path Gemini (gemini_result_to_verdict) mengkonversi SEMUA diffs
-            // tanpa cap 20 seperti difflib — batas lama akan 422 untuk batch
-            // dengan >20 perbedaan. Tanpa rules ini $validated akan memangkas
-            // diff_details sehingga browser tak menerimanya.
-            'similarity.diff_details' => 'nullable|array|max:50',
+            // diff_details dari FastAPI (aditif). Dilonggarkan ke max:200 agar
+            // tidak pernah ditolak 422 pada label multi-bahasa panjang.
+            'similarity.diff_details' => 'nullable|array|max:200',
             'similarity.diff_details.*.type' => 'nullable|string|in:changed,missing,added',
             'similarity.diff_details.*.ref_line_num' => 'nullable|integer|min:1',
             'similarity.diff_details.*.check_line_num' => 'nullable|integer|min:1',
-            'similarity.diff_details.*.ref_text' => 'nullable|string|max:10000',
-            'similarity.diff_details.*.check_text' => 'nullable|string|max:10000',
+            'similarity.diff_details.*.ref_text' => 'nullable|string',
+            'similarity.diff_details.*.check_text' => 'nullable|string',
             // PLAN_COMPARE_PARAGRAPH_GLOBAL (2026-10-07): blok laporan kata.
-            // Tanpa rules ini $validated memangkas "perbandingan" sehingga
-            // browser tak menerimanya. Key lama di atas tidak berubah.
             'perbandingan' => 'nullable|array',
             'perbandingan.ringkasan_perbandingan' => 'nullable|array',
             'perbandingan.ringkasan_perbandingan.total_perbedaan' => 'nullable|integer|min:0',
             'perbandingan.ringkasan_perbandingan.status' => 'nullable|string|in:Selesai,Dilewati',
-            'perbandingan.detail_perbedaan' => 'nullable|array|max:20',
+            'perbandingan.detail_perbedaan' => 'nullable|array|max:200',
             'perbandingan.detail_perbedaan.*.id' => 'nullable|integer|min:1',
-            'perbandingan.detail_perbedaan.*.teks_acuan' => 'nullable|string|max:10000',
-            'perbandingan.detail_perbedaan.*.teks_check' => 'nullable|string|max:10000',
-            'reference_excerpt' => 'nullable|string|max:1000',
+            'perbandingan.detail_perbedaan.*.teks_acuan' => 'nullable|string',
+            'perbandingan.detail_perbedaan.*.teks_check' => 'nullable|string',
+            'reference_excerpt' => 'nullable|string',
         ]);
 
         // 5. LOG TO CONSOLE — INI YANG DIMINTA USER (tahap awal, tampil di php artisan pail)
@@ -539,101 +464,25 @@ class CheckOcrCallbackController extends Controller
         try {
             $session = CheckingSession::where('batch_code', $batch)->first();
             if ($session) {
-                $capture = CheckCapture::where('checking_session_id', $session->id)
-                    ->where('slot_number', $slot)->first();
-                if ($capture) {
-                    $ocrStatus = $validated['is_empty'] ? 'empty' : ($validated['status'] === 'success' ? 'success' : $validated['status']);
-                    if ($ocrStatus === 'pending') $ocrStatus = 'success';
-                    $iconFields = CheckCapture::extractIconDbFields(
-                        $validated['icon_summary'] ?? null,
-                        $validated['visual_checks'] ?? null,
-                        (isset($validated['similarity']) && is_array($validated['similarity'])) ? $validated['similarity'] : null
-                    );
-                    $capture->update([
-                        'cleaned_text'            => $cleaned,
-                        'raw_text'                => $validated['raw_text'] ?? null,
-                        'ocr_status'              => $ocrStatus,
-                        'ocr_engine'              => $validated['engine'] ?? 'tesseract',
-                        'ocr_det_model'           => $validated['det_model'] ?? null,
-                        'ocr_rec_model'           => $validated['rec_model'] ?? null,
-                        'processing_time_seconds' => isset($validated['processing_time_seconds']) ? round((float) $validated['processing_time_seconds'], 3) : $capture->processing_time_seconds,
-                        'ocr_confidence'          => isset($validated['ocr_confidence']) ? round((float) $validated['ocr_confidence'], 4) : $capture->ocr_confidence,
-                        'ocr_timings_json'        => (isset($validated['timings']) && is_array($validated['timings'])) ? $validated['timings'] : $capture->ocr_timings_json,
-                        'icon_labels_text'        => $iconFields['icon_labels_text'] ?? $capture->icon_labels_text,
-                        'icon_count'              => $iconFields['icon_count'] ?? $capture->icon_count,
-                        'icon_match'              => $iconFields['icon_match'] ?? $capture->icon_match,
-                        'icon_score'              => $iconFields['icon_score'] ?? $capture->icon_score,
-                        'icon_summary_json'       => $iconFields['icon_summary_json'] ?? $capture->icon_summary_json,
-                        'visual_checks_json'      => $iconFields['visual_checks_json'] ?? $capture->visual_checks_json,
-                        'error_message'           => $validated['error'] ?? ($validated['is_empty'] ? ($validated['empty_reason'] ?? null) : null),
-                        'status'                  => 'processed',
-                    ]);
-                    // PLAN_GEMINI_API_TEXT_COMPARE (2026-10-07): audit aditif
-                    // hasil similarity FastAPI (v1 difflib / v2-gemini). Guard:
-                    // payload lama tanpa similarity → kolom tetap null; migration
-                    // belum jalan → tangkap agar update utama di atas tidak rollback.
-                    try {
-                        $simForDb = (isset($validated['similarity']) && is_array($validated['similarity'])) ? $validated['similarity'] : null;
-                        if (is_array($simForDb) && isset($simForDb['verdict'])) {
-                            $geminiForDb = (isset($simForDb['gemini_diffs']) && is_array($simForDb['gemini_diffs'])) ? array_values($simForDb['gemini_diffs']) : null;
-                            $totalForDb = $simForDb['total_diffs'] ?? ($geminiForDb !== null ? count($geminiForDb) : null);
-                            if ($totalForDb === null && isset($simForDb['diff_details']) && is_array($simForDb['diff_details'])) {
-                                $totalForDb = count($simForDb['diff_details']);
-                            }
-                            $capture->update([
-                                'compare_engine'       => $simForDb['compare_engine'] ?? 'difflib',
-                                'compare_version'      => $simForDb['version'] ?? null,
-                                'compare_verdict'      => $simForDb['verdict'] ?? null,
-                                'compare_score'        => $simForDb['score'] ?? null,
-                                'critical_diff_count'  => $simForDb['critical_count'] ?? null,
-                                'minor_diff_count'     => $simForDb['minor_count'] ?? null,
-                                'total_diffs'          => $totalForDb,
-                                'gemini_diffs_json'    => $geminiForDb,
-                            ]);
-                        }
-                    } catch (\Exception $e) {
-                        Log::warning('[CHECK CALLBACK] gemini audit persist skipped (migration?)', ['batch' => $batch, 'slot' => $slot, 'error' => $e->getMessage()]);
-                    }
-                    Log::info("[CHECK CALLBACK] DB updated slot={$slot} ocr_status={$ocrStatus}", ['capture_id'=>$capture->id, 'session_id'=>$session->id]);
-                } else {
-                    Log::warning('[CHECK CALLBACK] capture not found for slot', ['batch'=>$batch,'slot'=>$slot]);
-                }
-                // Cache 5 menit untuk polling cepat browser
-                // PROGRESSIVE (2026-10-09): teruskan event/progress/is_final agar
-                // check.js bisa render progres hidup (1/4 → 4/4) per slot.
-                $cacheKey = 'check:ocr:result:'.$batch.':'.$slot;
-                Cache::put($cacheKey, [
-                    'batch_code'=>$batch,'slot'=>$slot,'cleaned_text'=>$cleaned,'raw_text'=>$validated['raw_text']??'','is_empty'=>$validated['is_empty'],'status'=>$status,'lines'=>$validated['lines']??[],'engine'=>$validated['engine']??null,'text_present'=>$validated['text_present']??null,'det_model'=>$validated['det_model']??null,'rec_model'=>$validated['rec_model']??null,'processed_at'=>$validated['processed_at']??now()->toIso8601String(),
-                    'processing_time_seconds' => isset($validated['processing_time_seconds']) ? round((float) $validated['processing_time_seconds'], 3) : null,
-                    'ocr_confidence' => isset($validated['ocr_confidence']) ? round((float) $validated['ocr_confidence'], 4) : null,
-                    'timings' => (isset($validated['timings']) && is_array($validated['timings'])) ? $validated['timings'] : null,
-                    // COMPARE_TEXT_SIMILARITY_PLAN (2026-09-12): teruskan ke browser.
-                    // REVIEW_FLOW_COMPARE_FRONT_BACK_PLAN (2026-10-05): + side.
-                    // FIX_WRONG_REFERENCE (2026-10-07): + ref_source diagnostik.
-                    // PLAN_GEMINI_API_TEXT_COMPARE (2026-10-07): similarity kini
-                    // membawa compare_engine/gemini_diffs/critical/minor (aditif).
-                    'side' => $validated['side'] ?? 'unknown',
-                    'ref_source' => $validated['ref_source'] ?? null,
-                    'similarity' => $validated['similarity'] ?? null,
-                    'icon_summary' => $validated['icon_summary'] ?? null,
-                    'visual_checks' => $validated['visual_checks'] ?? null,
-                    // PLAN_COMPARE_PARAGRAPH_GLOBAL (2026-10-07): teruskan blok kata.
-                    'perbandingan' => $validated['perbandingan'] ?? null,
-                    'reference_excerpt' => $validated['reference_excerpt'] ?? null,
-                    'event' => $validated['event'] ?? $request->input('event', 'slot_completed'),
+                $payloadToPersist = array_merge($validated, [
+                    'event'    => $validated['event'] ?? $request->input('event', 'slot_completed'),
                     'progress' => $validated['progress'] ?? $request->input('progress'),
                     'is_final' => (bool) ($validated['is_final'] ?? $request->input('is_final', false)),
-                ], 300);
-                // Batch cache untuk GET /api/check/sessions/{id}/ocr-results
-                $batchCache = 'check:ocr:batch:'.$batch;
-                $prev = Cache::get($batchCache, []);
-                $prev[$slot] = $cleaned;
-                Cache::put($batchCache, $prev, 300);
+                ]);
+                $capture = CheckOcrSyncService::persistSlotPayload($session, $payloadToPersist);
+                if ($capture) {
+                    Log::info("[CHECK CALLBACK] DB updated slot={$slot} ocr_status={$capture->ocr_status}", [
+                        'capture_id' => $capture->id,
+                        'session_id' => $session->id,
+                    ]);
+                } else {
+                    Log::warning('[CHECK CALLBACK] capture not found for slot', ['batch' => $batch, 'slot' => $slot]);
+                }
             } else {
-                Log::warning('[CHECK CALLBACK] session not found for batch', ['batch'=>$batch]);
+                Log::warning('[CHECK CALLBACK] session not found for batch', ['batch' => $batch]);
             }
         } catch (\Exception $e) {
-            Log::error('[CHECK CALLBACK] DB persist failed', ['batch'=>$batch,'slot'=>$slot,'error'=>$e->getMessage()]);
+            Log::error('[CHECK CALLBACK] DB persist failed', ['batch' => $batch, 'slot' => $slot, 'error' => $e->getMessage()]);
             // Jangan 500 — tetap 200 agar FastAPI tidak retry infinite
         }
 

@@ -163,6 +163,8 @@
     var doneFront1 = false, doneFront2 = false, doneBack1 = false, doneBack2 = false;
     var refFront1 = null, refFront2 = null, refBack1 = null, refBack2 = null;
     var splitAbortFront1 = null, splitAbortFront2 = null, splitAbortBack1 = null, splitAbortBack2 = null;
+    var dualSplitRev = { front: 0, back: 0 };
+    var dualSideDoneCallbacks = { front: null, back: null };
     var frontSplitWrapEl, frontSplitImg1El, frontSplitMeta1El, frontSplitBadge1El, frontSplitOcr1El,
         frontSplitImg2El, frontSplitMeta2El, frontSplitBadge2El, frontSplitOcr2El,
         backSplitWrapEl, backSplitImg1El, backSplitMeta1El, backSplitBadge1El, backSplitOcr1El,
@@ -1686,7 +1688,7 @@
             var setKey = r.template_set_key ? String(r.template_set_key).trim() : '';
             var sheetNo = parseInt(r.sheet_no, 10) || 1;
             var sheetCount = parseInt(r.sheet_count, 10) || 1;
-            var m = String(fn).match(/^(.*)-(front|back)(-\d+)?(\.[a-z0-9]+)?$/i);
+            var m = String(fn).match(/^(.*)-(front|back)(-\d+)?(?:-r\d+)?(\.[a-z0-9]+)?$/i);
             if (m || setKey) {
                 var basis = setKey ? ('set:' + setKey) : m[1];
                 var side = m ? m[2].toLowerCase() : (r.side || 'front');
@@ -1902,7 +1904,33 @@
 
     function dualBuildSplitFilename(side, idx) {
         var tpl = selectedTemplate ? selectedTemplate.id.toLowerCase() : 'x';
-        return 'label-ref-' + tpl + '-' + dualEnsureBaseStamp() + '-' + side + '-' + idx + '.png';
+        var rev = (dualSplitRev && dualSplitRev[side] > 0) ? ('-r' + dualSplitRev[side]) : '';
+        return 'label-ref-' + tpl + '-' + dualEnsureBaseStamp() + '-' + side + '-' + idx + rev + '.png';
+    }
+
+    function dualFireSideDoneCallback(side) {
+        var cb = dualSideDoneCallbacks && dualSideDoneCallbacks[side];
+        if (dualSideDoneCallbacks) dualSideDoneCallbacks[side] = null;
+        if (typeof cb === 'function') {
+            try { cb(); } catch (e) { }
+        }
+    }
+
+    function dualCleanupSplitFiles(side) {
+        var token = '';
+        try { token = sessionStorage.getItem('label_inspection_token') || ''; } catch (e) { }
+        if (!token) return;
+        [1, 2].forEach(function (idx) {
+            var sc = splitGetCap(side, idx);
+            if (sc && sc.filename) {
+                fetch('/api/ocr/retake-cleanup', {
+                    method: 'POST',
+                    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                    body: JSON.stringify({ filename: sc.filename })
+                }).then(function (r) { return r.json(); })
+                    .catch(function (e) { });
+            }
+        });
     }
 
     function splitGetCap(side, idx) {
@@ -2394,15 +2422,25 @@
     }
 
     // Simpan sisi = kirim citra final (sesuai rotasi) ke detect-regions (OpenCV), lalu OCR sequential 1 lalu 2.
-    function dualProcessSide(side) {
+    function dualProcessSide(side, onSideDone) {
         var cap = side === 'front' ? lastCaptureFront : lastCaptureBack;
         var base = dualGetBase(side);
         if (!cap || !base) {
             if (side === 'front') dualShowMiniFeedback('Capture dulu sebelum proses.', true);
             else dualShowBackMiniFeedback('Capture dulu sebelum proses.', true);
+            if (typeof onSideDone === 'function') { try { onSideDone(); } catch (e) { } }
             return;
         }
         if (dualGetBusy(side)) return;
+        dualSideDoneCallbacks[side] = (typeof onSideDone === 'function') ? onSideDone : null;
+
+        // Jika sisi ini diproses ulang (Reprocess), naikkan revisi filename & bersihkan cache/antrean lama
+        if (splitGetCap(side, 1) || splitGetCap(side, 2) || splitGetDone(side, 1) || splitGetDone(side, 2)) {
+            splitAbortAll(side);
+            dualCleanupSplitFiles(side);
+            dualSplitRev[side] = (dualSplitRev[side] || 0) + 1;
+        }
+
         dualSetBusy(side, true);
         dualSetRotateUI(side, false);
         dualSetProcessUI(side, false);
@@ -2426,6 +2464,7 @@
             dualSetProcessUI(side, true);
             if (side === 'front') dualShowMiniFeedback('Proses gagal. Coba lagi.', true);
             else dualShowBackMiniFeedback('Proses gagal. Coba lagi.', true);
+            dualFireSideDoneCallback(side);
             return;
         }
 
@@ -2436,6 +2475,7 @@
                 dualSetProcessUI(side, true);
                 if (side === 'front') dualShowMiniFeedback('Gagal mengolah gambar.', true);
                 else dualShowBackMiniFeedback('Gagal mengolah gambar.', true);
+                dualFireSideDoneCallback(side);
                 return;
             }
 
@@ -2449,6 +2489,7 @@
                 dualSetBusy(side, false);
                 dualSetRotateUI(side, true);
                 dualSetProcessUI(side, true);
+                dualFireSideDoneCallback(side);
                 return;
             }
             var headers = {
@@ -2492,6 +2533,7 @@
                         dualSetRotateUI(side, true);
                         dualSetProcessUI(side, true);
                         if (typeof dualUpdateProcessAllState === 'function') dualUpdateProcessAllState();
+                        dualFireSideDoneCallback(side);
                         return;
                     }
                     applyDetectedSlots(side, blob, data);
@@ -2506,6 +2548,7 @@
                     dualSetBusy(side, false);
                     dualSetRotateUI(side, true);
                     dualSetProcessUI(side, true);
+                    dualFireSideDoneCallback(side);
                 });
         }, 'image/png');
     }
@@ -3292,6 +3335,8 @@
         dualSyncSplitAggregates();
         dualBaseFront = null; dualBaseBack = null;
         dualDegFront = 0; dualDegBack = 0; dualBusyFront = false; dualBusyBack = false;
+        dualSplitRev = { front: 0, back: 0 };
+        dualSideDoneCallbacks = { front: null, back: null };
         dualBaseStamp = null;
         dualSetKey = null;
         dualCurrentSheet = 1;
@@ -3411,11 +3456,11 @@
             dualProcessAllFeedbackEl.className = 'text-xs font-semibold text-sky-600';
         }
 
-        dualProcessSide('front');
-        // Stagger 350 ms agar tidak memicu pembatasan serentak dan antrean OCR lebih teratur
-        setTimeout(function () {
+        // Proses sekuensial: Front (Detect + OCR 1 -> 2) lalu Back (Detect + OCR 1 -> 2)
+        // agar antrean GPU (OCR_GPU_WORKERS=1) tidak menumpuk & bebas 429 burst.
+        dualProcessSide('front', function () {
             dualProcessSide('back');
-        }, 350);
+        });
     }
 
     function dualUpdateProcessAllState() {
@@ -3697,11 +3742,19 @@
                 dualUpdateSaveState();
                 dualUpdateProcessAllState();
                 refScheduleDraftSave();
+                dualFireSideDoneCallback(side);
             }
         }
 
-        sendSplitOcr(side, 1, onSlotOcrFinished);
-        sendSplitOcr(side, 2, onSlotOcrFinished);
+        // Jalankan OCR Label 1 lalu Label 2 secara sekuensial (1 aktif pada satu waktu).
+        sendSplitOcr(side, 1, function () {
+            onSlotOcrFinished();
+            if (!splitGetCap(side, 2)) {
+                onSlotOcrFinished();
+                return;
+            }
+            sendSplitOcr(side, 2, onSlotOcrFinished);
+        });
     }
 
     function dualCaptureForSide(side) {
@@ -4443,18 +4496,9 @@
             }
         }
         splitAbortAll(side);
-        // Cleanup file split di backend (best effort) agar tidak yatim.
-        [1, 2].forEach(function (idx) {
-            var sc = splitGetCap(side, idx);
-            if (sc && sc.filename && token) {
-                fetch('/api/ocr/retake-cleanup', {
-                    method: 'POST',
-                    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'Accept': 'application/json' },
-                    body: JSON.stringify({ filename: sc.filename })
-                }).then(function (r) { return r.json(); })
-                    .catch(function (e) { });
-            }
-        });
+        dualSideDoneCallbacks[side] = null;
+        dualCleanupSplitFiles(side);
+        dualSplitRev[side] = (dualSplitRev[side] || 0) + 1;
         splitRevokeSide(side);
         splitResetPanels(side);
         dualSyncSplitAggregates();

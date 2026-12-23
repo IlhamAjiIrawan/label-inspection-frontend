@@ -18,6 +18,7 @@
     // 2-sisi (Front-1/2 + Back-1/2) agar polling/summary tidak berhenti di slot 1.
     var checkExpectedSlots = null;
     var checkDualAutoProcess = false; // true = otomatis Process setelah upload dual sent
+    var checkDualBatchPersisted = false; // true setelah POST /api/check/captures berhasil simpan sesi ke DB
     function checkSlotCount() { return checkExpectedSlots || GUIDE_COLS; }
     var GUIDE_GAP_RATIO = 0.025;    // gap antar box = 2.5% lebar content
     var GUIDE_TOLERANCE_MM = 0;     // no tolerance for fixed dimensions
@@ -1196,7 +1197,9 @@
         return true;
     }
 
-    function checkClearActiveSheetCaptures(revokeUrls) {
+    function checkClearActiveSheetCaptures(revokeUrls, opts) {
+        opts = opts || {};
+        var cleanupDb = opts.cleanupDb === true;
         try { checkAutoClearAll(); } catch (e) {}
         try { checkAutoFired.toSession2 = false; checkAutoFired.toResult = false; checkAutoFired.toProcess = false; } catch (e) {}
         if (checkOcrPollTimer) { try { clearInterval(checkOcrPollTimer); } catch (e) {} checkOcrPollTimer = null; }
@@ -1215,14 +1218,15 @@
         checkBackCapture = null;
         checkBaseFront = null; checkDegFront = 0; checkBusyFront = false;
         checkBaseBack = null; checkDegBack = 0; checkBusyBack = false;
+        try { checkSplitOcrResetSide('front', { cleanupDb: cleanupDb }); } catch (e) {}
+        try { checkSplitOcrResetSide('back', { cleanupDb: cleanupDb }); } catch (e) {}
         checkSplitSessionCode = null;
         checkLastSessionId = null;
         checkLastCaps = [];
         checkLastSessionData = null;
-        try { checkSplitOcrResetSide('front'); } catch (e) {}
-        try { checkSplitOcrResetSide('back'); } catch (e) {}
         checkExpectedSlots = null;
         checkDualAutoProcess = false;
+        checkDualBatchPersisted = false;
     }
 
     function checkSwitchSheet(targetSheet, opts) {
@@ -1235,7 +1239,7 @@
         if (opts.mode !== 'retake' && checkCurrentSheet !== target && (checkFrontCapture || checkBackCapture)) {
             checkSaveSheetDraft(checkCurrentSheet);
         }
-        checkClearActiveSheetCaptures(opts.mode === 'retake');
+        checkClearActiveSheetCaptures(opts.mode === 'retake', { cleanupDb: opts.mode === 'retake' });
         checkCurrentSheet = target;
         checkApplySheetRef(target);
         checkPersistSetState();
@@ -1401,7 +1405,7 @@
         if (slotsWrap) slotsWrap.classList.remove('hidden');
         checkCurrentSheet = 1;
         checkApplySheetRef(1);
-        checkDualResetAll(true);
+        checkDualResetAll(true, { cleanupDb: false });
         checkResetAutoDetectBanner();
         checkRenderSheetStepper();
         checkFeedback('Set baru dimulai dari Lembar 1. Tekan Start Scanning Label untuk mulai.', false);
@@ -4396,6 +4400,7 @@
             return;
         }
         if (checkGetSplitBusy(side)) return;
+        checkDualBatchPersisted = false;
         checkSetSplitBusy(side, true);
         checkSetCropUI(side, false);
         checkSetRotateUI(side, false);
@@ -4546,6 +4551,8 @@
     var checkSplitTexts = { front: { 1: '', 2: '' }, back: { 1: '', 2: '' } };
     var checkSplitBoldLines = { front: { 1: [], 2: [] }, back: { 1: [], 2: [] } };
     var checkSplitIconSummaries = { front: { 1: null, 2: null }, back: { 1: null, 2: null } };
+    var checkSplitStates = { front: { 1: 'idle', 2: 'idle' }, back: { 1: 'idle', 2: 'idle' } };
+    var checkSplitRetryTicks = { front: { 1: null, 2: null }, back: { 1: null, 2: null } };
     var checkSession1Tab = 1;
     // PLAN_CHECKING_LABEL_BACK_SIDE_OCR B2: tab aktif card Sesi 2 BACK (cermin Sesi 1).
     var checkSession2Tab = 1;
@@ -4726,6 +4733,7 @@
     }
 
     function checkSplitSetBadge(side, idx, state, text) {
+        if (checkSplitStates[side]) checkSplitStates[side][idx] = state || 'idle';
         var ids = checkSplitBadgeIds(side, idx);
         ids.forEach(function (id) {
             var el = document.getElementById(id);
@@ -4946,6 +4954,8 @@
     function checkSplitAbort(side, idx) {
         var timers = checkSplitTimers[side];
         if (timers && timers[idx]) { try { clearTimeout(timers[idx]); } catch (e) {} timers[idx] = null; }
+        var ticks = checkSplitRetryTicks[side];
+        if (ticks && ticks[idx]) { try { clearInterval(ticks[idx]); } catch (e) {} ticks[idx] = null; }
     }
 
     function checkSplitOcrFor(side) {
@@ -5012,35 +5022,44 @@
             var status = err && err.status;
             var body = err && err.body;
             if (status === 429) {
-                // FIX 429 (2026-10-08): bedakan sumber 429, kunci crop selama countdown.
+                // FIX 429 (2026-10-08): bedakan sumber 429, kunci crop sisi terkait selama countdown tanpa menghapus sisi lain.
                 var wait = parseInt((err && err.retryAfterHeader) || (body && body.retry_after_seconds) || '60', 10);
                 if (isNaN(wait) || wait < 2) wait = 60;
                 if (wait > 120) wait = 120;
+                var sideLabel429 = side === 'front' ? 'Front' : 'Back';
                 var isFastApi = body && body.status === 'rate_limited';
                 var msg = isFastApi
-                    ? 'FastAPI sibuk (5 gambar/menit) — tunggu ' + wait + ' detik lalu crop ulang sisi ini. Tidak perlu restart.'
-                    : 'Terlalu banyak permintaan (throttle) — tunggu ' + wait + ' detik lalu crop ulang sisi ini.';
-                checkSplitSetBadge(side, idx, 'processing', 'Label ' + idx + ' · tunggu ' + wait + 's…');
+                    ? 'FastAPI sibuk (5 gambar/menit) — tunggu ' + wait + ' detik lalu klik "Proses ' + sideLabel429 + '" (sisi lain tetap aman).'
+                    : 'Terlalu banyak permintaan (throttle) — tunggu ' + wait + ' detik lalu klik "Proses ' + sideLabel429 + '".';
+                checkSplitSetBadge(side, idx, 'failed', 'Label ' + idx + ' · tunggu ' + wait + 's…');
                 checkSplitSetCheck(side, idx, false);
                 checkSplitNavMark(side, idx, true);
                 try { checkOcrLoaderHideIfDone(side); } catch (e) {}
                 checkSplitSetText(side, idx, msg);
+                try { checkSplitSetMeta(side, idx, 'Rate limit (429) — tunggu ' + wait + 's lalu klik Proses ' + sideLabel429); } catch (e) {}
                 try { checkSetCropUI(side, false); } catch (e) {}
+                try { checkUpdateProcessAllState(); } catch (e) {}
                 console.warn('[CHECK SPLIT] 429 side=' + side + ' idx=' + idx + ' retry_after=' + wait + ' src=' + (isFastApi ? 'fastapi' : 'laravel'));
-                // Countdown badge + buka kunci crop otomatis agar user tidak spam POST baru.
-                (function (s, i, total) {
+                // Countdown badge + buka kunci crop sisi terkait agar user tidak menghapus sisi lain atau spam POST.
+                (function (s, i, total, lbl) {
                     var left = total;
-                    var tick = setInterval(function () {
+                    if (checkSplitRetryTicks[s] && checkSplitRetryTicks[s][i]) {
+                        try { clearInterval(checkSplitRetryTicks[s][i]); } catch (e) {}
+                    }
+                    checkSplitRetryTicks[s][i] = setInterval(function () {
                         left -= 1;
                         if (left <= 0) {
-                            clearInterval(tick);
+                            clearInterval(checkSplitRetryTicks[s][i]);
+                            checkSplitRetryTicks[s][i] = null;
                             try { checkSetCropUI(s, true); } catch (e) {}
-                            checkSplitSetBadge(s, i, 'processing', 'Label ' + i + ' · siap crop ulang');
+                            checkSplitSetBadge(s, i, 'failed', 'Label ' + i + ' · siap proses ulang');
+                            try { checkSplitSetMeta(s, i, 'Siap diulang — klik Proses ' + lbl); } catch (e) {}
+                            try { checkUpdateProcessAllState(); } catch (e) {}
                             return;
                         }
-                        checkSplitSetBadge(s, i, 'processing', 'Label ' + i + ' · tunggu ' + left + 's…');
+                        checkSplitSetBadge(s, i, 'failed', 'Label ' + i + ' · tunggu ' + left + 's…');
                     }, 1000);
-                })(side, idx, wait);
+                })(side, idx, wait, sideLabel429);
                 return;
             }
             if (status === 401) {
@@ -5048,11 +5067,14 @@
                 checkFeedback('Sesi berakhir. Silakan login kembali.', true);
                 return;
             }
+            var sideLabelErr = side === 'front' ? 'Front' : 'Back';
             checkSplitSetBadge(side, idx, 'failed', 'Label ' + idx + ' · failed');
             checkSplitSetCheck(side, idx, false);
             checkSplitNavMark(side, idx, true);
             try { checkOcrLoaderHideIfDone(side); } catch (e) {}
-            checkSplitSetText(side, idx, 'Gagal mengirim ke OCR. Coba crop ulang sisi ini.');
+            checkSplitSetText(side, idx, 'Gagal mengirim ke OCR. Klik "Proses ' + sideLabelErr + '" untuk mencoba ulang sisi ini.');
+            try { checkSplitSetMeta(side, idx, 'Gagal preview OCR — klik Proses ' + sideLabelErr); } catch (e) {}
+            try { checkUpdateProcessAllState(); } catch (e) {}
             console.warn('[CHECK SPLIT] preview failed side=' + side + ' idx=' + idx, err);
         });
     }
@@ -5104,6 +5126,7 @@
                         try { checkOcrLoaderHideIfDone(side); } catch (e) {}
                         checkSplitSetText(side, idx, 'OCR kosong — coba retake sisi ini dengan pencahayaan lebih terang.');
                         checkSplitSetMeta(side, idx, 'OCR empty');
+                        try { checkUpdateProcessAllState(); } catch (e) {}
                         return;
                     }
                     var isBlankSlot = txt.trim().toLowerCase() === 'none';
@@ -5132,6 +5155,7 @@
                             checkRunAutoDetectReference();
                         }
                     }
+                    try { checkUpdateProcessAllState(); } catch (e) {}
                     var eng = isBlankSlot ? 'Label kosong (valid)' : (d.engine ? ('engine ' + d.engine) : 'OCR success');
                     if (d.processing_time_seconds !== undefined && d.processing_time_seconds !== null && !isNaN(Number(d.processing_time_seconds))) {
                         eng += ' · ' + Number(d.processing_time_seconds).toFixed(2) + 's';
@@ -5170,6 +5194,7 @@
                     try { checkOcrLoaderHideIfDone(side); } catch (e) {}
                     checkSplitSetText(side, idx, 'OCR kosong — coba retake sisi ini dengan pencahayaan lebih terang.');
                     checkSplitSetMeta(side, idx, 'OCR empty');
+                    try { checkUpdateProcessAllState(); } catch (e) {}
                     return;
                 }
                 // 404 not_found → masih antre callback, lanjut poll.
@@ -5197,8 +5222,11 @@
         try { window.checkSplitRetry = checkSplitRetry; } catch (e) {}
     }
 
-    // Reset state OCR sisi itu: hentikan polling, kembalikan badge/teks, hapus baris DB (best-effort).
-    function checkSplitOcrResetSide(side) {
+    // Reset state OCR sisi itu: hentikan polling, kembalikan badge/teks, dan hapus baris DB preview
+    // HANYA jika `opts.cleanupDb === true` (retake eksplisit sebelum Process), bukan saat pagehide/navigasi.
+    function checkSplitOcrResetSide(side, opts) {
+        var shouldCleanupDb = !!(opts && opts.cleanupDb === true);
+        var sessCodeForCleanup = checkSplitSessionCode;
         [1, 2].forEach(function (idx) {
             checkSplitAbort(side, idx);
             checkSplitSaved[side][idx] = null;
@@ -5218,21 +5246,24 @@
                 var el = document.getElementById(id);
                 if (el) el.textContent = cap ? base : '-';
             });
-            // Best-effort hapus baris DB agar tidak stale saat crop ulang.
-            try {
-                var token = checkGetToken();
-                if (token && checkSplitSessionCode) {
-                    var fd = new FormData();
-                    fd.append('check_session_code', checkSplitSessionCode);
-                    fd.append('side', side);
-                    fd.append('label_slot', String(idx));
-                    fetch('/api/check/split-retake-cleanup', {
-                        method: 'POST',
-                        headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' },
-                        body: fd
-                    }).catch(function () {});
-                }
-            } catch (e) {}
+            // Best-effort hapus baris DB preview HANYA pada retake eksplisit agar tidak menghapus data saat pagehide/pindah halaman.
+            if (shouldCleanupDb) {
+                try {
+                    var token = checkGetToken();
+                    if (token && sessCodeForCleanup) {
+                        var fd = new FormData();
+                        fd.append('check_session_code', sessCodeForCleanup);
+                        fd.append('sheet_no', String(checkCurrentSheet || 1));
+                        fd.append('side', side);
+                        fd.append('label_slot', String(idx));
+                        fetch('/api/check/split-retake-cleanup', {
+                            method: 'POST',
+                            headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' },
+                            body: fd
+                        }).catch(function () {});
+                    }
+                } catch (e) {}
+            }
         });
         // FIX-OCR-COLLAPSE (CP-075) — retake/reset kembali tertutup default.
         try { checkOcrToggleSet(side, false); } catch (e) {}
@@ -5573,7 +5604,9 @@
     }
 
     // ===== Dual-side Scan UI Functions (UI only, mirrors Reference DUAL-SIDE) =====
-    function checkDualResetAll(preserveSet) {
+    function checkDualResetAll(preserveSet, opts) {
+        opts = opts || {};
+        var cleanupDb = opts.cleanupDb === true;
         // AUTO-DIRECT effortless (2026-10-09): Reset membatalkan semua auto pending + buka flag lagi.
         try { checkAutoClearAll(); } catch (e) {}
         try { checkAutoFired.toSession2 = false; checkAutoFired.toResult = false; checkAutoFired.toProcess = false; } catch (e) {}
@@ -5581,6 +5614,7 @@
         // D2: kembali ke mode single (reset ekspektasi slot dual).
         checkExpectedSlots = null;
         checkDualAutoProcess = false;
+        checkDualBatchPersisted = false;
         // Revoke any existing capture URLs BEFORE nulling
         if (checkFrontCapture && checkFrontCapture.url) {
             try { URL.revokeObjectURL(checkFrontCapture.url); } catch (e) {}
@@ -5596,9 +5630,9 @@
         // Reset Auto Crop split (buang 4 blob split)
         try { checkClearSplitSide('front'); } catch (e) {}
         try { checkClearSplitSide('back'); } catch (e) {}
-        // Reset OCR split + sesi (full reset = pasangan baru berikutnya).
-        try { checkSplitOcrResetSide('front'); } catch (e) {}
-        try { checkSplitOcrResetSide('back'); } catch (e) {}
+        // Reset OCR split + sesi (cleanupDb hanya bila diinstruksikan eksplisit).
+        try { checkSplitOcrResetSide('front', { cleanupDb: cleanupDb }); } catch (e) {}
+        try { checkSplitOcrResetSide('back', { cleanupDb: cleanupDb }); } catch (e) {}
         try { checkResetAutoDetectBanner(); } catch (e) {}
         checkFlowStartMs = null;
         checkSplitDoneMs = null;
@@ -5961,9 +5995,17 @@
             resultMeta.textContent = 'Template: ' + tpl2 + ' · File Front: ' + ff + ' · File Back: ' + bf;
         }
         var processHelp = document.getElementById('check-dual-process-help');
-        if (processHelp) processHelp.classList.remove('hidden');
+        if (processHelp) {
+            processHelp.classList.remove('hidden');
+            processHelp.textContent = checkDualBatchPersisted
+                ? 'Hasil batch ini sudah tersimpan ke database.'
+                : 'Preview OCR belum tersimpan permanen di riwayat Check — klik tombol Process untuk menyimpan & membandingkan.';
+        }
         var processFeedback = document.getElementById('check-dual-process-feedback');
-        if (processFeedback) processFeedback.textContent = '';
+        if (processFeedback && !checkDualBatchPersisted) {
+            processFeedback.textContent = 'Belum tersimpan di DB — klik Process untuk simpan & compare.';
+            processFeedback.className = 'text-xs font-semibold text-amber-700';
+        }
         // Set master image previews di kolom Front & Back
         var frontImg = document.getElementById('check-result-front-img');
         if (frontImg && checkFrontCapture) {
@@ -6132,8 +6174,9 @@
             }
             checkFrontCapture = null;
             checkBaseFront = null; checkDegFront = 0; checkBusyFront = false;
+            checkDualBatchPersisted = false;
             try { checkClearSplitSide('front'); } catch (e) {}
-            try { checkSplitOcrResetSide('front'); } catch (e) {}
+            try { checkSplitOcrResetSide('front', { cleanupDb: true }); } catch (e) {}
             try { checkOcrLoaderHide('front'); } catch (e) {}
             try { checkUpdateRotateUI(); } catch (e) {}
             var session1Card = document.getElementById('check-session1-card');
@@ -6155,8 +6198,9 @@
             }
             checkBackCapture = null;
             checkBaseBack = null; checkDegBack = 0; checkBusyBack = false;
+            checkDualBatchPersisted = false;
             try { checkClearSplitSide('back'); } catch (e) {}
-            try { checkSplitOcrResetSide('back'); } catch (e) {}
+            try { checkSplitOcrResetSide('back', { cleanupDb: true }); } catch (e) {}
             try { checkOcrLoaderHide('back'); } catch (e) {}
             try { checkUpdateRotateUI(); } catch (e) {}
             var session1Card2 = document.getElementById('check-session1-card');
@@ -6216,15 +6260,38 @@
             else txtEl.textContent = 'Proses Semua (Deteksi & OCR)';
         }
         var fbEl = document.getElementById('check-process-all-feedback');
+        var procFbEl = document.getElementById('check-dual-process-feedback');
         if (fbEl) {
             var allDone = !!(checkGetSplit('front', 1) && checkGetSplit('front', 2) &&
                              checkGetSplit('back', 1) && checkGetSplit('back', 2));
+            var frontFailed = checkSplitStates.front[1] === 'failed' || checkSplitStates.front[2] === 'failed';
+            var backFailed = checkSplitStates.back[1] === 'failed' || checkSplitStates.back[2] === 'failed';
+            var allOcrOk = checkSplitStates.front[1] === 'success' && checkSplitStates.front[2] === 'success'
+                        && checkSplitStates.back[1] === 'success' && checkSplitStates.back[2] === 'success';
             if (busy) {
                 fbEl.textContent = 'Sedang mendeteksi region & OCR...';
                 fbEl.className = 'text-xs font-semibold text-sky-600';
+            } else if (allDone && (frontFailed || backFailed)) {
+                var gagalSisi = [];
+                if (frontFailed) gagalSisi.push('Front');
+                if (backFailed) gagalSisi.push('Back');
+                fbEl.textContent = 'Preview OCR ' + gagalSisi.join(' & ') + ' gagal — klik "Proses ' + gagalSisi[0] + '" untuk mengulang sisi tersebut.';
+                fbEl.className = 'text-xs font-semibold text-[#E04438]';
+            } else if (allDone && allOcrOk) {
+                if (checkDualBatchPersisted) {
+                    fbEl.textContent = 'Hasil Check sudah tersimpan di database.';
+                    fbEl.className = 'text-xs font-semibold text-emerald-600';
+                } else {
+                    fbEl.textContent = 'Preview 4/4 selesai (belum tersimpan di DB) — klik "Process" di bawah untuk simpan & compare.';
+                    fbEl.className = 'text-xs font-semibold text-amber-700';
+                    if (procFbEl && !checkUploadInProgress) {
+                        procFbEl.textContent = 'Preview siap — klik "Process" agar hasil Check tersimpan ke database.';
+                        procFbEl.className = 'text-xs font-semibold text-amber-700';
+                    }
+                }
             } else if (allDone) {
-                fbEl.textContent = 'Deteksi selesai! Klik Process di bawah untuk compare.';
-                fbEl.className = 'text-xs font-semibold text-emerald-600';
+                fbEl.textContent = 'Deteksi selesai — tunggu OCR selesai lalu klik "Process" untuk simpan ke DB.';
+                fbEl.className = 'text-xs font-semibold text-sky-600';
             } else if (checkFrontCapture && checkBackCapture) {
                 fbEl.textContent = 'Periksa rotasi jika miring, lalu klik Proses Semua.';
                 fbEl.className = 'text-xs font-medium text-[#6C757D]';
@@ -6670,6 +6737,17 @@
             var session = (json.data && json.data.session) || {};
             var external = json.data && json.data.external;
             checkLastSessionId = session.id || null;
+            if (checkLastSessionId) {
+                checkDualBatchPersisted = true;
+                var procFbSaved = document.getElementById('check-dual-process-feedback');
+                if (procFbSaved) {
+                    procFbSaved.textContent = 'Batch tersimpan di DB (Session #' + checkLastSessionId + ') — memproses compare...';
+                    procFbSaved.className = 'text-xs font-semibold text-emerald-600';
+                }
+                var procHelpSaved = document.getElementById('check-dual-process-help');
+                if (procHelpSaved) procHelpSaved.textContent = 'Batch tersimpan ke database (Session #' + checkLastSessionId + ').';
+                try { checkUpdateProcessAllState(); } catch (e) {}
+            }
             try { sessionStorage.setItem('last_check_session_id', String(checkLastSessionId)); } catch (e) {}
             if (checkEl.uploadProgress) { checkEl.uploadProgress.classList.add('hidden'); checkEl.uploadProgress.textContent = ''; }
             var isSent = external && (external.status === 'sent' || external.status === 'success');
@@ -6866,7 +6944,7 @@
         var resetSetBtn = document.getElementById('check-sheet-reset-set-btn');
         if (resetSetBtn) resetSetBtn.addEventListener('click', checkStartNewSet);
         if (checkEl.stopBtn) checkEl.stopBtn.addEventListener('click', function() {
-            checkDualResetAll();
+            checkDualResetAll(false, { cleanupDb: false });
             checkStopCamera();
         });
         if (checkEl.captureBtn) checkEl.captureBtn.addEventListener('click', checkDualOnCaptureClick);
@@ -7050,7 +7128,7 @@
             clearTimeout(checkGuideResizeTimer);
             checkGuideResizeTimer = setTimeout(checkDrawGuide, 300);
         });
-        window.addEventListener('pagehide', function () { checkRevokeRefImage(); checkRevokeRefImageBack(); checkRevokePreviewUrls(); checkRevokeAllSheetDrafts(); checkDualResetAll(); checkStopCamera(); });
+        window.addEventListener('pagehide', function () { checkRevokeRefImage(); checkRevokeRefImageBack(); checkRevokePreviewUrls(); checkRevokeAllSheetDrafts(); checkDualResetAll(false, { cleanupDb: false }); checkStopCamera(); });
     }
 
     document.addEventListener('DOMContentLoaded', function () {

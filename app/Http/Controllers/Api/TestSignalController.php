@@ -159,6 +159,9 @@ class TestSignalController extends Controller
             'payload' => $payload,
         ]);
 
+        // Reset cache & baris pending lama bila filename pernah diproses sebelumnya (Reprocess/Retake).
+        $this->invalidateStaleOcrState($validated['filename'], $request->user() ? (int) $request->user()->id : null);
+
         $client = new Client([
             'timeout'         => $timeout,
             'connect_timeout' => 5,
@@ -415,6 +418,9 @@ class TestSignalController extends Controller
             'user_id'  => $request->user()->id,
             'template' => $validated['template_id'],
         ]);
+
+        // Reset cache & baris pending lama bila filename pernah diproses sebelumnya (Reprocess/Retake).
+        $this->invalidateStaleOcrState($validated['filename'], $request->user() ? (int) $request->user()->id : null);
 
         $client = new Client([
             'timeout'         => $timeout,
@@ -880,6 +886,34 @@ class TestSignalController extends Controller
     }
 
     /**
+     * Hapus cache polling + baris pending DB lama untuk filename terkait agar
+     * Reprocess/Retake menunggu job FastAPI terbaru (tidak menyajikan teks cache lama).
+     */
+    private function invalidateStaleOcrState(string $filename, ?int $uid): void
+    {
+        $fn = basename($filename);
+        try {
+            Cache::forget("ocr:fetch:{$fn}");
+            if ($uid !== null) {
+                Cache::forget("ocr:fetch:{$fn}:{$uid}");
+            }
+        } catch (\Exception $e) {
+        }
+
+        if ($uid === null) {
+            return;
+        }
+        try {
+            ReferenceOcrResult::where('user_id', $uid)
+                ->where('original_filename', $fn)
+                ->whereNull('reference_id')
+                ->delete();
+        } catch (\Exception $e) {
+            Log::debug('[OCR] invalidateStaleOcrState skipped', ['filename' => $fn, 'error' => $e->getMessage()]);
+        }
+    }
+
+    /**
      * Retake Cleanup — hapus pending OCR & file untuk filename tertentu.
      *
      * POST /api/ocr/retake-cleanup
@@ -891,7 +925,7 @@ class TestSignalController extends Controller
     public function retakeCleanup(Request $request)
     {
         $validated = $request->validate([
-            'filename' => ['required', 'string', 'max:255', 'regex:/^label-ref-[a-z]+-\d{8}-\d{6}(-(front|back))?\.png$/'],
+            'filename' => ['required', 'string', 'max:255', 'regex:/^label-ref-[a-z0-9]+-\d{8}-\d{6}(?:-s\d+)?(?:-r\d+)?(?:-(?:front|back)(?:-\d+)?)?(?:-r\d+)?\.png$/i'],
         ]);
 
         $filename = basename($validated['filename']);

@@ -7,6 +7,7 @@ use App\Models\CheckCapture;
 use App\Models\CheckingSession;
 use App\Models\Reference;
 use App\Services\ActiveReferenceService;
+use App\Services\CheckOcrSyncService;
 use App\Services\CheckStoragePath;
 use App\Services\ReferenceMatcherClient;
 use Illuminate\Http\Request;
@@ -613,6 +614,15 @@ class CheckCaptureController extends Controller
             ], 404);
         }
 
+        // Fallback PULL sync: jika webhook callback tertunda/gagal, tarik hasil dari FastAPI
+        // (GET /api/check/ocr/{batch_code}) dan simpan ke check_captures + checking_sessions.
+        if (CheckOcrSyncService::pullMissingResultsFromFastApi($session)) {
+            $session->refresh();
+            $session->load(['captures' => function ($q) {
+                $q->orderBy('slot_number');
+            }, 'reference', 'reference.ocrResult', 'user:id,name,nik']);
+        }
+
         $appendCaptureDisplayFields = function (array $arr, CheckCapture $c): array {
             $hasImage = !$c->image_purged_at && !empty($c->image_path);
             $arr['image_purged'] = (bool) $c->image_purged_at;
@@ -840,6 +850,15 @@ class CheckCaptureController extends Controller
             ], 404);
         }
 
+        // Fallback PULL sync: jika webhook callback tertunda/gagal, tarik hasil dari FastAPI
+        // (GET /api/check/ocr/{batch_code}) dan simpan ke check_captures + checking_sessions.
+        if (CheckOcrSyncService::pullMissingResultsFromFastApi($session)) {
+            $session->refresh();
+            $session->load(['captures' => function ($q) {
+                $q->orderBy('slot_number');
+            }, 'reference', 'reference.ocrResult', 'user:id,name,nik']);
+        }
+
         // Guard acuan aktif per-user: proses hanya jalan bila acuan aktif tersedia
         if (!ActiveReferenceService::hasActiveReference((int) $request->user()->id)) {
             return response()->json([
@@ -931,6 +950,15 @@ class CheckCaptureController extends Controller
             ], 404);
         }
 
+        // Fallback PULL sync: jika webhook callback tertunda/gagal, tarik hasil dari FastAPI
+        // (GET /api/check/ocr/{batch_code}) dan simpan ke check_captures + checking_sessions.
+        if (CheckOcrSyncService::pullMissingResultsFromFastApi($session)) {
+            $session->refresh();
+            $session->load(['captures' => function ($q) {
+                $q->orderBy('slot_number');
+            }, 'reference', 'reference.ocrResult', 'user:id,name,nik']);
+        }
+
         if ($session->external_status === 'sent') {
             return response()->json([
                 'success' => true,
@@ -975,6 +1003,15 @@ class CheckCaptureController extends Controller
                 'success' => false,
                 'message' => 'Checking session tidak ditemukan',
             ], 404);
+        }
+
+        // Fallback PULL sync: jika webhook callback tertunda/gagal, tarik hasil dari FastAPI
+        // (GET /api/check/ocr/{batch_code}) dan simpan ke check_captures + checking_sessions.
+        if (CheckOcrSyncService::pullMissingResultsFromFastApi($session)) {
+            $session->refresh();
+            $session->load(['captures' => function ($q) {
+                $q->orderBy('slot_number');
+            }, 'reference', 'reference.ocrResult', 'user:id,name,nik']);
         }
 
         $validated = $request->validate([

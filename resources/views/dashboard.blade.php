@@ -294,6 +294,12 @@
                     <option value="">Semua Koreksi</option>
                     <option value="1">Hanya Dikoreksi Manual</option>
                 </select>
+                <select id="log-test-mode-filter" aria-label="Filter sumber sesi"
+                        class="h-9 text-xs rounded-lg border border-[#6C757D]/30 bg-white px-3 text-[#212529] focus:outline-none focus:ring-2 focus:ring-[#0284C7]">
+                    <option value="production">Produksi (Utama)</option>
+                    <option value="manual">Uji Model (Manual)</option>
+                    <option value="all">Semua Mode</option>
+                </select>
             </div>
         </div>
 

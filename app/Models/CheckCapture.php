@@ -15,6 +15,9 @@ class CheckCapture extends Model
         'checking_session_id',
         'user_id',
         'reference_id',
+        'manual_reference_id',
+        'is_manual_test',
+        'input_source',
         'slot_number',
         'image_path',
         'image_purged_at',
@@ -74,6 +77,8 @@ class CheckCapture extends Model
     ];
 
     protected $casts = [
+        'manual_reference_id'    => 'integer',
+        'is_manual_test'         => 'boolean',
         'slot_number'            => 'integer',
         'resolution_w'           => 'integer',
         'resolution_h'           => 'integer',
@@ -116,6 +121,21 @@ class CheckCapture extends Model
     public function reference()
     {
         return $this->belongsTo(Reference::class);
+    }
+
+    public function manualReference()
+    {
+        return $this->belongsTo(ManualReference::class, 'manual_reference_id');
+    }
+
+    public function scopeProduction($query)
+    {
+        return $query->where('is_manual_test', false);
+    }
+
+    public function scopeManualTests($query)
+    {
+        return $query->where('is_manual_test', true);
     }
 
     public function textEditor()

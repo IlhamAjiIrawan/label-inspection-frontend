@@ -65,7 +65,11 @@ class CheckExternalClient
         }
         $multipart[] = ['name' => 'sheet_no', 'contents' => (string) ((int) ($session->sheet_no ?? 1))];
         $multipart[] = ['name' => 'sheet_count', 'contents' => (string) ((int) ($session->sheet_count ?? 1))];
-        $multipart[] = ['name' => 'reference_id', 'contents' => (string) $session->reference_id];
+        $effectiveRefId = (int) ($session->reference_id ?: ($session->manual_reference_id ?: 1));
+        $multipart[] = ['name' => 'reference_id', 'contents' => (string) $effectiveRefId];
+        if (!empty($session->manual_reference_id)) {
+            $multipart[] = ['name' => 'manual_reference_id', 'contents' => (string) $session->manual_reference_id];
+        }
         $multipart[] = ['name' => 'template_id', 'contents' => (string) $session->template_id];
         $multipart[] = ['name' => 'user_id', 'contents' => (string) $session->user_id];
         $multipart[] = ['name' => 'timestamp', 'contents' => now()->toIso8601String()];

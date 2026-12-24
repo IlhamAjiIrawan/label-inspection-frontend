@@ -13,6 +13,8 @@ class CheckOcrResult extends Model
 
     protected $fillable = [
         'user_id',
+        'manual_reference_id',
+        'is_manual_test',
         'check_session_code',
         'sheet_no',
         'side',
@@ -35,6 +37,8 @@ class CheckOcrResult extends Model
     ];
 
     protected $casts = [
+        'manual_reference_id'     => 'integer',
+        'is_manual_test'          => 'boolean',
         'sheet_no'     => 'integer',
         'label_slot'   => 'integer',
         'lines'                   => 'array',
@@ -50,6 +54,11 @@ class CheckOcrResult extends Model
     public function user()
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function manualReference()
+    {
+        return $this->belongsTo(ManualReference::class, 'manual_reference_id');
     }
 
     /**

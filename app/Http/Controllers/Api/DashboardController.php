@@ -47,8 +47,8 @@ class DashboardController extends Controller
             ];
         }
 
-        // 2. Statistik Operasional Hari Ini
-        $sessionQuery = CheckingSession::query();
+        // 2. Statistik Operasional Hari Ini (hanya sesi produksi, pisahkan uji Reference Manual)
+        $sessionQuery = CheckingSession::production();
         if ($user->role !== 'admin') {
             $sessionQuery->where('user_id', $uid);
         }

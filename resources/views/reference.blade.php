@@ -74,9 +74,9 @@
             </div>
 
             <h2 class="text-lg font-bold text-[#212529]">What do you want to do?</h2>
-            <p class="mt-1 text-sm text-[#6C757D]">Choose an existing reference or create a new one.</p>
+            <p class="mt-1 text-sm text-[#6C757D]">Choose an existing reference, create a new scan, or manage manual ground truth for model testing.</p>
 
-            <div class="mt-6 grid gap-6 md:grid-cols-2">
+            <div class="mt-6 grid gap-6 md:grid-cols-3">
                 <button id="btn-choose-reference" type="button" aria-label="Choose an existing label reference"
                         class="group flex h-full w-full flex-col bg-[#E9ECEF] rounded-2xl border border-[#6C757D]/30 shadow-sm p-6 md:p-8 text-left transition hover:border-[#6C757D]/50 hover:shadow-md cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#0284C7]">
                     <div class="flex items-start justify-between">
@@ -123,6 +123,32 @@
 
                     <span class="mt-6 inline-flex items-center px-4 py-2.5 rounded-xl bg-[#0284C7] text-white text-sm font-semibold transition shadow-sm group-hover:bg-[#0369A1]">
                         Create New
+                        <svg class="ml-2 w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M17 8l4 4m0 0l-4 4m4-4H3"/>
+                        </svg>
+                    </span>
+                </button>
+
+                <button id="btn-manual-reference" type="button" aria-label="Manage manual ground truth references"
+                        class="group flex h-full w-full flex-col bg-[#E9ECEF] rounded-2xl border border-[#6C757D]/30 shadow-sm p-6 md:p-8 text-left transition hover:border-[#0B6E99]/60 hover:shadow-md cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#0B6E99]">
+                    <div class="flex items-start justify-between">
+                        <span class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-[#F8F9FA] text-[#0B6E99] border border-[#0B6E99]/20">
+                            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+                            </svg>
+                        </span>
+                        <svg class="w-5 h-5 text-[#6C757D]/40 transition group-hover:translate-x-1 group-hover:text-[#0B6E99]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M17 8l4 4m0 0l-4 4m4-4H3"/>
+                        </svg>
+                    </div>
+
+                    <h3 class="mt-5 text-lg font-bold text-[#212529]">Reference Manual</h3>
+                    <p class="mt-1 text-sm text-[#6C757D]">Kelola teks ground truth manual per slot untuk menguji akurasi pembacaan model OCR di Check Label.</p>
+
+                    <span class="mt-4 inline-block self-start px-2.5 py-1 rounded-full bg-[#EFF6FA] text-[#0B6E99] border border-[#0B6E99]/25 text-xs font-medium">Uji Model (Manual)</span>
+
+                    <span class="mt-6 inline-flex items-center px-4 py-2.5 rounded-xl border border-[#0B6E99]/40 bg-white text-[#0B6E99] text-sm font-semibold transition group-hover:bg-[#0B6E99] group-hover:text-white">
+                        Kelola Reference Manual
                         <svg class="ml-2 w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M17 8l4 4m0 0l-4 4m4-4H3"/>
                         </svg>
@@ -295,6 +321,212 @@
                         </button>
                         <button id="delete-modal-confirm" type="button"
                                 class="flex-1 px-4 py-2.5 rounded-xl bg-[#E04438] text-white text-sm font-semibold transition shadow-sm hover:brightness-95 disabled:opacity-50 disabled:cursor-not-allowed">
+                            Ya, Hapus
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        {{-- ===================== STEP: Reference Manual (CRUD Ground Truth Uji Model) ===================== --}}
+        <div id="manual-ref-panel" class="hidden mt-8">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <button id="back-to-menu-from-manual" type="button"
+                        class="px-4 py-2 rounded-xl border border-[#DCE1E7] bg-white text-[#141A21] text-sm font-semibold hover:bg-[#F6F7F9] transition">
+                    &larr; Back to Menu
+                </button>
+                <button id="manual-ref-new-btn" type="button"
+                        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B6E99] hover:bg-[#08587B] text-white text-sm font-semibold transition shadow-sm">
+                    + Buat Reference Manual
+                </button>
+            </div>
+
+            <div class="mt-4">
+                <h2 class="text-xl font-bold text-[#141A21] tracking-tight">Reference Manual (Ground Truth Uji Model)</h2>
+                <p class="mt-1 text-sm text-[#5B6673]">Simpan teks standar tulisan manual (1–4 lembar × 4 slot) untuk menguji keakuratan pembacaan model OCR di halaman Check Label tanpa memengaruhi statistik produksi.</p>
+            </div>
+
+            <div class="mt-4 flex items-center gap-2">
+                <div class="relative flex-1">
+                    <svg class="w-4 h-4 text-[#5B6673] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z"/>
+                    </svg>
+                    <input id="manual-ref-search" type="search" autocomplete="off"
+                           placeholder="Cari nama Reference Manual atau catatan..."
+                           class="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-[#DCE1E7] text-sm text-[#141A21] placeholder-[#5B6673]/60 focus:outline-none focus:ring-2 focus:ring-[#0B6E99]/30 focus:border-[#0B6E99]" />
+                </div>
+                <button id="manual-ref-refresh-btn" type="button" title="Segarkan daftar Reference Manual" aria-label="Segarkan daftar Reference Manual"
+                        class="p-2.5 rounded-xl border border-[#DCE1E7] bg-white hover:bg-[#F6F7F9] text-[#5B6673] hover:text-[#141A21] transition flex items-center justify-center shrink-0">
+                    <svg id="manual-ref-refresh-icon" class="w-5 h-5 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+                    </svg>
+                </button>
+            </div>
+
+            <div id="manual-ref-loading" class="hidden mt-4 flex items-center gap-2 text-sm text-[#5B6673]">
+                <svg class="w-4 h-4 animate-spin text-[#0B6E99]" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                </svg>
+                Memuat daftar Reference Manual...
+            </div>
+            <p id="manual-ref-error" class="hidden mt-4 p-3.5 rounded-xl bg-[#E04438]/10 border border-[#E04438]/30 text-sm text-[#E04438]"></p>
+            <p id="manual-ref-empty" class="hidden mt-4 text-sm text-[#5B6673] bg-white border border-[#DCE1E7] rounded-2xl px-4 py-3">
+                Belum ada Reference Manual tersimpan. Buat baru melalui form di sebelah kanan.
+            </p>
+
+            <div id="manual-ref-workspace" class="mt-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                {{-- Panel Kiri: Daftar Reference Manual --}}
+                <aside class="lg:col-span-4 bg-white border border-[#DCE1E7] rounded-2xl overflow-hidden">
+                    <div class="px-4 py-3 bg-[#F6F7F9] border-b border-[#DCE1E7] flex items-center justify-between gap-2">
+                        <span class="text-xs font-semibold text-[#5B6673]">Daftar Reference Manual</span>
+                        <span id="manual-ref-count" class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white border border-[#DCE1E7] text-[#141A21] tabular-nums">0 item</span>
+                    </div>
+
+                    <div id="manual-ref-list" class="divide-y divide-[#EEF1F4] max-h-[360px] lg:max-h-[620px] overflow-y-auto"></div>
+
+                    <div class="px-3 py-2.5 bg-[#F6F7F9] border-t border-[#DCE1E7] flex items-center justify-between gap-2">
+                        <button id="manual-ref-prev" type="button"
+                                class="px-3 py-1.5 rounded-lg border border-[#DCE1E7] bg-white text-[#141A21] text-xs font-semibold hover:bg-[#EFF6FA] transition disabled:opacity-45 disabled:cursor-not-allowed">
+                            &larr; Prev
+                        </button>
+                        <span id="manual-ref-page-info" class="text-[11px] font-medium text-[#5B6673] tabular-nums text-center">-</span>
+                        <button id="manual-ref-next" type="button"
+                                class="px-3 py-1.5 rounded-lg border border-[#DCE1E7] bg-white text-[#141A21] text-xs font-semibold hover:bg-[#EFF6FA] transition disabled:opacity-45 disabled:cursor-not-allowed">
+                            Next &rarr;
+                        </button>
+                    </div>
+                </aside>
+
+                {{-- Panel Kanan: Form Input / Editor 4 Slot (1-4 Lembar) --}}
+                <section class="lg:col-span-8 bg-white border border-[#DCE1E7] rounded-2xl p-4 sm:p-5">
+                    <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#EEF1F4]">
+                        <div class="flex items-center gap-2">
+                            <span id="manual-ref-form-mode" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold border bg-emerald-50 text-emerald-700 border-emerald-200">Buat Baru</span>
+                            <span class="text-xs text-[#5B6673]">Teks ground truth per slot</span>
+                        </div>
+                        <a id="manual-ref-test-top-btn" href="/check"
+                           class="hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition shadow-sm">
+                            Uji di Check Label &rarr;
+                        </a>
+                    </div>
+
+                    <div class="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label for="manual-ref-name" class="block text-xs font-semibold text-[#141A21]">Nama Reference Manual <span class="text-[#E04438]">*</span></label>
+                            <input id="manual-ref-name" type="text" maxlength="100" autocomplete="off"
+                                   placeholder="Misal: Adidas Cazadora Size L (1/2)"
+                                   class="mt-1 w-full px-3.5 py-2 rounded-xl bg-white border border-[#DCE1E7] text-sm text-[#141A21] placeholder-[#5B6673]/60 focus:outline-none focus:ring-2 focus:ring-[#0B6E99]/30 focus:border-[#0B6E99]" />
+                        </div>
+                        <div>
+                            <label for="manual-ref-desc" class="block text-xs font-semibold text-[#141A21]">Catatan / Keterangan <span class="font-normal text-[#5B6673]">(opsional)</span></label>
+                            <input id="manual-ref-desc" type="text" maxlength="255" autocomplete="off"
+                                   placeholder="Misal: Spesimen multi-bahasa ES/PT/FR/EN"
+                                   class="mt-1 w-full px-3.5 py-2 rounded-xl bg-white border border-[#DCE1E7] text-sm text-[#141A21] placeholder-[#5B6673]/60 focus:outline-none focus:ring-2 focus:ring-[#0B6E99]/30 focus:border-[#0B6E99]" />
+                        </div>
+                    </div>
+
+                    <div class="mt-4 flex flex-wrap items-center justify-between gap-2 bg-[#F6F7F9] border border-[#DCE1E7] rounded-xl px-3.5 py-2.5">
+                        <span class="text-xs font-semibold text-[#141A21]">Jumlah Lembar</span>
+                        <div class="flex items-center gap-1.5" role="group" aria-label="Pilih jumlah lembar Reference Manual">
+                            <button type="button" data-sheet-count="1" class="manual-sheet-count-btn px-3 py-1.5 rounded-xl text-xs font-semibold border bg-[#0B6E99] text-white border-[#0B6E99]">1 Lembar</button>
+                            <button type="button" data-sheet-count="2" class="manual-sheet-count-btn px-3 py-1.5 rounded-xl text-xs font-semibold border border-[#DCE1E7] bg-white text-[#141A21] hover:bg-[#F6F7F9]">2 Lembar</button>
+                            <button type="button" data-sheet-count="3" class="manual-sheet-count-btn px-3 py-1.5 rounded-xl text-xs font-semibold border border-[#DCE1E7] bg-white text-[#141A21] hover:bg-[#F6F7F9]">3 Lembar</button>
+                            <button type="button" data-sheet-count="4" class="manual-sheet-count-btn px-3 py-1.5 rounded-xl text-xs font-semibold border border-[#DCE1E7] bg-white text-[#141A21] hover:bg-[#F6F7F9]">4 Lembar</button>
+                        </div>
+                    </div>
+
+                    <div id="manual-ref-sheet-tabs" class="hidden mt-3 flex flex-wrap items-center gap-1.5"></div>
+
+                    {{-- 4 Slot Textarea (FRONT 1-2 & BACK 1-2) --}}
+                    <div class="mt-4 space-y-3">
+                        <div class="rounded-xl border border-[#DCE1E7] bg-[#F6F7F9] p-3">
+                            <div class="flex items-center gap-2 mb-2.5">
+                                <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#0284C7] text-white">FRONT</span>
+                                <span class="text-xs font-semibold text-[#141A21]">Sisi Depan (Label 1 &amp; Label 2)</span>
+                            </div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <div class="flex items-center justify-between gap-2 mb-1">
+                                        <label for="manual-ref-f1" class="text-xs font-semibold text-[#141A21]">Front · Label 1</label>
+                                        <button type="button" data-target="manual-ref-f1" class="manual-mark-none-btn px-2 py-0.5 rounded-lg border border-[#DCE1E7] bg-white text-[11px] text-[#5B6673] hover:text-[#141A21]">Tandai Kosong (none)</button>
+                                    </div>
+                                    <textarea id="manual-ref-f1" rows="7" placeholder="Tempel atau ketik teks Front Label 1..."
+                                              class="w-full rounded-xl border border-[#DCE1E7] bg-white p-2.5 text-xs font-mono text-[#141A21] focus:outline-none focus:ring-2 focus:ring-[#0B6E99]/30 focus:border-[#0B6E99]"></textarea>
+                                </div>
+                                <div>
+                                    <div class="flex items-center justify-between gap-2 mb-1">
+                                        <label for="manual-ref-f2" class="text-xs font-semibold text-[#141A21]">Front · Label 2</label>
+                                        <button type="button" data-target="manual-ref-f2" class="manual-mark-none-btn px-2 py-0.5 rounded-lg border border-[#DCE1E7] bg-white text-[11px] text-[#5B6673] hover:text-[#141A21]">Tandai Kosong (none)</button>
+                                    </div>
+                                    <textarea id="manual-ref-f2" rows="7" placeholder="Tempel atau ketik teks Front Label 2..."
+                                              class="w-full rounded-xl border border-[#DCE1E7] bg-white p-2.5 text-xs font-mono text-[#141A21] focus:outline-none focus:ring-2 focus:ring-[#0B6E99]/30 focus:border-[#0B6E99]"></textarea>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="rounded-xl border border-[#DCE1E7] bg-[#F6F7F9] p-3">
+                            <div class="flex items-center gap-2 mb-2.5">
+                                <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#0284C7] text-white">BACK</span>
+                                <span class="text-xs font-semibold text-[#141A21]">Sisi Belakang (Label 1 &amp; Label 2)</span>
+                            </div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <div class="flex items-center justify-between gap-2 mb-1">
+                                        <label for="manual-ref-b1" class="text-xs font-semibold text-[#141A21]">Back · Label 1</label>
+                                        <button type="button" data-target="manual-ref-b1" class="manual-mark-none-btn px-2 py-0.5 rounded-lg border border-[#DCE1E7] bg-white text-[11px] text-[#5B6673] hover:text-[#141A21]">Tandai Kosong (none)</button>
+                                    </div>
+                                    <textarea id="manual-ref-b1" rows="7" placeholder="Tempel atau ketik teks Back Label 1..."
+                                              class="w-full rounded-xl border border-[#DCE1E7] bg-white p-2.5 text-xs font-mono text-[#141A21] focus:outline-none focus:ring-2 focus:ring-[#0B6E99]/30 focus:border-[#0B6E99]"></textarea>
+                                </div>
+                                <div>
+                                    <div class="flex items-center justify-between gap-2 mb-1">
+                                        <label for="manual-ref-b2" class="text-xs font-semibold text-[#141A21]">Back · Label 2</label>
+                                        <button type="button" data-target="manual-ref-b2" class="manual-mark-none-btn px-2 py-0.5 rounded-lg border border-[#DCE1E7] bg-white text-[11px] text-[#5B6673] hover:text-[#141A21]">Tandai Kosong (none)</button>
+                                    </div>
+                                    <textarea id="manual-ref-b2" rows="7" placeholder="Tempel atau ketik teks Back Label 2..."
+                                              class="w-full rounded-xl border border-[#DCE1E7] bg-white p-2.5 text-xs font-mono text-[#141A21] focus:outline-none focus:ring-2 focus:ring-[#0B6E99]/30 focus:border-[#0B6E99]"></textarea>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="manual-ref-form-feedback" class="hidden"></div>
+
+                    <div class="mt-4 pt-4 border-t border-[#EEF1F4] flex flex-wrap items-center justify-between gap-2.5">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <button id="manual-ref-save-btn" type="button"
+                                    class="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#0B6E99] hover:bg-[#08587B] text-white text-sm font-semibold transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed">
+                                <span id="manual-ref-save-text">Simpan Reference Manual</span>
+                            </button>
+                            <a id="manual-ref-test-btn" href="/check"
+                               class="hidden inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition shadow-sm">
+                                Uji di Check Label &rarr;
+                            </a>
+                        </div>
+                        <button id="manual-ref-delete-btn" type="button"
+                                class="hidden inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#DCE1E7] text-[#5B6673] hover:text-[#E04438] hover:border-[#E04438]/40 hover:bg-[#E04438]/5 text-xs font-semibold transition">
+                            Hapus
+                        </button>
+                    </div>
+                </section>
+            </div>
+
+            {{-- Modal Konfirmasi Hapus Reference Manual --}}
+            <div id="manual-ref-delete-modal" class="hidden fixed inset-0 z-[100] flex items-center justify-center p-4">
+                <div id="manual-ref-delete-backdrop" class="absolute inset-0 bg-[#212529]/50"></div>
+                <div role="dialog" aria-modal="true" aria-labelledby="manual-ref-delete-title"
+                     class="relative w-full max-w-sm bg-[#F8F9FA] rounded-2xl border border-[#6C757D]/20 shadow-xl p-5">
+                    <h3 id="manual-ref-delete-title" class="text-base font-bold text-[#212529]">Hapus Reference Manual ini?</h3>
+                    <p class="mt-1 text-xs text-[#6C757D]">Item <strong id="manual-ref-delete-name" class="text-[#212529]">-</strong> akan dihapus. Riwayat sesi uji lama tetap tersimpan.</p>
+                    <p id="manual-ref-delete-error" class="hidden mt-3 text-xs font-medium text-[#E04438]"></p>
+                    <div class="mt-5 flex items-center gap-2">
+                        <button id="manual-ref-delete-cancel" type="button"
+                                class="flex-1 px-4 py-2.5 rounded-xl border border-[#6C757D]/40 text-[#212529] text-sm font-semibold hover:bg-[#E9ECEF] transition">
+                            Batal
+                        </button>
+                        <button id="manual-ref-delete-confirm" type="button"
+                                class="flex-1 px-4 py-2.5 rounded-xl bg-[#E04438] text-white text-sm font-semibold transition shadow-sm hover:brightness-95">
                             Ya, Hapus
                         </button>
                     </div>
@@ -1111,4 +1343,5 @@
 @push('scripts')
 <script src="{{ asset('js/app.js') }}?v={{ filemtime(public_path('js/app.js')) }}"></script>
 <script src="{{ asset('js/reference.js') }}?v={{ filemtime(public_path('js/reference.js')) }}"></script>
+<script src="{{ asset('js/manual-reference.js') }}?v={{ filemtime(public_path('js/manual-reference.js')) }}"></script>
 @endpush

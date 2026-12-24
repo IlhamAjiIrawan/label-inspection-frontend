@@ -54,5 +54,7 @@ class DatabaseSeeder extends Seeder
                 'password'  => Hash::make(Str::random(32)),
             ]
         );
+
+        $this->call(ManualReferenceSeeder::class);
     }
 }

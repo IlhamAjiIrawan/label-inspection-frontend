@@ -55,7 +55,7 @@ class CheckOcrClient
      */
     public function requestOcr(CheckingSession $session): array
     {
-        $session->loadMissing('captures', 'reference', 'reference.ocrResult');
+        $session->loadMissing('captures', 'reference', 'reference.ocrResult', 'manualReference', 'manualReference.sheets');
 
         if (!in_array($session->captures->count(), [1,4,5], true)) {
             return ['success' => false, 'status' => 'failed', 'error' => 'Captures count != 1 (compat 4-5) — batch tidak lengkap'];
@@ -64,48 +64,84 @@ class CheckOcrClient
         // Urutkan slot agar pluck konsisten (perilaku lama dipertahankan).
         $captures = $session->captures->sortBy('slot_number')->values();
 
-        // COMPARE_TEXT_SIMILARITY_PLAN (2026-09-12): kirim teks reference ke FastAPI
-        // agar verdict PASS/FAIL dihitung di sana (difflib, tanpa HTTP tambahan).
-        // Source of truth = reference_ocr_results.cleaned_text. null aman → SKIP.
-        // REVIEW_FLOW_COMPARE_FRONT_BACK_PLAN (2026-10-05) TAHAP L3: kirim per sisi.
-        $refOcr      = $session->reference ? $session->reference->ocrResult : null;
-        $referenceText     = $refOcr ? $refOcr->cleaned_text : null;
-        $referenceFilename = $refOcr ? $refOcr->ocr_filename : null;
-        // BARU per sisi (accessor front fallback ke cleaned_text bila kolom baru null).
-        $referenceTextFront = $refOcr ? $refOcr->cleaned_text_front : null;
-        $referenceTextBack  = $refOcr ? $refOcr->cleaned_text_back : null;
+        $isManualRef = !empty($session->manual_reference_id) && $session->manualReference;
+        $referenceText = null;
+        $referenceFilename = null;
+        $referenceTextFront = null;
+        $referenceTextBack = null;
+        $referenceTexts = null;
+        $referenceBoldLines = null;
+        $referenceIconSummaries = null;
 
-        // FIX_REFERENCE_OCR_ACUAN_PER_LABEL (2026-10-07) L2: lengkapi sisi yang
-        // hilang dari saudara 1 sesi (pair sibling). Tanpa ini, sesi 2 baris
-        // (front+back) selalu mengirim back=null → FastAPI fallback ke teks
-        // FRONT untuk semua slot → Label 1 BACK + semua Label 2 FAIL.
-        // Lokal DB adalah source of truth (fresh dari callback), tanpa HTTP tambahan.
-        if (($referenceTextFront === null || $referenceTextBack === null) && $session->reference) {
-            try {
-                $pairTexts = self::resolvePairTexts($session);
-                if ($referenceTextFront === null && $pairTexts['front'] !== null) {
-                    $referenceTextFront = $pairTexts['front'];
+        if ($isManualRef) {
+            $sheetNo = max(1, (int) ($session->sheet_no ?? 1));
+            $sheet = $session->manualReference->sheets->firstWhere('sheet_no', $sheetNo)
+                ?? $session->manualReference->sheets->first();
+            $referenceFilename = 'manual-ref-' . $session->manual_reference_id . '-s' . $sheetNo;
+            if ($sheet) {
+                $slotMap = $sheet->toSlotMap();
+                $nonEmptyMap = [];
+                foreach ($slotMap as $slotKey => $slotTxt) {
+                    $singleLine = is_string($slotTxt) ? trim((string) preg_replace('/\s+/u', ' ', $slotTxt)) : '';
+                    if ($singleLine !== '') {
+                        $nonEmptyMap[(int) $slotKey] = $singleLine;
+                    }
                 }
-                if ($referenceTextBack === null && $pairTexts['back'] !== null) {
-                    $referenceTextBack = $pairTexts['back'];
+                if ($captures->count() === 4) {
+                    $referenceTexts = $nonEmptyMap;
+                } else {
+                    foreach ($nonEmptyMap as $txt) {
+                        $referenceText = $txt;
+                        break;
+                    }
                 }
-                // Backward compat: tunggal = front bila ada, else teks lama.
-                if ($referenceText === null || $referenceText === '') {
-                    $referenceText = $referenceTextFront ?? $referenceText;
-                }
-            } catch (\Exception $e) {
-                Log::warning('[CHECK OCR] resolvePairTexts gagal — pakai acuan tunggal', [
-                    'batch_code' => $session->batch_code,
-                    'error' => $e->getMessage(),
-                ]);
             }
-        }
+        } else {
+            // COMPARE_TEXT_SIMILARITY_PLAN (2026-09-12): kirim teks reference ke FastAPI
+            // agar verdict PASS/FAIL dihitung di sana (difflib, tanpa HTTP tambahan).
+            // Source of truth = reference_ocr_results.cleaned_text. null aman → SKIP.
+            // REVIEW_FLOW_COMPARE_FRONT_BACK_PLAN (2026-10-05) TAHAP L3: kirim per sisi.
+            $refOcr = $session->reference ? $session->reference->ocrResult : null;
+            $referenceText = $refOcr ? $refOcr->cleaned_text : null;
+            $referenceFilename = $refOcr ? $refOcr->ocr_filename : null;
+            // BARU per sisi (accessor front fallback ke cleaned_text bila kolom baru null).
+            $referenceTextFront = $refOcr ? $refOcr->cleaned_text_front : null;
+            $referenceTextBack = $refOcr ? $refOcr->cleaned_text_back : null;
 
-        // FIX_WRONG_REFERENCE (2026-10-07): peta acuan per slot untuk batch multi-label.
-        // Slot check 1..4 = front1/front2/back1/back2 (konvensi check.js + split controller).
-        // Map hanya dikirim bila korespondensi 1:1 terjamin struktural (4 slot + 4 acuan
-        // non-kosong); selain itu backend fallback seperti biasa (tunggal/sisi).
-        $referenceTexts = self::buildReferenceTextsMap($session, $captures->count());
+            // FIX_REFERENCE_OCR_ACUAN_PER_LABEL (2026-10-07) L2: lengkapi sisi yang
+            // hilang dari saudara 1 sesi (pair sibling). Tanpa ini, sesi 2 baris
+            // (front+back) selalu mengirim back=null → FastAPI fallback ke teks
+            // FRONT untuk semua slot → Label 1 BACK + semua Label 2 FAIL.
+            // Lokal DB adalah source of truth (fresh dari callback), tanpa HTTP tambahan.
+            if (($referenceTextFront === null || $referenceTextBack === null) && $session->reference) {
+                try {
+                    $pairTexts = self::resolvePairTexts($session);
+                    if ($referenceTextFront === null && $pairTexts['front'] !== null) {
+                        $referenceTextFront = $pairTexts['front'];
+                    }
+                    if ($referenceTextBack === null && $pairTexts['back'] !== null) {
+                        $referenceTextBack = $pairTexts['back'];
+                    }
+                    // Backward compat: tunggal = front bila ada, else teks lama.
+                    if ($referenceText === null || $referenceText === '') {
+                        $referenceText = $referenceTextFront ?? $referenceText;
+                    }
+                } catch (\Exception $e) {
+                    Log::warning('[CHECK OCR] resolvePairTexts gagal — pakai acuan tunggal', [
+                        'batch_code' => $session->batch_code,
+                        'error' => $e->getMessage(),
+                    ]);
+                }
+            }
+
+            // FIX_WRONG_REFERENCE (2026-10-07): peta acuan per slot untuk batch multi-label.
+            // Slot check 1..4 = front1/front2/back1/back2 (konvensi check.js + split controller).
+            // Map hanya dikirim bila korespondensi 1:1 terjamin struktural (4 slot + 4 acuan
+            // non-kosong); selain itu backend fallback seperti biasa (tunggal/sisi).
+            $referenceTexts = self::buildReferenceTextsMap($session, $captures->count());
+            $referenceBoldLines = self::buildReferenceBoldLinesMap($session, $captures->count());
+            $referenceIconSummaries = self::buildReferenceIconSummariesMap($session, $captures->count());
+        }
 
         $payload = [
             'batch_code'   => $session->batch_code,
@@ -113,7 +149,7 @@ class CheckOcrClient
             'sheet_no'     => (int) ($session->sheet_no ?? 1),
             'sheet_count'  => (int) ($session->sheet_count ?? 1),
             'session_id'   => $session->id,
-            'reference_id' => $session->reference_id,
+            'reference_id' => $session->reference_id ?: ($session->manual_reference_id ?: 1),
             'template_id'  => (string) $session->template_id,
             'user_id'      => $session->user_id,
             'timestamp'    => now()->toIso8601String(),
@@ -134,11 +170,9 @@ class CheckOcrClient
         if (!empty($referenceTexts)) {
             $payload['reference_texts'] = $referenceTexts;
         }
-        $referenceBoldLines = self::buildReferenceBoldLinesMap($session, $captures->count());
         if (!empty($referenceBoldLines)) {
             $payload['reference_bold_lines'] = $referenceBoldLines;
         }
-        $referenceIconSummaries = self::buildReferenceIconSummariesMap($session, $captures->count());
         if (!empty($referenceIconSummaries)) {
             $payload['reference_icon_summaries'] = $referenceIconSummaries;
         }
@@ -573,7 +607,24 @@ class CheckOcrClient
         if (!$session) {
             return null;
         }
-        $session->loadMissing('captures', 'reference', 'reference.ocrResult');
+        $session->loadMissing('captures', 'reference', 'reference.ocrResult', 'manualReference', 'manualReference.sheets');
+
+        if (!empty($session->manual_reference_id) && $session->manualReference) {
+            $sheetNo = max(1, (int) ($session->sheet_no ?? 1));
+            $sheet = $session->manualReference->sheets->firstWhere('sheet_no', $sheetNo)
+                ?? $session->manualReference->sheets->first();
+            if (!$sheet) {
+                return null;
+            }
+            $slotMap = $sheet->toSlotMap();
+            $t = $slotMap[(string) $slotNumber] ?? null;
+            if (!is_string($t)) {
+                return null;
+            }
+            $singleLine = trim((string) preg_replace('/\s+/u', ' ', $t));
+            return $singleLine !== '' ? $singleLine : null;
+        }
+
         $slotCount = max(1, (int) ($session->captures ? $session->captures->count() : 1));
 
         $slotMap = self::buildReferenceTextsMap($session, $slotCount);

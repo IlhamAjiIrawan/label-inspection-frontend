@@ -39,22 +39,43 @@
 
 <main class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10 md:py-14">
     <div class="max-w-5xl mx-auto">
-        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-2">
+        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
             <div>
                 <h1 class="text-2xl md:text-3xl font-bold text-[#212529]">Checking Label</h1>
-                <p class="mt-1 text-sm text-[#6C757D]">Bandingkan label produksi dengan Reference acuan.</p>
+                <p class="mt-1 text-sm text-[#6C757D]">Bandingkan label produksi dengan Reference acuan atau uji pembacaan model dengan Reference Manual.</p>
             </div>
-            <span id="check-ref-badge" class="hidden px-3 py-1 rounded-full bg-[#E9ECEF] border border-[#6C757D]/30 text-xs font-medium text-[#6C757D]"></span>
+            <div class="flex flex-wrap items-center gap-2">
+                <div id="check-mode-bar" class="inline-flex items-center p-1 rounded-xl bg-[#E9ECEF] border border-[#6C757D]/25" role="group" aria-label="Pilih Mode Acuan Check">
+                    <button id="check-mode-prod-btn" type="button"
+                            class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#0284C7] text-white shadow-xs transition cursor-pointer">
+                        Acuan Produksi
+                    </button>
+                    <button id="check-mode-manual-btn" type="button"
+                            class="px-3 py-1.5 rounded-lg text-xs font-semibold text-[#212529] hover:bg-white/70 transition cursor-pointer">
+                        Uji Reference Manual
+                    </button>
+                </div>
+                <span id="check-ref-badge" class="hidden px-3 py-1 rounded-full bg-[#E9ECEF] border border-[#6C757D]/30 text-xs font-medium text-[#6C757D]"></span>
+            </div>
+        </div>
+
+        {{-- Banner Penanda Mode Uji Reference Manual --}}
+        <div id="check-manual-banner" class="hidden max-w-5xl mx-auto mt-5 rounded-xl border border-[#0284C7]/30 bg-sky-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-sky-950">
+            <div class="flex items-center gap-2">
+                <span class="px-2 py-0.5 rounded-full bg-[#0284C7] text-white text-[10px] font-bold uppercase tracking-wide">Uji Model</span>
+                <span><strong>Mode Reference Manual:</strong> Hasil pengujian disimpan di log Uji Model dan <strong>tidak dihitung ke statistik shift produksi</strong>.</span>
+            </div>
+            <a href="/reference?manual=1" class="font-semibold text-[#0284C7] hover:underline shrink-0">Kelola Reference Manual &rarr;</a>
         </div>
 
         {{-- Notification Horizontal — Reference Acuan (simplified minimalist) --}}
-        <div id="check-ref-card" class="hidden max-w-5xl mx-auto mt-8 relative">
+        <div id="check-ref-card" class="hidden max-w-5xl mx-auto mt-6 relative">
             {{-- Bar (selalu terlihat, 1 baris) --}}
-            <div id="check-notif-bar" class="flex items-center gap-3 bg-[#E9ECEF] border border-[#6C757D]/20 rounded-xl px-4 py-3.5 shadow-sm">
+            <div id="check-notif-bar" class="flex flex-wrap sm:flex-nowrap items-center gap-3 bg-[#E9ECEF] border border-[#6C757D]/20 rounded-xl px-4 py-3.5 shadow-sm">
                 <span id="check-notif-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-500 flex-shrink-0"></span>
                 <div class="flex-1 min-w-0">
                     <div class="flex flex-wrap items-center gap-2">
-                        <h2 class="text-sm font-bold text-[#212529] leading-none">Reference Acuan</h2>
+                        <h2 id="check-notif-title" class="text-sm font-bold text-[#212529] leading-none">Reference Acuan</h2>
                         <span id="check-pool-badge" class="hidden text-[11px] font-medium text-[#0284C7]">Pool Aktif</span>
                     </div>
                     <p id="check-notif-subtitle" class="text-xs text-[#6C757D] truncate mt-0.5">-</p>
@@ -62,6 +83,12 @@
                 <div id="check-pool-wrap" class="hidden flex items-center gap-2 shrink-0">
                     <select id="check-pool-switcher" aria-label="Pilih Reference dari Pool Aktif"
                             class="h-8 max-w-[200px] sm:max-w-[240px] rounded-lg border border-[#6C757D]/30 bg-[#F8F9FA] px-2.5 text-xs font-semibold text-[#212529] focus:outline-none focus:ring-2 focus:ring-[#0284C7]">
+                    </select>
+                </div>
+                <div id="check-manual-wrap" class="hidden flex items-center gap-2 shrink-0">
+                    <select id="check-manual-ref-select" aria-label="Pilih Reference Manual"
+                            class="h-8 max-w-[220px] sm:max-w-[280px] rounded-lg border border-[#0284C7]/40 bg-white px-2.5 text-xs font-semibold text-[#212529] focus:outline-none focus:ring-2 focus:ring-[#0284C7]">
+                        <option value="">Memuat Reference Manual...</option>
                     </select>
                 </div>
                 <button id="check-notif-toggle" type="button" aria-expanded="false" aria-controls="check-notif-dropdown"
@@ -75,8 +102,26 @@
 
             {{-- Dropdown panel (hidden default, absolute) — gambar acuan hasil capture Reference (FRONT + BACK) --}}
             <div id="check-notif-dropdown" class="hidden absolute left-0 right-0 top-full mt-2 bg-[#F8F9FA] border border-[#6C757D]/20 rounded-xl shadow-lg p-4 z-20">
-                <p class="text-xs font-medium text-[#6C757D]">Gambar Acuan <span class="text-[#6C757D]/70">· hasil capture menu Reference</span></p>
+                <p id="check-notif-dropdown-label" class="text-xs font-medium text-[#6C757D]">Gambar Acuan <span class="text-[#6C757D]/70">· hasil capture menu Reference</span></p>
                 <div id="check-notif-sheet-tabs" class="hidden mt-2 flex flex-wrap items-center gap-1.5"></div>
+                <div id="check-notif-manual-texts" class="hidden mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div class="rounded-xl bg-white border border-[#6C757D]/20 p-2.5">
+                        <span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0284C7] text-white mb-1.5">FRONT · Label 1</span>
+                        <pre id="check-notif-manual-f1" class="text-[11px] font-mono text-[#212529] whitespace-pre-wrap break-words max-h-40 overflow-auto">-</pre>
+                    </div>
+                    <div class="rounded-xl bg-white border border-[#6C757D]/20 p-2.5">
+                        <span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0284C7] text-white mb-1.5">FRONT · Label 2</span>
+                        <pre id="check-notif-manual-f2" class="text-[11px] font-mono text-[#212529] whitespace-pre-wrap break-words max-h-40 overflow-auto">-</pre>
+                    </div>
+                    <div class="rounded-xl bg-white border border-[#6C757D]/20 p-2.5">
+                        <span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0284C7] text-white mb-1.5">BACK · Label 1</span>
+                        <pre id="check-notif-manual-b1" class="text-[11px] font-mono text-[#212529] whitespace-pre-wrap break-words max-h-40 overflow-auto">-</pre>
+                    </div>
+                    <div class="rounded-xl bg-white border border-[#6C757D]/20 p-2.5">
+                        <span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0284C7] text-white mb-1.5">BACK · Label 2</span>
+                        <pre id="check-notif-manual-b2" class="text-[11px] font-mono text-[#212529] whitespace-pre-wrap break-words max-h-40 overflow-auto">-</pre>
+                    </div>
+                </div>
                 <div id="check-notif-dual-grid" class="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <figure id="check-notif-fig-front" class="min-w-0">
                         <span id="check-notif-badge-front" class="hidden mb-2 inline-block px-2 py-0.5 rounded-full text-[11px] font-bold border bg-[#0284C7] text-white border-[#0284C7]">FRONT</span>
@@ -199,13 +244,158 @@
                         <h2 class="text-lg font-bold text-[#212529]">Live Label Scan</h2>
                         <p class="mt-1 text-sm text-[#6C757D]">Posisikan label di frame horizontal — panjang 160 mm, lebar 35 mm.</p>
                     </div>
-                    <button id="check-start-scan-btn" type="button"
-                            class="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-sky-600 text-white text-sm font-semibold transition shadow-sm hover:bg-sky-700 disabled:opacity-60 disabled:cursor-not-allowed">
-                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/>
-                        </svg>
-                        Start Scanning Label
-                    </button>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button id="check-upload-open-btn" type="button"
+                                class="hidden inline-flex items-center gap-2 px-4 py-3 rounded-xl border border-[#0284C7] bg-white text-[#0284C7] text-sm font-semibold transition shadow-xs hover:bg-sky-50 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/>
+                            </svg>
+                            Upload Foto Manual
+                        </button>
+                        <button id="check-start-scan-btn" type="button"
+                                class="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-sky-600 text-white text-sm font-semibold transition shadow-sm hover:bg-sky-700 disabled:opacity-60 disabled:cursor-not-allowed">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/>
+                            </svg>
+                            Start Scanning Label
+                        </button>
+                    </div>
+                </div>
+
+                {{-- Panel Upload Foto Manual (khusus Mode Uji Reference Manual) --}}
+                <div id="check-upload-panel" class="hidden mt-6 bg-white rounded-2xl border border-[#6C757D]/25 p-5 shadow-xs space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#6C757D]/15">
+                        <div>
+                            <h3 class="text-sm font-bold text-[#212529]">Upload Foto Label Manual</h3>
+                            <p class="text-xs text-[#6C757D]">Pilih 4 foto crop langsung (Front 1·2, Back 1·2) atau 2 foto utuh (Front &amp; Back) dari komputer.</p>
+                        </div>
+                        <div class="inline-flex items-center p-1 rounded-xl bg-[#F8F9FA] border border-[#6C757D]/20">
+                            <button id="check-upload-tab-crops" type="button"
+                                    class="px-3 py-1 rounded-lg text-xs font-semibold bg-[#0284C7] text-white transition cursor-pointer">
+                                4 Foto Crop Langsung
+                            </button>
+                            <button id="check-upload-tab-full" type="button"
+                                    class="px-3 py-1 rounded-lg text-xs font-semibold text-[#212529] hover:bg-white transition cursor-pointer">
+                                2 Foto Utuh (Front &amp; Back)
+                            </button>
+                        </div>
+                    </div>
+
+                    {{-- Sub-mode B: 4 Foto Crop Langsung --}}
+                    <div id="check-upload-crops-box" class="space-y-4">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                            <label class="flex flex-col gap-2 rounded-xl border border-[#6C757D]/25 bg-[#F8F9FA] p-3 cursor-pointer hover:border-[#0284C7] transition">
+                                <div class="flex items-center justify-between">
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0284C7] text-white">FRONT · 1</span>
+                                    <span class="text-[11px] font-semibold text-[#0284C7]">Pilih File</span>
+                                </div>
+                                <div class="h-28 rounded-lg bg-[#212529] flex items-center justify-center overflow-hidden p-1">
+                                    <img id="check-upload-crop-prev-f1" alt="Preview Front 1" class="hidden max-h-full max-w-full object-contain" />
+                                    <span id="check-upload-crop-empty-f1" class="text-[11px] text-white/60">Belum dipilih</span>
+                                </div>
+                                <span id="check-upload-crop-name-f1" class="text-[11px] text-[#6C757D] truncate">front1.png</span>
+                                <input id="check-upload-crop-f1" type="file" accept="image/png,image/jpeg,image/jpg" class="hidden" />
+                            </label>
+
+                            <label class="flex flex-col gap-2 rounded-xl border border-[#6C757D]/25 bg-[#F8F9FA] p-3 cursor-pointer hover:border-[#0284C7] transition">
+                                <div class="flex items-center justify-between">
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0284C7] text-white">FRONT · 2</span>
+                                    <span class="text-[11px] font-semibold text-[#0284C7]">Pilih File</span>
+                                </div>
+                                <div class="h-28 rounded-lg bg-[#212529] flex items-center justify-center overflow-hidden p-1">
+                                    <img id="check-upload-crop-prev-f2" alt="Preview Front 2" class="hidden max-h-full max-w-full object-contain" />
+                                    <span id="check-upload-crop-empty-f2" class="text-[11px] text-white/60">Belum dipilih</span>
+                                </div>
+                                <span id="check-upload-crop-name-f2" class="text-[11px] text-[#6C757D] truncate">front2.png</span>
+                                <input id="check-upload-crop-f2" type="file" accept="image/png,image/jpeg,image/jpg" class="hidden" />
+                            </label>
+
+                            <label class="flex flex-col gap-2 rounded-xl border border-[#6C757D]/25 bg-[#F8F9FA] p-3 cursor-pointer hover:border-[#0284C7] transition">
+                                <div class="flex items-center justify-between">
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0284C7] text-white">BACK · 1</span>
+                                    <span class="text-[11px] font-semibold text-[#0284C7]">Pilih File</span>
+                                </div>
+                                <div class="h-28 rounded-lg bg-[#212529] flex items-center justify-center overflow-hidden p-1">
+                                    <img id="check-upload-crop-prev-b1" alt="Preview Back 1" class="hidden max-h-full max-w-full object-contain" />
+                                    <span id="check-upload-crop-empty-b1" class="text-[11px] text-white/60">Belum dipilih</span>
+                                </div>
+                                <span id="check-upload-crop-name-b1" class="text-[11px] text-[#6C757D] truncate">back1.png</span>
+                                <input id="check-upload-crop-b1" type="file" accept="image/png,image/jpeg,image/jpg" class="hidden" />
+                            </label>
+
+                            <label class="flex flex-col gap-2 rounded-xl border border-[#6C757D]/25 bg-[#F8F9FA] p-3 cursor-pointer hover:border-[#0284C7] transition">
+                                <div class="flex items-center justify-between">
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0284C7] text-white">BACK · 2</span>
+                                    <span class="text-[11px] font-semibold text-[#0284C7]">Pilih File</span>
+                                </div>
+                                <div class="h-28 rounded-lg bg-[#212529] flex items-center justify-center overflow-hidden p-1">
+                                    <img id="check-upload-crop-prev-b2" alt="Preview Back 2" class="hidden max-h-full max-w-full object-contain" />
+                                    <span id="check-upload-crop-empty-b2" class="text-[11px] text-white/60">Belum dipilih</span>
+                                </div>
+                                <span id="check-upload-crop-name-b2" class="text-[11px] text-[#6C757D] truncate">back2.png</span>
+                                <input id="check-upload-crop-b2" type="file" accept="image/png,image/jpeg,image/jpg" class="hidden" />
+                            </label>
+                        </div>
+
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <span id="check-upload-crops-feedback" class="text-xs text-[#6C757D]">Pilih keempat gambar crop untuk memulai OCR.</span>
+                            <div class="flex items-center gap-2">
+                                <button id="check-upload-cancel-crops" type="button"
+                                        class="px-4 py-2 rounded-xl border border-[#6C757D]/30 text-xs font-semibold text-[#212529] hover:bg-[#F8F9FA] transition cursor-pointer">
+                                    Tutup
+                                </button>
+                                <button id="check-upload-crops-go-btn" type="button" disabled
+                                        class="px-5 py-2.5 rounded-xl bg-[#0284C7] text-white text-xs font-semibold shadow-sm hover:bg-[#0369A1] transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">
+                                    Proses OCR &amp; Review 4 Slot
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    {{-- Sub-mode A: 2 Foto Utuh (Front & Back) --}}
+                    <div id="check-upload-full-box" class="hidden space-y-4">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <label class="flex flex-col gap-2 rounded-xl border border-[#6C757D]/25 bg-[#F8F9FA] p-3 cursor-pointer hover:border-[#0284C7] transition">
+                                <div class="flex items-center justify-between">
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0284C7] text-white">SISI DEPAN (FRONT)</span>
+                                    <span class="text-[11px] font-semibold text-[#0284C7]">Pilih File</span>
+                                </div>
+                                <div class="h-36 rounded-lg bg-[#212529] flex items-center justify-center overflow-hidden p-1">
+                                    <img id="check-upload-full-prev-front" alt="Preview Full Front" class="hidden max-h-full max-w-full object-contain" />
+                                    <span id="check-upload-full-empty-front" class="text-[11px] text-white/60">Belum dipilih</span>
+                                </div>
+                                <span id="check-upload-full-name-front" class="text-[11px] text-[#6C757D] truncate">-</span>
+                                <input id="check-upload-full-front" type="file" accept="image/png,image/jpeg,image/jpg" class="hidden" />
+                            </label>
+
+                            <label class="flex flex-col gap-2 rounded-xl border border-[#6C757D]/25 bg-[#F8F9FA] p-3 cursor-pointer hover:border-[#0284C7] transition">
+                                <div class="flex items-center justify-between">
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0284C7] text-white">SISI BELAKANG (BACK)</span>
+                                    <span class="text-[11px] font-semibold text-[#0284C7]">Pilih File</span>
+                                </div>
+                                <div class="h-36 rounded-lg bg-[#212529] flex items-center justify-center overflow-hidden p-1">
+                                    <img id="check-upload-full-prev-back" alt="Preview Full Back" class="hidden max-h-full max-w-full object-contain" />
+                                    <span id="check-upload-full-empty-back" class="text-[11px] text-white/60">Belum dipilih</span>
+                                </div>
+                                <span id="check-upload-full-name-back" class="text-[11px] text-[#6C757D] truncate">-</span>
+                                <input id="check-upload-full-back" type="file" accept="image/png,image/jpeg,image/jpg" class="hidden" />
+                            </label>
+                        </div>
+
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <span id="check-upload-full-feedback" class="text-xs text-[#6C757D]">Pilih foto Front dan Back utuh untuk deteksi otomatis OpenCV.</span>
+                            <div class="flex items-center gap-2">
+                                <button id="check-upload-cancel-full" type="button"
+                                        class="px-4 py-2 rounded-xl border border-[#6C757D]/30 text-xs font-semibold text-[#212529] hover:bg-[#F8F9FA] transition cursor-pointer">
+                                    Tutup
+                                </button>
+                                <button id="check-upload-full-go-btn" type="button" disabled
+                                        class="px-5 py-2.5 rounded-xl bg-[#0284C7] text-white text-xs font-semibold shadow-sm hover:bg-[#0369A1] transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">
+                                    Masuk Review 2 Sisi (Auto-Detect)
+                                </button>
+                            </div>
+                        </div>
+                    </div>
                 </div>
 
                 <div id="check-camera-card" class="hidden mt-6">
@@ -762,7 +952,8 @@
                     <h2 class="text-lg font-bold text-[#212529]">Process Result</h2>
                     <p class="mt-1 text-sm text-[#6C757D]">Front Label 1·2 + Back Label 1·2 — hasil compare</p>
                 </div>
-                <div class="flex items-center gap-2">
+                <div class="flex items-center gap-2 flex-wrap">
+                    <span id="check-preview-manual-badge" class="hidden px-2.5 py-1 rounded-full bg-sky-50 border border-[#0284C7]/30 text-[11px] font-bold text-[#0284C7]">UJI MODEL · MANUAL REF</span>
                     <span id="check-preview-session-badge" class="hidden inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#E9ECEF] border border-[#6C757D]/20 text-xs font-semibold text-[#212529]">
                         <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
                         Session #<span id="check-preview-session-id">-</span> · <span id="check-preview-session-code">-</span>
@@ -1080,6 +1271,15 @@
                         <div id="check-sim-modal-diff-container" class="space-y-2 max-h-80 overflow-y-auto pr-1">
                             {{-- Dynamically populated --}}
                         </div>
+                    </div>
+
+                    {{-- Teks Acuan / Reference Manual untuk Perbandingan Langsung --}}
+                    <div id="check-sim-modal-ref-wrap" class="hidden pt-2 border-t border-[#6C757D]/15 space-y-1.5">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <h4 id="check-sim-modal-ref-title" class="text-xs font-semibold text-[#212529]">Teks Acuan (Reference)</h4>
+                            <span id="check-sim-modal-ref-badge" class="hidden px-2 py-0.5 rounded-full bg-sky-50 border border-[#0284C7]/30 text-[11px] font-semibold text-[#0284C7]">Reference Manual</span>
+                        </div>
+                        <pre id="check-sim-modal-ref-text" class="rounded-lg border border-[#0284C7]/25 bg-sky-50/40 px-3 py-2.5 text-xs font-mono leading-6 text-[#212529] whitespace-pre-wrap break-words max-h-44 overflow-y-auto">-</pre>
                     </div>
 
                     {{-- Koreksi Teks Hasil OCR (Khusus slot berstatus PASS — Tahap 4) --}}

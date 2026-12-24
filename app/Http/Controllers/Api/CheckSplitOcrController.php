@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\CheckOcrResult;
+use App\Models\ManualReference;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\RequestException;
@@ -37,14 +38,15 @@ class CheckSplitOcrController extends Controller
             'sheet_no'            => 'nullable|integer|min:1|max:' . \App\Models\CheckingSession::MAX_SHEETS,
             'side'                => 'required|string|in:front,back',
             'label_slot'          => 'required|integer|min:1|max:2',
-            'template_id'         => 'required|string|in:S,M,L,XL,TL,AUTO',
+            'template_id'         => 'required|string|in:S,M,L,XL,TL,AUTO,MAN',
             'template_name'       => 'required|string|max:50',
             'template_width'      => 'required|integer|min:1',
             'template_height'     => 'required|integer|min:1',
-            'filename'            => ['required', 'string', 'max:255', 'regex:/^[A-Za-z0-9\-_\.]+\.png$/i'],
+            'filename'            => ['required', 'string', 'max:255', 'regex:/^[A-Za-z0-9\-_\.]+\.(png|jpe?g)$/i'],
             'resolution_w'        => 'required|integer|min:1',
             'resolution_h'        => 'required|integer|min:1',
             'filesize'            => 'required|integer|min:1',
+            'manual_reference_id' => 'nullable|integer|exists:manual_references,id',
         ]);
 
         $side = $validated['side'];
@@ -99,7 +101,12 @@ class CheckSplitOcrController extends Controller
                 ['name' => 'label_slot', 'contents' => (string) $globalSlot],
             ];
             try {
-                $unionHints = \App\Services\ActiveReferenceService::resolveUnionScriptHints((int) $request->user()->id);
+                $unionHints = null;
+                if (!empty($validated['manual_reference_id'])) {
+                    $unionHints = $this->resolveManualScriptHints((int) $validated['manual_reference_id']);
+                } else {
+                    $unionHints = \App\Services\ActiveReferenceService::resolveUnionScriptHints((int) $request->user()->id);
+                }
                 if (!empty($unionHints)) {
                     $multipart[] = ['name' => 'script_hints', 'contents' => $unionHints];
                 }
@@ -157,6 +164,9 @@ class CheckSplitOcrController extends Controller
             }
 
             // Simpan korelasi (upsert — retake sisi/lembar ini menimpa baris yang sama).
+            $manualRefId = !empty($validated['manual_reference_id'])
+                ? (int) $validated['manual_reference_id']
+                : null;
             $row = CheckOcrResult::updateOrCreate(
                 [
                     'user_id'            => $request->user()->id,
@@ -166,6 +176,8 @@ class CheckSplitOcrController extends Controller
                     'label_slot'         => $slot,
                 ],
                 [
+                    'manual_reference_id' => $manualRefId,
+                    'is_manual_test'      => $manualRefId !== null,
                     'client_filename' => $validated['filename'],
                     'saved_filename'  => $body['filename'] ?? null,
                     'request_id'      => $body['request_id'] ?? null,
@@ -433,5 +445,39 @@ class CheckSplitOcrController extends Controller
             'ocr_confidence'          => $row->ocr_confidence !== null ? (float) $row->ocr_confidence : null,
             'processed_at'            => $row->processed_at ? $row->processed_at->toIso8601String() : null,
         ];
+    }
+
+    private function resolveManualScriptHints(int $manualRefId): ?string
+    {
+        $manualRef = ManualReference::with('sheets')->find($manualRefId);
+        if (!$manualRef || $manualRef->sheets->isEmpty()) {
+            return null;
+        }
+
+        $scripts = ['latin' => true];
+        $allTexts = [];
+        foreach ($manualRef->sheets as $sheet) {
+            foreach (['front1_text', 'front2_text', 'back1_text', 'back2_text'] as $col) {
+                $txt = trim((string) ($sheet->{$col} ?? ''));
+                if ($txt !== '' && strtolower($txt) !== 'none') {
+                    $allTexts[] = $txt;
+                }
+            }
+        }
+
+        $combined = implode("\n", $allTexts);
+        if ($combined !== '') {
+            if (@preg_match('/\p{Cyrillic}/u', $combined)) {
+                $scripts['cyrillic'] = true;
+            }
+            if (@preg_match('/\p{Greek}/u', $combined)) {
+                $scripts['el'] = true;
+            }
+            if (@preg_match('/\p{Arabic}/u', $combined)) {
+                $scripts['arabic'] = true;
+            }
+        }
+
+        return implode(',', array_keys($scripts));
     }
 }

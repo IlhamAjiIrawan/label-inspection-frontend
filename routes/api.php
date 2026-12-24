@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\CheckImageCleanupController;
 use App\Http\Controllers\Api\CheckOcrCallbackController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\LabelCaptureController;
+use App\Http\Controllers\Api\ManualReferenceController;
 use App\Http\Controllers\Api\OcrCallbackController;
 use App\Http\Controllers\Api\OcrTextEditController;
 use App\Http\Controllers\Api\ReferenceController;
@@ -75,6 +76,13 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::patch('/references/{reference}', [ReferenceController::class, 'update'])->middleware('throttle:references-write');
     Route::delete('/references/{reference}', [ReferenceController::class, 'destroy'])->middleware('throttle:references-write');
     Route::post('/references', [ReferenceController::class, 'store'])->middleware('throttle:references-write');
+
+    // Reference Manual (Ground Truth Uji Model — terbuka untuk Admin & Operator)
+    Route::get('/manual-references', [ManualReferenceController::class, 'index'])->middleware('throttle:references-read');
+    Route::get('/manual-references/{manualReference}', [ManualReferenceController::class, 'show'])->middleware('throttle:references-read');
+    Route::post('/manual-references', [ManualReferenceController::class, 'store'])->middleware('throttle:references-write');
+    Route::match(['put', 'patch'], '/manual-references/{manualReference}', [ManualReferenceController::class, 'update'])->middleware('throttle:references-write');
+    Route::delete('/manual-references/{manualReference}', [ManualReferenceController::class, 'destroy'])->middleware('throttle:references-write');
 
     // Auto OCR preview — dipanggil otomatis setelah Capture (tanpa simpan DB)
     Route::post('/ocr/preview', [TestSignalController::class, 'preview'])

@@ -258,6 +258,24 @@ class CheckOcrSyncService
         $failCount = (int) ($sumCompare['combined_fail_count'] ?? 0);
         $skipCount = (int) ($sumCompare['combined_skip_count'] ?? 0);
         $totalCount = $passCount + $failCount + $skipCount;
+
+        // Fallback: jika backend belum menghitung summary compare (mis. saat hanya ref_map dikirim),
+        // hitung langsung dari hasil compare_verdict per-capture pada session ini.
+        if ($totalCount === 0) {
+            $captures = $session->captures()->get(['compare_verdict']);
+            foreach ($captures as $cap) {
+                $verdict = strtoupper((string) ($cap->compare_verdict ?? ''));
+                if ($verdict === 'PASS') {
+                    $passCount++;
+                } elseif ($verdict === 'FAIL') {
+                    $failCount++;
+                } elseif ($verdict === 'SKIP') {
+                    $skipCount++;
+                }
+            }
+            $totalCount = $passCount + $failCount + $skipCount;
+        }
+
         $allPass = ($failCount === 0 && $passCount > 0)
             || strtoupper((string) $combined) === 'PASS_ALL'
             || strtoupper((string) $combined) === 'PASS';

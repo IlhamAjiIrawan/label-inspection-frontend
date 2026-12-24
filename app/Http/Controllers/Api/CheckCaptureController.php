@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\CheckCapture;
 use App\Models\CheckingSession;
+use App\Models\ManualReference;
 use App\Models\Reference;
 use App\Services\ActiveReferenceService;
 use App\Services\CheckOcrSyncService;
@@ -34,7 +35,9 @@ class CheckCaptureController extends Controller
         $validated = $request->validate([
             'images'            => 'required|array|between:1,5',
             'images.*'          => 'required|image|mimes:png,jpg,jpeg|max:5120',
-            'reference_id'      => 'required|integer|exists:references,id',
+            'reference_id'      => 'nullable|integer|exists:references,id|required_without:manual_reference_id',
+            'manual_reference_id' => 'nullable|integer|exists:manual_references,id|required_without:reference_id',
+            'input_source'      => 'nullable|string|in:camera,upload',
             'batch_code'        => 'nullable|string|max:40|regex:/^[A-Za-z0-9\-_]+$/',
             'set_code'          => 'nullable|string|max:64|regex:/^[A-Za-z0-9\-_]+$/',
             'sheet_no'          => 'nullable|integer|min:1|max:' . CheckingSession::MAX_SHEETS,
@@ -43,32 +46,67 @@ class CheckCaptureController extends Controller
             'filenames.*'       => 'nullable|string|max:255',
             'slot_numbers'      => 'nullable|array|between:1,5',
             'slot_numbers.*'    => 'nullable|integer|min:1|max:5',
-            'match_mode'                 => 'nullable|string|in:single,auto_confident,auto_override,ambiguous_picked,manual_pool',
+            'match_mode'                 => 'nullable|string|in:single,auto_confident,auto_override,ambiguous_picked,manual_pool,manual_reference',
             'auto_match_score'           => 'nullable|numeric|min:0|max:1',
             'split_preview_time_seconds' => 'nullable|numeric|min:0|max:3600',
             'client_elapsed_seconds'     => 'nullable|numeric|min:0|max:3600',
         ]);
 
-        // Guard acuan aktif per-user: checking wajib punya acuan aktif (auto-default ke katalog global bila baru login)
-        if (!ActiveReferenceService::hasActiveReference((int) $request->user()->id)) {
+        if (!empty($validated['reference_id']) && !empty($validated['manual_reference_id'])) {
             return response()->json([
                 'success' => false,
-                'message' => 'Belum ada Reference acuan aktif. Buat atau aktifkan dulu lewat menu Reference → Choose Label Reference → Gunakan.',
+                'message' => 'Pilih salah satu acuan: reference_id atau manual_reference_id.',
+                'errors'  => ['manual_reference_id' => ['Tidak boleh mengirim reference_id dan manual_reference_id bersamaan.']],
             ], 422);
         }
 
-        // Katalog Master Reference bersifat global lintas user; CheckingSession tetap terisolasi per user_id
-        $reference = Reference::find($validated['reference_id']);
+        $isManualTest = !empty($validated['manual_reference_id']);
+        $inputSource = $validated['input_source'] ?? 'camera';
+        $reference = null;
+        $manualReference = null;
 
-        if (!$reference) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Reference tidak ditemukan',
-            ], 404);
+        if ($isManualTest) {
+            $manualReference = ManualReference::with('sheets')->find($validated['manual_reference_id']);
+            if (!$manualReference) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Reference Manual tidak ditemukan',
+                ], 404);
+            }
+            $sheetNo = (int) ($validated['sheet_no'] ?? 1);
+            $sheetCount = (int) ($validated['sheet_count'] ?? ($manualReference->sheet_count ?? 1));
+            $templateId = 'MAN';
+            $templateName = mb_substr((string) $manualReference->name, 0, 50);
+            $templateWidth = 160;
+            $templateHeight = 35;
+            $refIdForPath = (int) $manualReference->id;
+        } else {
+            // Guard acuan aktif per-user: checking wajib punya acuan aktif (auto-default ke katalog global bila baru login)
+            if (!ActiveReferenceService::hasActiveReference((int) $request->user()->id)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Belum ada Reference acuan aktif. Buat atau aktifkan dulu lewat menu Reference → Choose Label Reference → Gunakan.',
+                ], 422);
+            }
+
+            // Katalog Master Reference bersifat global lintas user; CheckingSession tetap terisolasi per user_id
+            $reference = Reference::find($validated['reference_id']);
+
+            if (!$reference) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Reference tidak ditemukan',
+                ], 404);
+            }
+
+            $sheetNo = (int) ($validated['sheet_no'] ?? ($reference->sheet_no ?? 1));
+            $sheetCount = (int) ($validated['sheet_count'] ?? ($reference->sheet_count ?? 1));
+            $templateId = (string) $reference->template_id;
+            $templateName = (string) $reference->template_name;
+            $templateWidth = (int) $reference->template_width;
+            $templateHeight = (int) $reference->template_height;
+            $refIdForPath = (int) $reference->id;
         }
-
-        $sheetNo = (int) ($validated['sheet_no'] ?? ($reference->sheet_no ?? 1));
-        $sheetCount = (int) ($validated['sheet_count'] ?? ($reference->sheet_count ?? 1));
         if ($sheetNo > $sheetCount) {
             return response()->json([
                 'success' => false,
@@ -154,7 +192,7 @@ class CheckCaptureController extends Controller
         $captures = [];
         $writtenPaths = [];
 
-        $matchMode = $validated['match_mode'] ?? null;
+        $matchMode = $validated['match_mode'] ?? ($isManualTest ? 'manual_reference' : null);
         $autoMatchScore = array_key_exists('auto_match_score', $validated) && $validated['auto_match_score'] !== null
             ? round((float) $validated['auto_match_score'], 4)
             : null;
@@ -166,18 +204,21 @@ class CheckCaptureController extends Controller
             : null;
 
         try {
-            DB::transaction(function () use ($request, $reference, $batchCode, $setCode, $sheetNo, $sheetCount, $matchMode, $autoMatchScore, $splitPreviewTime, $clientElapsed, $images, $filenames, $slots, $indices, &$session, &$captures, &$writtenPaths, $imageCount) {
+            DB::transaction(function () use ($request, $reference, $manualReference, $isManualTest, $inputSource, $templateId, $templateName, $templateWidth, $templateHeight, $refIdForPath, $batchCode, $setCode, $sheetNo, $sheetCount, $matchMode, $autoMatchScore, $splitPreviewTime, $clientElapsed, $images, $filenames, $slots, $indices, &$session, &$captures, &$writtenPaths, $imageCount) {
                 $session = CheckingSession::create([
                     'user_id'                    => $request->user()->id,
-                    'reference_id'               => $reference->id,
+                    'reference_id'               => $reference ? $reference->id : null,
+                    'manual_reference_id'        => $manualReference ? $manualReference->id : null,
+                    'is_manual_test'             => $isManualTest,
+                    'input_source'               => $inputSource,
                     'batch_code'                 => $batchCode,
                     'set_code'                   => $setCode,
                     'sheet_no'                   => $sheetNo,
                     'sheet_count'                => $sheetCount,
-                    'template_id'                => $reference->template_id,
-                    'template_name'              => $reference->template_name,
-                    'template_width'             => $reference->template_width,
-                    'template_height'            => $reference->template_height,
+                    'template_id'                => $templateId,
+                    'template_name'              => $templateName,
+                    'template_width'             => $templateWidth,
+                    'template_height'            => $templateHeight,
                     'total_slots'                => $imageCount, // 1 new, compat sampai 5 old
                     'status'                     => 'pending',
                     'match_mode'                 => $matchMode,
@@ -198,14 +239,14 @@ class CheckCaptureController extends Controller
                     } else {
                         // Fallback server name
                         $ext = $file->getClientOriginalExtension() ?: 'png';
-                        $filenameOriginal = 'check-' . strtolower($reference->template_id) . '-' . now()->format('Ymd-His') . '-slot' . $slotNumber . '.' . $ext;
+                        $filenameOriginal = 'check-' . strtolower($templateId) . '-' . now()->format('Ymd-His') . '-slot' . $slotNumber . '.' . $ext;
                     }
                     // Sanitize extension & ensure safe
                     $ext = CheckStoragePath::sanitizeExtension($file->getClientOriginalExtension());
 
                     // Server stored path & name: check-captures/check-pending/{YYYYMMDD}/{user-id}/{filename}
                     $date = now()->format('Ymd');
-                    $path = CheckStoragePath::checkPendingRelativePath($request->user()->id, $reference->id, $session->id, $slotNumber, $ext, $date);
+                    $path = CheckStoragePath::checkPendingRelativePath($request->user()->id, $refIdForPath, $session->id, $slotNumber, $ext, $date);
                     $storedName = basename($path);
 
                     // Read file contents safely
@@ -260,7 +301,10 @@ class CheckCaptureController extends Controller
                     $capture = CheckCapture::create([
                         'checking_session_id' => $session->id,
                         'user_id'             => $request->user()->id,
-                        'reference_id'        => $reference->id,
+                        'reference_id'        => $reference ? $reference->id : null,
+                        'manual_reference_id' => $manualReference ? $manualReference->id : null,
+                        'is_manual_test'      => $isManualTest,
+                        'input_source'        => $inputSource,
                         'slot_number'         => $slotNumber,
                         'image_path'          => $path,
                         'filename_original'   => $filenameOriginal,
@@ -279,10 +323,11 @@ class CheckCaptureController extends Controller
             throw $e;
         } catch (\Exception $e) {
             Log::error('[CHECK] batch store failed', [
-                'user_id'    => $request->user()->id,
-                'reference_id' => $validated['reference_id'],
-                'batch_code' => $batchCode,
-                'error'      => $e->getMessage(),
+                'user_id'             => $request->user()->id,
+                'reference_id'        => $validated['reference_id'] ?? null,
+                'manual_reference_id' => $validated['manual_reference_id'] ?? null,
+                'batch_code'          => $batchCode,
+                'error'               => $e->getMessage(),
             ]);
 
             // Cleanup any stored files if transaction partially wrote before exception
@@ -307,11 +352,14 @@ class CheckCaptureController extends Controller
         });
 
         Log::info('[CHECK] batch stored', [
-            'session_id'   => $session->id,
-            'batch_code'   => $batchCode,
-            'user_id'      => $request->user()->id,
-            'reference_id' => $reference->id,
-            'total'        => count($captures),
+            'session_id'          => $session->id,
+            'batch_code'          => $batchCode,
+            'user_id'             => $request->user()->id,
+            'reference_id'        => $reference ? $reference->id : null,
+            'manual_reference_id' => $manualReference ? $manualReference->id : null,
+            'is_manual_test'      => $isManualTest,
+            'input_source'        => $inputSource,
+            'total'               => count($captures),
         ]);
 
         // --- Forward ke FastAPI external (async Job) — CP-030 ---
@@ -390,6 +438,7 @@ class CheckCaptureController extends Controller
         $query = CheckingSession::withCount('captures')
             ->with([
                 'reference:id,name,template_name,template_id',
+                'manualReference:id,name,sheet_count,is_preset',
                 'user:id,name,nik',
                 'captures:id,checking_session_id,slot_number,status,compare_verdict,compare_match,compare_score,compare_confidence,processing_time_seconds,ocr_confidence,manual_corrected,text_edited_by_name,image_purged_at',
             ]);
@@ -398,8 +447,18 @@ class CheckCaptureController extends Controller
             $query->where('user_id', $user->id);
         }
 
+        $testMode = strtolower(trim((string) $request->query('test_mode', 'production')));
+        if ($testMode === 'manual') {
+            $query->where('is_manual_test', true);
+        } elseif ($testMode !== 'all') {
+            $query->where('is_manual_test', false);
+        }
+
         if ($request->filled('reference_id')) {
             $query->where('reference_id', (int) $request->query('reference_id'));
+        }
+        if ($request->filled('manual_reference_id')) {
+            $query->where('manual_reference_id', (int) $request->query('manual_reference_id'));
         }
 
         $verdictFilter = strtoupper(trim((string) $request->query('verdict', '')));
@@ -437,6 +496,9 @@ class CheckCaptureController extends Controller
                   ->orWhereHas('reference', function ($rq) use ($like) {
                       $rq->where('name', 'like', $like)
                          ->orWhere('template_name', 'like', $like);
+                  })
+                  ->orWhereHas('manualReference', function ($mq) use ($like) {
+                      $mq->where('name', 'like', $like);
                   });
                 if ($user->role === 'admin') {
                     $w->orWhereHas('user', function ($uq) use ($like) {
@@ -499,12 +561,22 @@ class CheckCaptureController extends Controller
             }
 
             $arr['verdict'] = $verdict;
+            $arr['is_manual_test'] = (bool) $s->is_manual_test;
+            $arr['input_source'] = $s->input_source ?: 'camera';
+            $arr['manual_reference_id'] = $s->manual_reference_id;
+            $arr['manual_reference_name'] = $s->manualReference ? $s->manualReference->name : null;
             $arr['created_at_date'] = $local ? $local->format('d M Y') : '-';
             $arr['created_at_time'] = $local ? $local->format('H:i') : '-';
             $arr['created_at_human'] = $local ? $local->locale('id')->diffForHumans() : '-';
-            $arr['reference_name'] = $s->reference
-                ? ($s->reference->name ?: ($s->reference->template_name ?: 'Acuan #' . $s->reference->id))
-                : 'Acuan sudah dihapus';
+            if ($s->is_manual_test) {
+                $arr['reference_name'] = $s->manualReference
+                    ? $s->manualReference->name
+                    : ($s->template_name ?: 'Reference Manual dihapus');
+            } else {
+                $arr['reference_name'] = $s->reference
+                    ? ($s->reference->name ?: ($s->reference->template_name ?: 'Acuan #' . $s->reference->id))
+                    : 'Acuan sudah dihapus';
+            }
             $arr['operator_name'] = $s->user ? $s->user->name : null;
             $arr['operator_nik'] = $s->user ? $s->user->nik : null;
             $arr['slot_summary'] = [
@@ -599,7 +671,7 @@ class CheckCaptureController extends Controller
         $user = $request->user();
         $sessionQuery = CheckingSession::with(['captures' => function ($q) {
             $q->orderBy('slot_number');
-        }, 'reference', 'reference.ocrResult', 'user:id,name,nik']);
+        }, 'reference', 'reference.ocrResult', 'manualReference', 'manualReference.sheets', 'user:id,name,nik']);
 
         if ($user->role !== 'admin') {
             $sessionQuery->where('user_id', $user->id);
@@ -741,10 +813,11 @@ class CheckCaptureController extends Controller
             return response()->json([
                 'success' => true,
                 'data'    => [
-                    'session'   => $sessionArray,
-                    'captures'  => $capsArray,
-                    'reference' => $session->reference ? array_merge($session->reference->toArray(), ['ocr_result' => $session->reference->ocrResult ? $session->reference->ocrResult->toArray() : null]) : null,
-                    'compare_batch' => $compareBatch,
+                    'session'          => $sessionArray,
+                    'captures'         => $capsArray,
+                    'reference'        => $session->reference ? array_merge($session->reference->toArray(), ['ocr_result' => $session->reference->ocrResult ? $session->reference->ocrResult->toArray() : null]) : null,
+                    'manual_reference' => $session->manualReference ? array_merge($session->manualReference->toArray(), ['sheets' => $session->manualReference->sheets->toArray()]) : null,
+                    'compare_batch'    => $compareBatch,
                     'ocr_batch_summary' => $ocrBatchSummary,
                 ],
             ], 200);
@@ -821,9 +894,10 @@ class CheckCaptureController extends Controller
         return response()->json([
             'success' => true,
             'data'    => [
-                'session'   => $sessionArray,
-                'captures'  => $capsArray,
-                'reference' => $session->reference ? array_merge($session->reference->toArray(), ['ocr_result' => $session->reference->ocrResult ? $session->reference->ocrResult->toArray() : null]) : null,
+                'session'           => $sessionArray,
+                'captures'          => $capsArray,
+                'reference'         => $session->reference ? array_merge($session->reference->toArray(), ['ocr_result' => $session->reference->ocrResult ? $session->reference->ocrResult->toArray() : null]) : null,
+                'manual_reference'  => $session->manualReference ? array_merge($session->manualReference->toArray(), ['sheets' => $session->manualReference->sheets->toArray()]) : null,
                 'ocr_batch_summary' => $ocrBatchSummary,
             ],
         ], 200);
@@ -859,8 +933,8 @@ class CheckCaptureController extends Controller
             }, 'reference', 'reference.ocrResult', 'user:id,name,nik']);
         }
 
-        // Guard acuan aktif per-user: proses hanya jalan bila acuan aktif tersedia
-        if (!ActiveReferenceService::hasActiveReference((int) $request->user()->id)) {
+        // Guard acuan aktif per-user: hanya wajib untuk sesi produksi (sesi uji Reference Manual tidak butuh acuan aktif produksi)
+        if (!$session->is_manual_test && !ActiveReferenceService::hasActiveReference((int) $request->user()->id)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Belum ada Reference acuan aktif. Buat atau aktifkan dulu lewat menu Reference → Choose Label Reference → Gunakan.',
@@ -1229,11 +1303,15 @@ class CheckCaptureController extends Controller
             $setVerdict = ($failedSheets > 0) ? 'FAIL' : 'PASS';
         }
 
+        $firstSession = $sessions->first();
         return response()->json([
             'success' => true,
             'data'    => [
-                'set_code'         => $code,
-                'sheet_count'      => $declaredSheetCount,
+                'set_code'            => $code,
+                'is_manual_test'      => (bool) ($firstSession ? $firstSession->is_manual_test : false),
+                'manual_reference_id' => $firstSession ? $firstSession->manual_reference_id : null,
+                'input_source'        => $firstSession ? ($firstSession->input_source ?: 'camera') : 'camera',
+                'sheet_count'         => $declaredSheetCount,
                 'captured_sheets'  => count($sheets),
                 'completed_sheets' => $completedSheets,
                 'passed_sheets'    => $passedSheets,

@@ -74,11 +74,23 @@
         resolvedForSignature: null,
         inFlightPromise: null
     };
-    var checkMatchMode = 'single'; // single | auto_confident | auto_override | ambiguous_picked | manual_pool
+    var checkMatchMode = 'single'; // single | auto_confident | auto_override | ambiguous_picked | manual_pool | manual_reference
     var checkAutoMatchScore = null;
     var checkFlowStartMs = null;
     var checkSplitDoneMs = null;
     var checkSplitTimings = { front: { 1: null, 2: null }, back: { 1: null, 2: null } };
+
+    // ===== Mode Uji Reference Manual & Upload Foto Manual (Tahap 4) =====
+    var checkTestMode = 'production'; // 'production' | 'manual'
+    var checkManualRefList = [];
+    var checkManualRef = null;
+    var checkProdRefCache = null;     // { front, back } snapshot acuan produksi saat beralih ke mode manual
+    var checkInputSource = 'camera';  // 'camera' | 'upload'
+    var checkUploadCropDirectMode = false;
+    var checkUploadCropsFiles = { f1: null, f2: null, b1: null, b2: null };
+    var checkUploadFullFiles = { front: null, back: null };
+    var checkUploadPreviewUrls = [];
+    var checkManualControlsWired = false;
 
     function getRefIdFromUrl() {
         try {
@@ -131,6 +143,15 @@
             var u = new URL(window.location.href);
             var v = u.searchParams.get('set_code');
             if (v && /^[A-Za-z0-9\-_]{1,64}$/.test(v)) return v;
+            return null;
+        } catch (e) { return null; }
+    }
+
+    function getManualRefIdFromUrl() {
+        try {
+            var u = new URL(window.location.href);
+            var v = u.searchParams.get('manual_ref');
+            if (v && /^\d+$/.test(v)) return parseInt(v, 10);
             return null;
         } catch (e) { return null; }
     }
@@ -723,6 +744,12 @@
         var entry = checkRefSet[sNo] || checkRefSet[1];
         if (!entry || !entry.front) return;
         checkPreviewRefSheet = sNo;
+        if (checkTestMode === 'manual') {
+            checkRenderManualNotifSheet(sNo);
+            if (entry.primaryFront) currentRef = entry.primaryFront;
+            checkRenderRefSheetTabs();
+            return;
+        }
         renderRefDual(entry.front, entry.back);
         if (entry.primaryFront) currentRef = entry.primaryFront;
         try {
@@ -757,7 +784,11 @@
                     if (!entry || !entry.front) return;
                     var prevCurrent = currentRef;
                     checkPreviewRefSheet = sheetNo;
-                    renderRefDual(entry.front, entry.back);
+                    if (checkTestMode === 'manual') {
+                        checkRenderManualNotifSheet(sheetNo);
+                    } else {
+                        renderRefDual(entry.front, entry.back);
+                    }
                     // Jangan ganti currentRef pemeriksaan aktif saat sekadar melihat preview acuan di dropdown.
                     if (sheetNo !== checkCurrentSheet && prevCurrent) currentRef = prevCurrent;
                     checkRenderRefSheetTabs();
@@ -1884,8 +1915,10 @@
         checkResetSlotStatus();
         var batchCode = session && session.batch_code || '';
         var pBadge = document.getElementById('check-preview-session-badge');
+        var pManBadge = document.getElementById('check-preview-manual-badge');
         var pSid = document.getElementById('check-preview-session-id');
         var pCode = document.getElementById('check-preview-session-code');
+        if (pManBadge) pManBadge.classList.toggle('hidden', checkTestMode !== 'manual');
         if (pBadge) pBadge.classList.remove('hidden');
         if (pSid) pSid.textContent = sessId;
         if (pCode) pCode.textContent = batchCode + (checkSheetCount > 1 ? (' · Lembar ' + checkCurrentSheet + '/' + checkSheetCount) : '');
@@ -1943,6 +1976,8 @@
         var prevExt = document.getElementById('check-preview-external-status');
         if (prevExt) prevExt.classList.add('hidden');
         if (checkEl.ocrStatus) checkEl.ocrStatus.classList.add('hidden');
+        checkUploadCropDirectMode = false;
+        checkSetUploadCropDirectUi(false);
         // Show Live Scan slots
         var slots = document.getElementById('check-slots');
         if (slots) slots.classList.remove('hidden');
@@ -2642,10 +2677,104 @@
             }
         }
 
+        // Teks Acuan (Reference Manual / Reference Produksi) agar selalu terlihat di pop-up rincian
+        checkRenderSimModalReferenceText(slot, cap);
+
         // Tahap 4: Panel Koreksi Teks Check (KHUSUS slot berstatus PASS)
         checkRenderSimModalTextEditor(slot, cap, verdict, sim);
 
         modal.classList.remove('hidden');
+    }
+
+    function checkResolveModalReferenceText(slot, cap) {
+        var isManual = (checkTestMode === 'manual') || !!(checkLastSessionData && checkLastSessionData.is_manual_test);
+        if (isManual) {
+            var mRef = checkManualRef || (checkLastSessionData && checkLastSessionData.manual_reference) || null;
+            var sheets = (mRef && Array.isArray(mRef.sheets)) ? mRef.sheets : [];
+            var activeSheetNo = (checkLastSessionData && checkLastSessionData.sheet_no) ? Number(checkLastSessionData.sheet_no) : Number(checkCurrentSheet || 1);
+            var sh = null;
+            for (var i = 0; i < sheets.length; i++) {
+                if (Number(sheets[i].sheet_no) === activeSheetNo) { sh = sheets[i]; break; }
+            }
+            if (!sh && currentRef && currentRef.manual_sheet) sh = currentRef.manual_sheet;
+            if (!sh) sh = sheets[0] || null;
+
+            var slotFieldMap = { 1: 'front1_text', 2: 'front2_text', 3: 'back1_text', 4: 'back2_text' };
+            var field = slotFieldMap[Number(slot)] || 'front1_text';
+            var txt = sh && sh[field] !== undefined && sh[field] !== null ? String(sh[field]).trim() : '';
+            return {
+                isManual: true,
+                refName: (mRef && mRef.name) ? mRef.name : ((currentRef && currentRef.name) || 'Reference Manual'),
+                sheetNo: activeSheetNo,
+                text: txt
+            };
+        }
+
+        // Mode Produksi: coba ambil dari checkRefSet atau reference_excerpt
+        var prodTxt = '';
+        try {
+            var entry = checkRefSet[checkCurrentSheet] || checkRefSet[1] || null;
+            if (entry && entry.front) {
+                var allItems = [entry.front].concat(Array.isArray(entry.front.pair) ? entry.front.pair : []);
+                if (entry.back) allItems.push(entry.back);
+                var wantSide = (Number(slot) <= 2) ? 'front' : 'back';
+                var wantIdx = (Number(slot) === 1 || Number(slot) === 3) ? 1 : 2;
+                for (var k = 0; k < allItems.length; k++) {
+                    var it = allItems[k];
+                    if (!it) continue;
+                    var fn = String(it.filename || '').toLowerCase();
+                    var m = fn.match(/-(front|back)(?:-(\d+))?(?:\.[a-z0-9]+)?$/i);
+                    var itSide = m ? m[1].toLowerCase() : String(it.side || '').toLowerCase();
+                    var itIdx = (m && m[2]) ? parseInt(m[2], 10) : 1;
+                    if (itSide === wantSide && itIdx === wantIdx) {
+                        var ocrObj = it.ocr_result || it.ocrResult || null;
+                        if (ocrObj && ocrObj.cleaned_text) {
+                            prodTxt = String(ocrObj.cleaned_text).trim();
+                            break;
+                        }
+                    }
+                }
+            }
+        } catch (e) {}
+        if (!prodTxt && cap && cap.reference_excerpt) {
+            prodTxt = String(cap.reference_excerpt).trim();
+        }
+        return {
+            isManual: false,
+            refName: (currentRef && (currentRef.name || currentRef.template_name)) || 'Reference Acuan',
+            sheetNo: Number(checkCurrentSheet || 1),
+            text: prodTxt
+        };
+    }
+
+    function checkRenderSimModalReferenceText(slot, cap) {
+        var wrap = document.getElementById('check-sim-modal-ref-wrap');
+        var titleEl = document.getElementById('check-sim-modal-ref-title');
+        var badgeEl = document.getElementById('check-sim-modal-ref-badge');
+        var preEl = document.getElementById('check-sim-modal-ref-text');
+        if (!wrap || !preEl) return;
+
+        var info = checkResolveModalReferenceText(slot, cap);
+        if (!info.isManual && !info.text) {
+            wrap.classList.add('hidden');
+            return;
+        }
+
+        wrap.classList.remove('hidden');
+        if (titleEl) {
+            titleEl.textContent = info.isManual
+                ? ('Teks Acuan (Reference Manual): ' + info.refName)
+                : ('Teks Acuan (Reference): ' + info.refName);
+        }
+        if (badgeEl) {
+            if (info.isManual) {
+                badgeEl.textContent = 'Reference Manual' + (checkSheetCount > 1 ? (' · Lembar ' + info.sheetNo) : '');
+                badgeEl.classList.remove('hidden');
+            } else {
+                badgeEl.classList.add('hidden');
+            }
+        }
+        preEl.textContent = info.text !== '' ? info.text : '(kosong / SKIP — tidak ada teks acuan pada slot ini)';
     }
 
     function checkFetchTypoSuggestions(text) {
@@ -4985,7 +5114,7 @@
         fd.append('sheet_no', String(checkCurrentSheet || 1));
         fd.append('side', side);
         fd.append('label_slot', String(idx));
-        fd.append('template_id', currentRef.template_id || 'M');
+        fd.append('template_id', (checkTestMode === 'manual') ? 'MAN' : (currentRef.template_id || 'M'));
         fd.append('template_name', currentRef.template_name || currentRef.template_id || 'M');
         fd.append('template_width', String(currentRef.template_width || 160));
         fd.append('template_height', String(currentRef.template_height || 35));
@@ -4993,6 +5122,9 @@
         fd.append('resolution_w', String(cap.w || 0));
         fd.append('resolution_h', String(cap.h || 0));
         fd.append('filesize', String(cap.size || cap.blob.size || 0));
+        if (checkTestMode === 'manual' && checkManualRef && checkManualRef.id) {
+            fd.append('manual_reference_id', String(checkManualRef.id));
+        }
         fetch('/api/check/split-preview', {
             method: 'POST',
             headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' },
@@ -5151,7 +5283,7 @@
                         if (checkFlowStartMs && !checkSplitDoneMs) {
                             checkSplitDoneMs = Date.now();
                         }
-                        if (checkActivePool.count > 1) {
+                        if (checkTestMode !== 'manual' && checkActivePool.count > 1) {
                             checkRunAutoDetectReference();
                         }
                     }
@@ -5302,12 +5434,14 @@
                 max_pool: Number(json.data.max_pool || 10),
                 items: Array.isArray(json.data.items) ? json.data.items : []
             };
-            if (checkActivePool.count <= 1) {
-                checkMatchMode = 'single';
-            } else if (checkMatchMode === 'single') {
-                checkMatchMode = 'manual_pool';
+            if (checkTestMode !== 'manual') {
+                if (checkActivePool.count <= 1) {
+                    checkMatchMode = 'single';
+                } else if (checkMatchMode === 'single') {
+                    checkMatchMode = 'manual_pool';
+                }
+                checkRenderPoolHeaderControls();
             }
-            checkRenderPoolHeaderControls();
         }).catch(function () {});
     }
 
@@ -5521,7 +5655,7 @@
     }
 
     function checkRunAutoDetectReference() {
-        if (checkActivePool.count <= 1 || checkCurrentSheet > 1 || checkSetCode) {
+        if (checkTestMode === 'manual' || checkActivePool.count <= 1 || checkCurrentSheet > 1 || checkSetCode) {
             return Promise.resolve({ status: 'single_active' });
         }
         if (!checkAllFourSplitsDone()) {
@@ -5611,6 +5745,8 @@
         try { checkAutoClearAll(); } catch (e) {}
         try { checkAutoFired.toSession2 = false; checkAutoFired.toResult = false; checkAutoFired.toProcess = false; } catch (e) {}
         checkScanStage = 1;
+        checkUploadCropDirectMode = false;
+        try { checkSetUploadCropDirectUi(false); } catch (e) {}
         // D2: kembali ke mode single (reset ekspektasi slot dual).
         checkExpectedSlots = null;
         checkDualAutoProcess = false;
@@ -6679,14 +6815,21 @@
         checkBatchAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
 
         var fd = new FormData();
-        fd.append('reference_id', String(currentRef.id));
+        if (checkTestMode === 'manual' && checkManualRef && checkManualRef.id) {
+            fd.append('manual_reference_id', String(checkManualRef.id));
+            fd.append('input_source', String(checkInputSource || 'camera'));
+            fd.append('match_mode', 'manual_reference');
+        } else {
+            fd.append('reference_id', String(currentRef.id));
+            fd.append('input_source', String(checkInputSource || 'camera'));
+            if (checkMatchMode) {
+                fd.append('match_mode', String(checkMatchMode));
+            }
+        }
         fd.append('batch_code', batchCode);
         fd.append('sheet_no', String(checkCurrentSheet || 1));
         fd.append('sheet_count', String(checkSheetCount || 1));
-        if (checkMatchMode) {
-            fd.append('match_mode', String(checkMatchMode));
-        }
-        if (checkAutoMatchScore !== null && !isNaN(Number(checkAutoMatchScore))) {
+        if (checkTestMode !== 'manual' && checkAutoMatchScore !== null && !isNaN(Number(checkAutoMatchScore))) {
             fd.append('auto_match_score', String(checkAutoMatchScore));
         }
         var splitPreviewSec = null;
@@ -6918,6 +7061,11 @@
         if (checkEl.guideValue) checkEl.guideValue.textContent = checkGuideSize + '%';
 
         if (checkEl.startBtn) checkEl.startBtn.addEventListener('click', function() {
+            checkInputSource = 'camera';
+            checkUploadCropDirectMode = false;
+            try { checkSetUploadCropDirectUi(false); } catch (e) {}
+            var upPanel = document.getElementById('check-upload-panel');
+            if (upPanel) upPanel.classList.add('hidden');
             if (checkSheetCount > 1) {
                 var sumCard = document.getElementById('check-set-summary-card');
                 if (sumCard) sumCard.classList.add('hidden');
@@ -6927,6 +7075,7 @@
             checkDualEnterStage1();
             checkStartCamera();
         });
+        try { checkWireManualAndUploadControls(); } catch (e) {}
         var sheetRetakeBtn = document.getElementById('check-sheet-retake-btn');
         if (sheetRetakeBtn) sheetRetakeBtn.addEventListener('click', function () { checkRetakeSheet(checkCurrentSheet); });
         var nextSheetBtn = document.getElementById('check-next-sheet-btn');
@@ -7128,7 +7277,610 @@
             clearTimeout(checkGuideResizeTimer);
             checkGuideResizeTimer = setTimeout(checkDrawGuide, 300);
         });
-        window.addEventListener('pagehide', function () { checkRevokeRefImage(); checkRevokeRefImageBack(); checkRevokePreviewUrls(); checkRevokeAllSheetDrafts(); checkDualResetAll(false, { cleanupDb: false }); checkStopCamera(); });
+        window.addEventListener('pagehide', function () { checkRevokeRefImage(); checkRevokeRefImageBack(); checkRevokePreviewUrls(); checkRevokeAllSheetDrafts(); checkRevokeUploadPreviews(); checkDualResetAll(false, { cleanupDb: false }); checkStopCamera(); });
+    }
+
+    // ===== Mode Uji Reference Manual & Upload Foto Manual (Tahap 4) =====
+    function checkRevokeUploadPreviews() {
+        while (checkUploadPreviewUrls.length) {
+            try { URL.revokeObjectURL(checkUploadPreviewUrls.pop()); } catch (e) {}
+        }
+    }
+
+    function checkSetUploadCropDirectUi(on) {
+        var hide = !!on;
+        var procBtn = document.getElementById('check-process-all-btn');
+        if (procBtn && procBtn.parentElement && procBtn.parentElement.parentElement) {
+            procBtn.parentElement.parentElement.classList.toggle('hidden', hide);
+        }
+        var frontImg = document.getElementById('check-result-front-img');
+        if (frontImg && frontImg.parentElement) frontImg.parentElement.classList.toggle('hidden', hide);
+        var backImg = document.getElementById('check-result-back-img');
+        if (backImg && backImg.parentElement) backImg.parentElement.classList.toggle('hidden', hide);
+        var frontRot = document.getElementById('check-result-front-rotate-left');
+        if (frontRot && frontRot.parentElement) frontRot.parentElement.classList.toggle('hidden', hide);
+        var backRot = document.getElementById('check-result-back-rotate-left');
+        if (backRot && backRot.parentElement) backRot.parentElement.classList.toggle('hidden', hide);
+        var retFront = document.getElementById('check-retake-front');
+        if (retFront && retFront.parentElement) retFront.parentElement.classList.toggle('hidden', hide);
+        var retBack = document.getElementById('check-retake-back');
+        if (retBack && retBack.parentElement) retBack.parentElement.classList.toggle('hidden', hide);
+    }
+
+    function checkRenderManualNotifSheet(sheetNo) {
+        if (!checkManualRef) return;
+        var sNo = Math.max(1, parseInt(sheetNo, 10) || 1);
+        var sheets = Array.isArray(checkManualRef.sheets) ? checkManualRef.sheets : [];
+        var sh = null;
+        for (var i = 0; i < sheets.length; i++) {
+            if (Number(sheets[i].sheet_no) === sNo) { sh = sheets[i]; break; }
+        }
+        if (!sh) sh = sheets[0] || {};
+
+        var f1 = document.getElementById('check-notif-manual-f1');
+        var f2 = document.getElementById('check-notif-manual-f2');
+        var b1 = document.getElementById('check-notif-manual-b1');
+        var b2 = document.getElementById('check-notif-manual-b2');
+        if (f1) f1.textContent = sh.front1_text || '(kosong / SKIP)';
+        if (f2) f2.textContent = sh.front2_text || '(kosong / SKIP)';
+        if (b1) b1.textContent = sh.back1_text || '(kosong / SKIP)';
+        if (b2) b2.textContent = sh.back2_text || '(kosong / SKIP)';
+
+        var sub = document.getElementById('check-notif-subtitle');
+        var multiTxt = checkSheetCount > 1 ? (' · ' + checkSheetCount + ' Lembar (Aktif: Lembar ' + checkCurrentSheet + ')') : '';
+        if (sub) sub.textContent = 'MAN -- ' + (checkManualRef.name || '-') + multiTxt;
+
+        var guideBadge = document.getElementById('check-guide-size-badge');
+        if (guideBadge) {
+            var sheetPrefix = checkSheetCount > 1 ? ('Lembar ' + checkCurrentSheet + '/' + checkSheetCount + ' · ') : '';
+            guideBadge.textContent = sheetPrefix + 'MANUAL · FRONT';
+        }
+    }
+
+    function checkApplyManualReference(manualRef) {
+        checkManualRef = manualRef || null;
+        checkRefSet = {};
+        checkSetCode = null;
+        checkSheetResults = {};
+        checkSheetDrafts = {};
+        checkClearPersistedSetState();
+
+        var errEl = document.getElementById('check-error');
+        if (errEl) errEl.classList.add('hidden');
+        var emptyEl = document.getElementById('check-empty');
+        if (emptyEl) emptyEl.classList.add('hidden');
+        showLoading(false);
+
+        var card = document.getElementById('check-ref-card');
+        if (card) card.classList.remove('hidden');
+        var slots = document.getElementById('check-slots');
+        if (slots) slots.classList.remove('hidden');
+
+        var titleEl = document.getElementById('check-notif-title');
+        if (titleEl) titleEl.textContent = 'Reference Manual (Uji Model)';
+        var poolWrap = document.getElementById('check-pool-wrap');
+        if (poolWrap) poolWrap.classList.add('hidden');
+        var poolBadge = document.getElementById('check-pool-badge');
+        if (poolBadge) poolBadge.classList.add('hidden');
+        var manualWrap = document.getElementById('check-manual-wrap');
+        if (manualWrap) manualWrap.classList.remove('hidden');
+
+        var dropLabel = document.getElementById('check-notif-dropdown-label');
+        if (dropLabel) dropLabel.innerHTML = 'Teks Ground Truth Manual <span class="text-[#6C757D]/70">· acuan uji akurasi model</span>';
+        var dualGrid = document.getElementById('check-notif-dual-grid');
+        if (dualGrid) dualGrid.classList.add('hidden');
+        var manualTexts = document.getElementById('check-notif-manual-texts');
+        if (manualTexts) manualTexts.classList.remove('hidden');
+
+        var startBtn = document.getElementById('check-start-scan-btn');
+        var uploadOpenBtn = document.getElementById('check-upload-open-btn');
+
+        if (!manualRef) {
+            currentRef = null;
+            checkSheetCount = 1;
+            checkCurrentSheet = 1;
+            var subEmpty = document.getElementById('check-notif-subtitle');
+            if (subEmpty) subEmpty.textContent = 'Belum ada Reference Manual. Buat dulu di menu Reference → Reference Manual.';
+            if (startBtn) startBtn.disabled = true;
+            if (uploadOpenBtn) uploadOpenBtn.disabled = true;
+            checkRenderRefSheetTabs();
+            checkRenderSheetStepper();
+            return;
+        }
+
+        if (startBtn) startBtn.disabled = false;
+        if (uploadOpenBtn) uploadOpenBtn.disabled = false;
+
+        var sheetsArr = Array.isArray(manualRef.sheets) ? manualRef.sheets : [];
+        checkSheetCount = Math.max(1, Math.min(4, parseInt(manualRef.sheet_count, 10) || sheetsArr.length || 1));
+        checkCurrentSheet = 1;
+        checkTemplateSetKey = 'MANUAL-' + manualRef.id;
+
+        for (var i = 1; i <= checkSheetCount; i++) {
+            var foundSh = null;
+            for (var j = 0; j < sheetsArr.length; j++) {
+                if (Number(sheetsArr[j].sheet_no) === i) { foundSh = sheetsArr[j]; break; }
+            }
+            var refStub = {
+                id: manualRef.id,
+                name: manualRef.name,
+                template_id: 'MAN',
+                template_name: manualRef.name,
+                template_width: 160,
+                template_height: 35,
+                sheet_no: i,
+                sheet_count: checkSheetCount,
+                manual_sheet: foundSh || null
+            };
+            checkRefSet[i] = {
+                sheet_no: i,
+                session_key: 'MANUAL-' + manualRef.id + '-s' + i,
+                front: refStub,
+                back: null,
+                primaryFront: refStub,
+                primaryBack: null
+            };
+        }
+
+        currentRef = checkRefSet[1].primaryFront;
+        checkPreviewRefSheet = 1;
+
+        var dot = document.getElementById('check-notif-dot');
+        if (dot) dot.className = 'w-2.5 h-2.5 rounded-full bg-[#0284C7] flex-shrink-0';
+        var aktifBadge = document.getElementById('check-ref-badge');
+        if (aktifBadge) {
+            aktifBadge.textContent = 'Uji Model' + (checkSheetCount > 1 ? (' · ' + checkSheetCount + ' Lembar') : '');
+            aktifBadge.className = 'px-3 py-1 rounded-full bg-sky-50 border border-[#0284C7]/30 text-xs font-semibold text-[#0284C7]';
+            aktifBadge.classList.remove('hidden');
+        }
+        var elTpl = document.getElementById('check-notif-template');
+        if (elTpl) elTpl.textContent = 'MAN -- ' + (manualRef.name || '-');
+        var elSize = document.getElementById('check-notif-size');
+        if (elSize) elSize.textContent = 'Manual Ground Truth';
+        var gantiLink = document.getElementById('check-notif-ganti');
+        if (gantiLink) {
+            gantiLink.href = '/reference?manual=1&manual_ref=' + encodeURIComponent(manualRef.id);
+            gantiLink.textContent = 'Edit Reference Manual →';
+        }
+
+        checkRenderManualNotifSheet(1);
+        checkRenderRefSheetTabs();
+        checkRenderSheetStepper();
+    }
+
+    function checkLoadManualReferences(preferredId) {
+        var token = checkGetToken();
+        if (!token) return Promise.resolve([]);
+        return fetch('/api/manual-references?per_page=100', {
+            headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' }
+        }).then(function (res) {
+            if (res.status === 401) throw new Error('UNAUTHORIZED');
+            return res.json();
+        }).then(function (json) {
+            var list = (json && json.success && Array.isArray(json.data)) ? json.data : [];
+            checkManualRefList = list;
+            var sel = document.getElementById('check-manual-ref-select');
+            if (sel) {
+                sel.innerHTML = '';
+                if (list.length === 0) {
+                    var emptyOpt = document.createElement('option');
+                    emptyOpt.value = '';
+                    emptyOpt.textContent = 'Belum ada Reference Manual';
+                    sel.appendChild(emptyOpt);
+                } else {
+                    list.forEach(function (it) {
+                        var opt = document.createElement('option');
+                        opt.value = String(it.id);
+                        opt.textContent = (it.is_preset ? '[Preset] ' : '') + it.name + (it.sheet_count > 1 ? (' (' + it.sheet_count + 'L)') : '');
+                        sel.appendChild(opt);
+                    });
+                }
+            }
+            var picked = null;
+            if (preferredId) {
+                for (var i = 0; i < list.length; i++) {
+                    if (Number(list[i].id) === Number(preferredId)) { picked = list[i]; break; }
+                }
+            }
+            if (!picked && checkManualRef && checkManualRef.id) {
+                for (var j = 0; j < list.length; j++) {
+                    if (Number(list[j].id) === Number(checkManualRef.id)) { picked = list[j]; break; }
+                }
+            }
+            if (!picked && list.length > 0) picked = list[0];
+            if (sel && picked) sel.value = String(picked.id);
+            checkApplyManualReference(picked);
+            return list;
+        }).catch(function (err) {
+            if (err && err.message === 'UNAUTHORIZED') {
+                showError('Sesi berakhir. Silakan login kembali.');
+                return [];
+            }
+            checkApplyManualReference(null);
+            return [];
+        });
+    }
+
+    function checkSwitchTestMode(mode, preferredManualId) {
+        var nextMode = (mode === 'manual') ? 'manual' : 'production';
+        checkTestMode = nextMode;
+
+        try { checkDualResetAll(false, { cleanupDb: false }); } catch (e) {}
+        try { checkStopCamera(); } catch (e) {}
+        var prevCard = document.getElementById('check-preview-card');
+        if (prevCard) prevCard.classList.add('hidden');
+        var sumCard = document.getElementById('check-set-summary-card');
+        if (sumCard) sumCard.classList.add('hidden');
+        var upPanel = document.getElementById('check-upload-panel');
+        if (upPanel) upPanel.classList.add('hidden');
+
+        var prodBtn = document.getElementById('check-mode-prod-btn');
+        var manBtn = document.getElementById('check-mode-manual-btn');
+        if (prodBtn) {
+            prodBtn.className = nextMode === 'production'
+                ? 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#0284C7] text-white shadow-xs transition cursor-pointer'
+                : 'px-3 py-1.5 rounded-lg text-xs font-semibold text-[#212529] hover:bg-white/70 transition cursor-pointer';
+        }
+        if (manBtn) {
+            manBtn.className = nextMode === 'manual'
+                ? 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#0284C7] text-white shadow-xs transition cursor-pointer'
+                : 'px-3 py-1.5 rounded-lg text-xs font-semibold text-[#212529] hover:bg-white/70 transition cursor-pointer';
+        }
+
+        var manBanner = document.getElementById('check-manual-banner');
+        if (manBanner) manBanner.classList.toggle('hidden', nextMode !== 'manual');
+        var uploadOpenBtn = document.getElementById('check-upload-open-btn');
+        if (uploadOpenBtn) uploadOpenBtn.classList.toggle('hidden', nextMode !== 'manual');
+
+        if (nextMode === 'manual') {
+            checkMatchMode = 'manual_reference';
+            checkLoadManualReferences(preferredManualId);
+            return;
+        }
+
+        // Kembali ke mode produksi
+        checkInputSource = 'camera';
+        var titleEl = document.getElementById('check-notif-title');
+        if (titleEl) titleEl.textContent = 'Reference Acuan';
+        var manualWrap = document.getElementById('check-manual-wrap');
+        if (manualWrap) manualWrap.classList.add('hidden');
+        var dropLabel = document.getElementById('check-notif-dropdown-label');
+        if (dropLabel) dropLabel.innerHTML = 'Gambar Acuan <span class="text-[#6C757D]/70">· hasil capture menu Reference</span>';
+        var dualGrid = document.getElementById('check-notif-dual-grid');
+        if (dualGrid) dualGrid.classList.remove('hidden');
+        var manualTexts = document.getElementById('check-notif-manual-texts');
+        if (manualTexts) manualTexts.classList.add('hidden');
+        var gantiLink = document.getElementById('check-notif-ganti');
+        if (gantiLink) {
+            gantiLink.href = '/reference';
+            gantiLink.textContent = 'Ganti Reference →';
+        }
+        var startBtn = document.getElementById('check-start-scan-btn');
+        if (startBtn) startBtn.disabled = false;
+
+        if (checkProdRefCache && checkProdRefCache.front) {
+            checkCurrentSheet = 1;
+            checkSetCode = null;
+            checkSheetResults = {};
+            checkSheetDrafts = {};
+            checkInitRefSet(checkProdRefCache.front, checkProdRefCache.back);
+            if (!checkProdRefCache.back && (!Array.isArray(checkProdRefCache.front.sheets) || !checkProdRefCache.front.sheets.length)) {
+                renderRef(checkProdRefCache.front);
+            }
+            checkRenderPoolHeaderControls();
+            var slotsEl = document.getElementById('check-slots');
+            if (slotsEl) slotsEl.classList.remove('hidden');
+            var cardEl = document.getElementById('check-ref-card');
+            if (cardEl) cardEl.classList.remove('hidden');
+            var emptyEl = document.getElementById('check-empty');
+            if (emptyEl) emptyEl.classList.add('hidden');
+        } else {
+            var tokProd = checkGetToken();
+            if (tokProd) {
+                showLoading(true);
+                fetchLatest(tokProd).then(function (frontData) {
+                    if (!frontData) throw new Error('NO_REF');
+                    var backData = pickBackFromPayload(frontData, null);
+                    checkProdRefCache = { front: frontData, back: backData };
+                    checkCurrentSheet = 1;
+                    checkSetCode = null;
+                    checkSheetResults = {};
+                    checkSheetDrafts = {};
+                    checkInitRefSet(frontData, backData);
+                    if (!backData && (!Array.isArray(frontData.sheets) || !frontData.sheets.length)) {
+                        renderRef(frontData);
+                    }
+                    checkLoadActivePool(tokProd);
+                }).catch(function () {
+                    showEmpty();
+                });
+            } else {
+                showEmpty();
+            }
+        }
+    }
+
+    function checkLoadImageFileAsPngCanvas(file) {
+        return new Promise(function (resolve, reject) {
+            if (!file) { reject(new Error('File kosong')); return; }
+            var url = URL.createObjectURL(file);
+            var img = new Image();
+            img.onload = function () {
+                try {
+                    var w = img.naturalWidth || img.width || 1;
+                    var h = img.naturalHeight || img.height || 1;
+                    var canvas = document.createElement('canvas');
+                    canvas.width = w;
+                    canvas.height = h;
+                    canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+                    URL.revokeObjectURL(url);
+                    canvas.toBlob(function (blob) {
+                        if (!blob) { reject(new Error('Gagal konversi gambar')); return; }
+                        resolve({ canvas: canvas, blob: blob, w: w, h: h, size: blob.size });
+                    }, 'image/png');
+                } catch (e) {
+                    URL.revokeObjectURL(url);
+                    reject(e);
+                }
+            };
+            img.onerror = function () {
+                URL.revokeObjectURL(url);
+                reject(new Error('File gambar tidak valid: ' + (file.name || '')));
+            };
+            img.src = url;
+        });
+    }
+
+    function checkHandleUpload4Crops() {
+        if (!currentRef || !currentRef.id) {
+            checkFeedback('Pilih Reference Manual terlebih dahulu.', true);
+            return;
+        }
+        var f1 = checkUploadCropsFiles.f1;
+        var f2 = checkUploadCropsFiles.f2;
+        var b1 = checkUploadCropsFiles.b1;
+        var b2 = checkUploadCropsFiles.b2;
+        if (!f1 || !f2 || !b1 || !b2) return;
+
+        var goBtn = document.getElementById('check-upload-crops-go-btn');
+        var fb = document.getElementById('check-upload-crops-feedback');
+        if (goBtn) goBtn.disabled = true;
+        if (fb) fb.textContent = 'Memuat 4 gambar & memulai OCR...';
+
+        Promise.all([
+            checkLoadImageFileAsPngCanvas(f1),
+            checkLoadImageFileAsPngCanvas(f2),
+            checkLoadImageFileAsPngCanvas(b1),
+            checkLoadImageFileAsPngCanvas(b2)
+        ]).then(function (res) {
+            checkDualResetAll(true, { cleanupDb: false });
+            checkInputSource = 'upload';
+            checkUploadCropDirectMode = true;
+            checkScanStage = 'result';
+            checkFlowStartMs = Date.now();
+            checkSplitDoneMs = null;
+
+            var stamp = checkBuildStamp(new Date());
+            var defs = [
+                { side: 'front', idx: 1, data: res[0], name: 'check-upload-' + stamp + '-front-1.png' },
+                { side: 'front', idx: 2, data: res[1], name: 'check-upload-' + stamp + '-front-2.png' },
+                { side: 'back',  idx: 1, data: res[2], name: 'check-upload-' + stamp + '-back-1.png' },
+                { side: 'back',  idx: 2, data: res[3], name: 'check-upload-' + stamp + '-back-2.png' }
+            ];
+            defs.forEach(function (d) {
+                checkSetSplit(d.side, d.idx, {
+                    blob: d.data.blob,
+                    url: URL.createObjectURL(d.data.blob),
+                    filename: d.name,
+                    w: d.data.w,
+                    h: d.data.h,
+                    size: d.data.size,
+                    isFallback: false
+                });
+            });
+
+            var upPanel = document.getElementById('check-upload-panel');
+            if (upPanel) upPanel.classList.add('hidden');
+
+            var resultCard = document.getElementById('check-dual-result-card');
+            if (resultCard) resultCard.classList.remove('hidden');
+            var resultActions = document.getElementById('check-dual-result-actions');
+            if (resultActions) resultActions.classList.remove('hidden');
+            var processHelp = document.getElementById('check-dual-process-help');
+            if (processHelp) {
+                processHelp.classList.remove('hidden');
+                processHelp.textContent = 'Mode 4 Foto Crop Langsung — tunggu 4/4 OCR selesai, lalu klik Process untuk membandingkan terhadap Reference Manual.';
+            }
+            var resultMeta = document.getElementById('check-dual-result-meta');
+            if (resultMeta) {
+                resultMeta.textContent = 'Upload 4 Crop: ' + [f1.name, f2.name, b1.name, b2.name].join(' · ');
+            }
+
+            checkSetUploadCropDirectUi(true);
+            checkRenderSplitSide('front');
+            checkRenderSplitSide('back');
+            checkStageStepper();
+            checkUpdateProcessAllState();
+
+            checkSplitEnsureSession();
+            checkSplitOcrFor('front');
+            setTimeout(function () {
+                checkSplitOcrFor('back');
+            }, 350);
+
+            if (goBtn) goBtn.disabled = false;
+            if (fb) fb.textContent = 'Keempat foto dimuat.';
+            if (resultCard) try { resultCard.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+        }).catch(function (err) {
+            if (goBtn) goBtn.disabled = false;
+            if (fb) fb.textContent = (err && err.message) || 'Gagal membaca file gambar.';
+        });
+    }
+
+    function checkHandleUpload2Full() {
+        if (!currentRef || !currentRef.id) {
+            checkFeedback('Pilih Reference Manual terlebih dahulu.', true);
+            return;
+        }
+        var frontFile = checkUploadFullFiles.front;
+        var backFile = checkUploadFullFiles.back;
+        if (!frontFile || !backFile) return;
+
+        var goBtn = document.getElementById('check-upload-full-go-btn');
+        var fb = document.getElementById('check-upload-full-feedback');
+        if (goBtn) goBtn.disabled = true;
+        if (fb) fb.textContent = 'Memuat foto Front & Back...';
+
+        Promise.all([
+            checkLoadImageFileAsPngCanvas(frontFile),
+            checkLoadImageFileAsPngCanvas(backFile)
+        ]).then(function (res) {
+            checkDualResetAll(true, { cleanupDb: false });
+            checkInputSource = 'upload';
+            checkUploadCropDirectMode = false;
+            checkSetUploadCropDirectUi(false);
+
+            var stamp = checkBuildStamp(new Date());
+            checkBaseFront = res[0].canvas;
+            checkDegFront = 0;
+            checkFrontCapture = {
+                blob: res[0].blob,
+                url: URL.createObjectURL(res[0].blob),
+                filename_original: 'check-upload-' + stamp + '-front.png',
+                w: res[0].w,
+                h: res[0].h,
+                size: res[0].size
+            };
+
+            checkBaseBack = res[1].canvas;
+            checkDegBack = 0;
+            checkBackCapture = {
+                blob: res[1].blob,
+                url: URL.createObjectURL(res[1].blob),
+                filename_original: 'check-upload-' + stamp + '-back.png',
+                w: res[1].w,
+                h: res[1].h,
+                size: res[1].size
+            };
+
+            var upPanel = document.getElementById('check-upload-panel');
+            if (upPanel) upPanel.classList.add('hidden');
+            checkDualShowResult();
+            if (goBtn) goBtn.disabled = false;
+            if (fb) fb.textContent = 'Foto dimuat — atur rotasi lalu tekan Proses Semua.';
+        }).catch(function (err) {
+            if (goBtn) goBtn.disabled = false;
+            if (fb) fb.textContent = (err && err.message) || 'Gagal membaca foto.';
+        });
+    }
+
+    function checkWireManualAndUploadControls() {
+        if (checkManualControlsWired) return;
+        checkManualControlsWired = true;
+
+        var prodBtn = document.getElementById('check-mode-prod-btn');
+        var manBtn = document.getElementById('check-mode-manual-btn');
+        if (prodBtn) prodBtn.addEventListener('click', function () { checkSwitchTestMode('production'); });
+        if (manBtn) manBtn.addEventListener('click', function () { checkSwitchTestMode('manual'); });
+
+        var manSel = document.getElementById('check-manual-ref-select');
+        if (manSel) {
+            manSel.addEventListener('change', function () {
+                var id = parseInt(manSel.value, 10);
+                for (var i = 0; i < checkManualRefList.length; i++) {
+                    if (Number(checkManualRefList[i].id) === id) {
+                        checkApplyManualReference(checkManualRefList[i]);
+                        break;
+                    }
+                }
+            });
+        }
+
+        var openUploadBtn = document.getElementById('check-upload-open-btn');
+        var upPanel = document.getElementById('check-upload-panel');
+        if (openUploadBtn && upPanel) {
+            openUploadBtn.addEventListener('click', function () {
+                try { checkStopCamera(); } catch (e) {}
+                try { checkDualResetAll(true, { cleanupDb: false }); } catch (e) {}
+                upPanel.classList.remove('hidden');
+                try { upPanel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+            });
+        }
+
+        var cancelCrops = document.getElementById('check-upload-cancel-crops');
+        var cancelFull = document.getElementById('check-upload-cancel-full');
+        if (cancelCrops && upPanel) cancelCrops.addEventListener('click', function () { upPanel.classList.add('hidden'); });
+        if (cancelFull && upPanel) cancelFull.addEventListener('click', function () { upPanel.classList.add('hidden'); });
+
+        var tabCrops = document.getElementById('check-upload-tab-crops');
+        var tabFull = document.getElementById('check-upload-tab-full');
+        var boxCrops = document.getElementById('check-upload-crops-box');
+        var boxFull = document.getElementById('check-upload-full-box');
+        if (tabCrops && tabFull && boxCrops && boxFull) {
+            tabCrops.addEventListener('click', function () {
+                tabCrops.className = 'px-3 py-1 rounded-lg text-xs font-semibold bg-[#0284C7] text-white transition cursor-pointer';
+                tabFull.className = 'px-3 py-1 rounded-lg text-xs font-semibold text-[#212529] hover:bg-white transition cursor-pointer';
+                boxCrops.classList.remove('hidden');
+                boxFull.classList.add('hidden');
+            });
+            tabFull.addEventListener('click', function () {
+                tabFull.className = 'px-3 py-1 rounded-lg text-xs font-semibold bg-[#0284C7] text-white transition cursor-pointer';
+                tabCrops.className = 'px-3 py-1 rounded-lg text-xs font-semibold text-[#212529] hover:bg-white transition cursor-pointer';
+                boxFull.classList.remove('hidden');
+                boxCrops.classList.add('hidden');
+            });
+        }
+
+        ['f1', 'f2', 'b1', 'b2'].forEach(function (key) {
+            var input = document.getElementById('check-upload-crop-' + key);
+            var prev = document.getElementById('check-upload-crop-prev-' + key);
+            var empty = document.getElementById('check-upload-crop-empty-' + key);
+            var nameEl = document.getElementById('check-upload-crop-name-' + key);
+            if (!input) return;
+            input.addEventListener('change', function () {
+                var file = input.files && input.files[0] ? input.files[0] : null;
+                checkUploadCropsFiles[key] = file;
+                if (file && prev) {
+                    var u = URL.createObjectURL(file);
+                    checkUploadPreviewUrls.push(u);
+                    prev.src = u;
+                    prev.classList.remove('hidden');
+                    if (empty) empty.classList.add('hidden');
+                    if (nameEl) nameEl.textContent = file.name;
+                }
+                var ready = !!(checkUploadCropsFiles.f1 && checkUploadCropsFiles.f2 && checkUploadCropsFiles.b1 && checkUploadCropsFiles.b2);
+                var goBtn = document.getElementById('check-upload-crops-go-btn');
+                if (goBtn) goBtn.disabled = !ready;
+            });
+        });
+
+        ['front', 'back'].forEach(function (side) {
+            var input = document.getElementById('check-upload-full-' + side);
+            var prev = document.getElementById('check-upload-full-prev-' + side);
+            var empty = document.getElementById('check-upload-full-empty-' + side);
+            var nameEl = document.getElementById('check-upload-full-name-' + side);
+            if (!input) return;
+            input.addEventListener('change', function () {
+                var file = input.files && input.files[0] ? input.files[0] : null;
+                checkUploadFullFiles[side] = file;
+                if (file && prev) {
+                    var u = URL.createObjectURL(file);
+                    checkUploadPreviewUrls.push(u);
+                    prev.src = u;
+                    prev.classList.remove('hidden');
+                    if (empty) empty.classList.add('hidden');
+                    if (nameEl) nameEl.textContent = file.name;
+                }
+                var ready = !!(checkUploadFullFiles.front && checkUploadFullFiles.back);
+                var goBtn = document.getElementById('check-upload-full-go-btn');
+                if (goBtn) goBtn.disabled = !ready;
+            });
+        });
+
+        var cropsGo = document.getElementById('check-upload-crops-go-btn');
+        if (cropsGo) cropsGo.addEventListener('click', checkHandleUpload4Crops);
+        var fullGo = document.getElementById('check-upload-full-go-btn');
+        if (fullGo) fullGo.addEventListener('click', checkHandleUpload2Full);
     }
 
     document.addEventListener('DOMContentLoaded', function () {
@@ -7140,6 +7892,17 @@
         try { token = sessionStorage.getItem('label_inspection_token'); } catch (e) {}
         if (!token) {
             showError('Sesi berakhir. Silakan login kembali.');
+            return;
+        }
+
+        // Pastikan tombol mode Acuan Produksi vs Uji Reference Manual selalu terpasang
+        checkWireManualAndUploadControls();
+
+        var urlManualRef = getManualRefIdFromUrl();
+        if (urlManualRef) {
+            initNotifDropdown();
+            checkInitScanControls();
+            checkSwitchTestMode('manual', urlManualRef);
             return;
         }
 
@@ -7169,8 +7932,10 @@
                 var setKeyCandidate = front.template_set_key || null;
                 if (setKeyCandidate && (!Array.isArray(front.sheets) || !front.sheets.length)) {
                     return fetchLatestBySet(setKeyCandidate, token).then(function (fullSet) {
+                        var autoB = fullSet ? pickBackFromPayload(fullSet, null) : back;
+                        checkProdRefCache = { front: fullSet || front, back: autoB };
                         if (fullSet) {
-                            checkInitRefSet(fullSet, pickBackFromPayload(fullSet, null));
+                            checkInitRefSet(fullSet, autoB);
                         } else {
                             checkInitRefSet(front, back);
                         }
@@ -7179,6 +7944,7 @@
                         checkInitScanControls();
                         checkTryRestoreSet(token);
                     }).catch(function () {
+                        checkProdRefCache = { front: front, back: back };
                         checkInitRefSet(front, back);
                         checkLoadActivePool(token);
                         initNotifDropdown();
@@ -7186,6 +7952,7 @@
                         checkTryRestoreSet(token);
                     });
                 }
+                checkProdRefCache = { front: front, back: back };
                 checkInitRefSet(front, back);
                 checkLoadActivePool(token);
                 initNotifDropdown();
@@ -7197,6 +7964,8 @@
                     showError('Sesi berakhir. Silakan login kembali.');
                     return;
                 }
+                initNotifDropdown();
+                checkInitScanControls();
                 showEmpty();
             });
             return;
@@ -7271,6 +8040,7 @@
 
         promise.then(function (pair) {
             if (!pair || !pair.front) throw new Error('NO_REF');
+            checkProdRefCache = { front: pair.front, back: pair.back };
             checkInitRefSet(pair.front, pair.back);
             if (!pair.back && (!Array.isArray(pair.front.sheets) || !pair.front.sheets.length)) {
                 renderRef(pair.front);
@@ -7286,6 +8056,8 @@
                 return;
             }
             if (err.message === 'NO_REF' || err.message === 'NOT_FOUND') {
+                initNotifDropdown();
+                checkInitScanControls();
                 showEmpty();
                 return;
             }

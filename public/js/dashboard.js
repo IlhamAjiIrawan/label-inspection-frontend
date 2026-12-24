@@ -14,7 +14,7 @@
     var currentAiCapabilities = null;
 
     // Inspection Log Table & Filter Elements
-    var logTotalBadge, logSearchInput, logVerdictFilter, logDateFilter, logCorrectedFilter;
+    var logTotalBadge, logSearchInput, logVerdictFilter, logDateFilter, logCorrectedFilter, logTestModeFilter;
     var logColOperator, logPageSummary, logPageInfo, logPrevBtn, logNextBtn;
     var logState = {
         page: 1,
@@ -24,7 +24,8 @@
         q: '',
         verdict: '',
         dateScope: 'all',
-        manualCorrected: ''
+        manualCorrected: '',
+        testMode: 'production'
     };
     var logSearchTimer = null;
     var logAbort = null;
@@ -80,6 +81,7 @@
         logVerdictFilter = document.getElementById('log-verdict-filter');
         logDateFilter = document.getElementById('log-date-filter');
         logCorrectedFilter = document.getElementById('log-corrected-filter');
+        logTestModeFilter = document.getElementById('log-test-mode-filter');
         logColOperator = document.getElementById('log-col-operator');
         logPageSummary = document.getElementById('log-page-summary');
         logPageInfo = document.getElementById('log-page-info');
@@ -170,7 +172,7 @@
         var colSpan = isAdmin ? 7 : 6;
 
         if (!sessions || sessions.length === 0) {
-            var hasFilter = !!(logState.q || logState.verdict || logState.dateScope === 'today' || logState.manualCorrected === '1');
+            var hasFilter = !!(logState.q || logState.verdict || logState.dateScope === 'today' || logState.manualCorrected === '1' || logState.testMode !== 'production');
             recentTableBody.innerHTML =
                 '<tr>' +
                 '  <td colspan="' + colSpan + '" class="px-5 py-8 text-center text-[#6C757D]">' +
@@ -196,9 +198,16 @@
                 sheetNote = '<div class="text-[11px] text-[#0284C7] font-medium mt-0.5">Lembar ' + (s.sheet_no || 1) + ' dari ' + s.sheet_count + '</div>';
             }
 
-            var tplSub = (s.template_id && s.template_id !== '-')
-                ? '<div class="text-[11px] text-[#6C757D] mt-0.5">Template ' + escapeHtml(s.template_id) + '</div>'
-                : '';
+            var tplSub = '';
+            if (s.is_manual_test) {
+                var srcLabel = s.input_source === 'upload' ? 'Upload Foto' : 'Kamera';
+                tplSub = '<div class="mt-0.5 flex flex-wrap items-center gap-1">' +
+                    '<span class="px-1.5 py-0.5 rounded bg-sky-50 border border-[#0284C7]/30 text-[#0284C7] text-[10px] font-semibold">Uji Manual</span>' +
+                    '<span class="text-[11px] text-[#6C757D]">' + escapeHtml(srcLabel) + '</span>' +
+                    '</div>';
+            } else if (s.template_id && s.template_id !== '-') {
+                tplSub = '<div class="text-[11px] text-[#6C757D] mt-0.5">Template ' + escapeHtml(s.template_id) + '</div>';
+            }
 
             var slotSummaryHtml = '<span class="text-[#212529] font-medium tabular-nums">' + (s.total_slots || 0) + ' slot</span>';
             if (s.slot_summary) {
@@ -299,6 +308,7 @@
         if (logState.verdict) params.set('verdict', logState.verdict);
         if (logState.dateScope) params.set('date_scope', logState.dateScope);
         if (logState.manualCorrected === '1') params.set('manual_corrected', '1');
+        if (logState.testMode) params.set('test_mode', logState.testMode);
 
         var opts = { method: 'GET', headers: App.authHeaders() };
         if (logAbort && logAbort.signal) opts.signal = logAbort.signal;
@@ -373,6 +383,7 @@
         var sess = (data && data.session) ? data.session : {};
         var caps = (data && Array.isArray(data.captures)) ? data.captures : [];
         var refObj = (data && data.reference) ? data.reference : (sess.reference || null);
+        var manualRefObj = (data && data.manual_reference) ? data.manual_reference : (sess.manual_reference || null);
 
         var sessVerdict = 'PENDING';
         if (sess.compare_status === 'match') sessVerdict = 'PASS';
@@ -393,10 +404,17 @@
         }
 
         if (dashModalRef) {
-            var refLabel = refObj
-                ? (refObj.name || refObj.template_name || ('Acuan #' + refObj.id))
-                : 'Acuan sudah dihapus';
-            if (refObj && refObj.template_id) refLabel += ' (' + refObj.template_id + ')';
+            var refLabel;
+            if (sess.is_manual_test) {
+                refLabel = manualRefObj
+                    ? (manualRefObj.name + ' (Manual)')
+                    : ((sess.template_name || 'Reference Manual dihapus') + ' (Manual)');
+            } else {
+                refLabel = refObj
+                    ? (refObj.name || refObj.template_name || ('Acuan #' + refObj.id))
+                    : 'Acuan sudah dihapus';
+                if (refObj && refObj.template_id) refLabel += ' (' + refObj.template_id + ')';
+            }
             dashModalRef.textContent = refLabel;
             dashModalRef.title = refLabel;
         }
@@ -409,7 +427,10 @@
                 ? (Math.round((rawScore <= 1 ? rawScore * 100 : rawScore)) + '%')
                 : '';
             var matchNote = '';
-            if (matchMode === 'auto_confident') {
+            if (sess.is_manual_test || matchMode === 'manual_reference') {
+                var srcTxt = sess.input_source === 'upload' ? 'Upload Foto' : 'Kamera';
+                matchNote = 'Uji Reference Manual · ' + srcTxt;
+            } else if (matchMode === 'auto_confident') {
                 matchNote = 'Deteksi otomatis' + (scorePct ? ' (' + scorePct + ')' : '');
             } else if (matchMode === 'ambiguous_picked') {
                 matchNote = 'Dipilih dari kandidat ambigu' + (scorePct ? ' (' + scorePct + ')' : '');
@@ -594,6 +615,33 @@
                         pre.className = 'text-xs italic text-[#6C757D] bg-[#F8F9FA] rounded-lg px-3 py-2';
                     }
                     rightCol.appendChild(pre);
+
+                    // Bila sesi Uji Reference Manual, tampilkan teks acuan ground truth slot ini
+                    if (sess.is_manual_test && manualRefObj && Array.isArray(manualRefObj.sheets)) {
+                        var mSheetNo = Number(sess.sheet_no || 1);
+                        var mSheet = null;
+                        for (var ms = 0; ms < manualRefObj.sheets.length; ms++) {
+                            if (Number(manualRefObj.sheets[ms].sheet_no) === mSheetNo) {
+                                mSheet = manualRefObj.sheets[ms];
+                                break;
+                            }
+                        }
+                        if (!mSheet) mSheet = manualRefObj.sheets[0] || null;
+                        var slotKeyMap = { 1: 'front1_text', 2: 'front2_text', 3: 'back1_text', 4: 'back2_text' };
+                        var mKey = slotKeyMap[Number(c.slot_number)] || 'front1_text';
+                        var mText = (mSheet && mSheet[mKey] != null) ? String(mSheet[mKey]).trim() : '';
+                        var refDetails = document.createElement('details');
+                        refDetails.className = 'rounded-lg border border-[#0284C7]/25 bg-sky-50/40 px-3 py-1.5 text-xs';
+                        var refSum = document.createElement('summary');
+                        refSum.className = 'cursor-pointer font-semibold text-[#0284C7] select-none';
+                        refSum.textContent = 'Lihat Teks Acuan Reference Manual';
+                        var refPre = document.createElement('pre');
+                        refPre.className = 'mt-1.5 font-mono text-[11px] text-[#212529] whitespace-pre-wrap break-words max-h-36 overflow-y-auto leading-relaxed';
+                        refPre.textContent = mText !== '' ? mText : '(kosong / SKIP)';
+                        refDetails.appendChild(refSum);
+                        refDetails.appendChild(refPre);
+                        rightCol.appendChild(refDetails);
+                    }
 
                     // Care symbols if available (cache or DB fallback)
                     var iconFmt = (c.icon_summary && c.icon_summary.formatted_text) ? c.icon_summary.formatted_text : (c.icon_labels_text || '');
@@ -1458,6 +1506,13 @@
         if (logCorrectedFilter) {
             logCorrectedFilter.addEventListener('change', function () {
                 logState.manualCorrected = String(logCorrectedFilter.value || '');
+                logState.page = 1;
+                fetchInspectionLogs();
+            });
+        }
+        if (logTestModeFilter) {
+            logTestModeFilter.addEventListener('change', function () {
+                logState.testMode = String(logTestModeFilter.value || 'production');
                 logState.page = 1;
                 fetchInspectionLogs();
             });

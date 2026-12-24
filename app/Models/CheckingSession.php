@@ -16,6 +16,9 @@ class CheckingSession extends Model
     protected $fillable = [
         'user_id',
         'reference_id',
+        'manual_reference_id',
+        'is_manual_test',
+        'input_source',
         'batch_code',
         'set_code',
         'sheet_no',
@@ -45,6 +48,8 @@ class CheckingSession extends Model
     ];
 
     protected $casts = [
+        'manual_reference_id'    => 'integer',
+        'is_manual_test'         => 'boolean',
         'sheet_no'               => 'integer',
         'sheet_count'            => 'integer',
         'template_width'         => 'integer',
@@ -66,6 +71,16 @@ class CheckingSession extends Model
         return $query->where('set_code', $setCode)->orderBy('sheet_no');
     }
 
+    public function scopeProduction($query)
+    {
+        return $query->where('is_manual_test', false);
+    }
+
+    public function scopeManualTests($query)
+    {
+        return $query->where('is_manual_test', true);
+    }
+
     public function user()
     {
         return $this->belongsTo(User::class);
@@ -74,6 +89,11 @@ class CheckingSession extends Model
     public function reference()
     {
         return $this->belongsTo(Reference::class);
+    }
+
+    public function manualReference()
+    {
+        return $this->belongsTo(ManualReference::class, 'manual_reference_id');
     }
 
     public function captures()

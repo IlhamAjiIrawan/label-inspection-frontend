@@ -433,6 +433,9 @@
         if (templateStep) templateStep.classList.add('hidden');
         if (scanStep) scanStep.classList.add('hidden');
         if (typeof hideChoosePanel === 'function') hideChoosePanel();
+        if (window.ManualReferenceUI && typeof window.ManualReferenceUI.hide === 'function') {
+            window.ManualReferenceUI.hide();
+        }
         if (stepIndicator) stepIndicator.textContent = 'Start';
         try { if (typeof dualResetAll === 'function') dualResetAll(); } catch (e) { }
     }
@@ -465,6 +468,9 @@
         if (menuStep) menuStep.classList.add('hidden');
         if (templateStep) templateStep.classList.add('hidden');
         if (typeof hideChoosePanel === 'function') hideChoosePanel();
+        if (window.ManualReferenceUI && typeof window.ManualReferenceUI.hide === 'function') {
+            window.ManualReferenceUI.hide();
+        }
         if (scanStep) scanStep.classList.remove('hidden');
         if (stepIndicator) stepIndicator.textContent = 'Live Scan';
         try { if (typeof dualResetAll === 'function') dualResetAll(); } catch (e) { }
@@ -3070,6 +3076,9 @@
         if (menuStep) menuStep.classList.add('hidden');
         if (templateStep) templateStep.classList.add('hidden');
         if (typeof hideChoosePanel === 'function') hideChoosePanel();
+        if (window.ManualReferenceUI && typeof window.ManualReferenceUI.hide === 'function') {
+            window.ManualReferenceUI.hide();
+        }
         if (scanStep) scanStep.classList.remove('hidden');
         if (stepIndicator) stepIndicator.textContent = 'Live Scan';
         if (refDraftBannerEl) refDraftBannerEl.classList.add('hidden');
@@ -4809,6 +4818,9 @@
         if (menuStep) menuStep.classList.add('hidden');
         if (templateStep) templateStep.classList.add('hidden');
         if (scanStep) scanStep.classList.add('hidden');
+        if (window.ManualReferenceUI && typeof window.ManualReferenceUI.hide === 'function') {
+            window.ManualReferenceUI.hide();
+        }
         if (choosePanel) choosePanel.classList.remove('hidden');
         if (stepIndicator) stepIndicator.textContent = 'Pilih Reference';
         stopChoosePolling();

@@ -41,18 +41,21 @@ class ManualReferenceApiTest extends TestCase
 
         Sanctum::actingAs($operator);
 
-        // 1. Create 2-sheet manual reference (with whitespace & Bidi normalization)
+        // 1. Create 2-sheet manual reference (with whitespace, bold, & ISO symbols)
         $createRes = $this->postJson('/api/manual-references', [
             'name'        => 'Style Manual Multi 2026',
             'description' => 'Ground truth 2 lembar',
             'sheet_count' => 2,
             'sheets'      => [
                 [
-                    'sheet_no'    => 1,
-                    'front1_text' => "  100%   COTTON \r\n\r\nMADE IN INDONESIA\u{200B} ",
-                    'front2_text' => 'SIZE L',
-                    'back1_text'  => 'MACHINE WASH COLD',
-                    'back2_text'  => 'NONE',
+                    'sheet_no'     => 1,
+                    'front1_text'  => "  100%   COTTON \r\n\r\nMADE IN INDONESIA\u{200B} ",
+                    'front2_text'  => 'SIZE L',
+                    'back1_text'   => 'MACHINE WASH COLD',
+                    'back2_text'   => 'NONE',
+                    'front1_bold'  => ["  100%   COTTON\u{200B} ", ''],
+                    'back1_icons'  => ['Machine Wash Cold Delicate', 'Do Not Bleach'],
+                    'front1_icons' => [],
                 ],
                 [
                     'sheet_no'    => 2,
@@ -69,7 +72,11 @@ class ManualReferenceApiTest extends TestCase
             ->assertJsonPath('data.name', 'Style Manual Multi 2026')
             ->assertJsonPath('data.sheet_count', 2)
             ->assertJsonPath('data.sheets.0.front1_text', "100% COTTON\nMADE IN INDONESIA")
-            ->assertJsonPath('data.sheets.0.back2_text', 'none');
+            ->assertJsonPath('data.sheets.0.back2_text', 'none')
+            ->assertJsonPath('data.sheets.0.front1_bold', ['100% COTTON'])
+            ->assertJsonPath('data.sheets.0.front1_icons', [])
+            ->assertJsonPath('data.sheets.0.back1_icons', ['Machine Wash Cold Delicate', 'Do Not Bleach'])
+            ->assertJsonPath('data.sheets.0.back2_icons', null);
 
         $id = $createRes->json('data.id');
 
@@ -384,5 +391,41 @@ class ManualReferenceApiTest extends TestCase
         $this->assertSame(4, $fresh->compare_summary['match'] ?? null);
         $this->assertSame(0, $fresh->compare_summary['mismatch'] ?? null);
         $this->assertSame(4, $fresh->compare_summary['total'] ?? null);
+    }
+
+    public function test_split_preview_accepts_manual_reference_template_name_over_50_chars()
+    {
+        $operator = $this->createUser('operator');
+        Sanctum::actingAs($operator);
+
+        $manualRef = ManualReference::create([
+            'user_id'     => $operator->id,
+            'name'        => 'Adidas Cazadora Size XS (1/2) — Ground Truth Manual',
+            'sheet_count' => 1,
+        ]);
+
+        // Pastikan request lolos validasi (tidak 422) meski FastAPI test URL dimock unreachable (502)
+        config(['services.test_signal.base_url' => 'http://127.0.0.1:59999/api/test/status']);
+        $pngBytes = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+
+        $res = $this->post('/api/check/split-preview', [
+            'image'               => UploadedFile::fake()->createWithContent('front1.png', $pngBytes),
+            'check_session_code'  => 'CHK-TESTXS-' . uniqid(),
+            'sheet_no'            => 1,
+            'side'                => 'front',
+            'label_slot'          => 1,
+            'template_id'         => 'MAN',
+            'template_name'       => 'Adidas Cazadora Size XS (1/2) — Ground Truth Manual',
+            'template_width'      => 160,
+            'template_height'     => 35,
+            'filename'            => 'check-man-xs-front-1.png',
+            'resolution_w'        => 100,
+            'resolution_h'        => 100,
+            'filesize'            => strlen($pngBytes),
+            'manual_reference_id' => $manualRef->id,
+        ], ['Accept' => 'application/json']);
+
+        $this->assertNotSame(422, $res->status());
+        $res->assertStatus(502);
     }
 }

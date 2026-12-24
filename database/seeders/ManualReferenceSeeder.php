@@ -10,8 +10,9 @@ use Illuminate\Database\Seeder;
 class ManualReferenceSeeder extends Seeder
 {
     /**
-     * Seed data awal Reference Manual (ground truth) dari 4 spesimen contoh
-     * 20261223-1924 s/d 20261223-1927 (Adidas Cazadora Size L 1/2).
+     * Seed data awal Reference Manual (ground truth) dari spesimen contoh:
+     * - 20261223-1924..1927 (Adidas Cazadora Size L 1/2)
+     * - 20261223-1928..1931 (Adidas Cazadora Size XS 1/2)
      *
      * @return void
      */
@@ -19,18 +20,6 @@ class ManualReferenceSeeder extends Seeder
     {
         $owner = User::where('role', 'admin')->orderBy('id')->first()
             ?? User::orderBy('id')->first();
-
-        $manualRef = ManualReference::updateOrCreate(
-            [
-                'name'      => 'Adidas Cazadora Size L (1/2) — Ground Truth Manual',
-                'is_preset' => true,
-            ],
-            [
-                'user_id'     => $owner ? $owner->id : null,
-                'description' => 'Preset ground truth dari spesimen 20261223-1924..1927 (front1, front2, back1, back2).',
-                'sheet_count' => 1,
-            ]
-        );
 
         $front1 = implode("\n", [
             'IMPORTADO POR:',
@@ -59,16 +48,16 @@ class ManualReferenceSeeder extends Seeder
             '0025-61',
         ]);
 
-        $front2 = implode("\n", [
+        $front2Prefix = [
             '1/2',
             'CAZADORA',
             'MADE IN INDONESIA / HECHO',
             'EN INDONESIA / FABRICADO NA',
             'INDONÉSIA / FABRIQUÉ EN',
             'INDONÉSIE',
-            'L',
-            'TALLA: G/GRANDE',
-            'TAM: G',
+        ];
+
+        $front2Suffix = [
             'EN: BODY SHELL:',
             '70% POLYESTER/',
             '30% COTTON/ LINING:',
@@ -82,7 +71,7 @@ class ManualReferenceSeeder extends Seeder
             '100% poliéster',
             'EXCLUSIVO DE ADORNOS',
             'Y DECORACION',
-        ]);
+        ];
 
         $back1 = implode("\n", [
             'PT: TRONCO MATERIAL',
@@ -135,17 +124,68 @@ class ManualReferenceSeeder extends Seeder
             'MÊMES COULEURS',
         ]);
 
-        ManualReferenceSheet::updateOrCreate(
+        $presets = [
             [
-                'manual_reference_id' => $manualRef->id,
-                'sheet_no'            => 1,
+                'name'        => 'Adidas Cazadora Size L (1/2) — Ground Truth Manual',
+                'description' => 'Preset ground truth dari spesimen 20261223-1924..1927 (front1, front2, back1, back2).',
+                'size_lines'  => [
+                    'L',
+                    'TALLA: G/GRANDE',
+                    'TAM: G',
+                ],
             ],
             [
-                'front1_text' => $front1,
-                'front2_text' => $front2,
-                'back1_text'  => $back1,
-                'back2_text'  => $back2,
-            ]
-        );
+                'name'        => 'Adidas Cazadora Size XS (1/2) — Ground Truth Manual',
+                'description' => 'Preset ground truth dari spesimen 20261223-1928..1931 (front1, front2, back1, back2).',
+                'size_lines'  => [
+                    'XS',
+                    'TALLA: EXCH/EXTRA',
+                    'CHICA/EXP/EXTRA',
+                    'PEQUEÑA',
+                    'TAM: PP',
+                ],
+            ],
+        ];
+
+        foreach ($presets as $preset) {
+            $manualRef = ManualReference::updateOrCreate(
+                [
+                    'name'      => $preset['name'],
+                    'is_preset' => true,
+                ],
+                [
+                    'user_id'     => $owner ? $owner->id : null,
+                    'description' => $preset['description'],
+                    'sheet_count' => 1,
+                ]
+            );
+
+            ManualReferenceSheet::updateOrCreate(
+                [
+                    'manual_reference_id' => $manualRef->id,
+                    'sheet_no'            => 1,
+                ],
+                [
+                    'front1_text'  => $front1,
+                    'front2_text'  => implode("\n", array_merge($front2Prefix, $preset['size_lines'], $front2Suffix)),
+                    'back1_text'   => $back1,
+                    'back2_text'   => $back2,
+                    'front1_bold'  => ['IMPORTADO POR:', 'MX:', 'CO:', 'AR:', 'BR:'],
+                    'front2_bold'  => ['TAM:', 'EN:', 'ES:'],
+                    'back1_bold'   => ['PT:', 'FR:', 'EN:', 'ES:'],
+                    'back2_bold'   => ['EN:', 'ES:', 'PT:', 'FR:'],
+                    'front1_icons' => [],
+                    'front2_icons' => [],
+                    'back1_icons'  => [
+                        'Machine Wash Cold Delicate',
+                        'Do Not Bleach',
+                        'Tumble Dry Low',
+                        'Cool Iron',
+                        'Do Not Dry Clean',
+                    ],
+                    'back2_icons'  => [],
+                ]
+            );
+        }
     }
 }

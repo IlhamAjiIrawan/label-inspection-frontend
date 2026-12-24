@@ -2700,13 +2700,19 @@
             if (!sh) sh = sheets[0] || null;
 
             var slotFieldMap = { 1: 'front1_text', 2: 'front2_text', 3: 'back1_text', 4: 'back2_text' };
+            var slotPrefixMap = { 1: 'front1', 2: 'front2', 3: 'back1', 4: 'back2' };
             var field = slotFieldMap[Number(slot)] || 'front1_text';
+            var prefix = slotPrefixMap[Number(slot)] || 'front1';
             var txt = sh && sh[field] !== undefined && sh[field] !== null ? String(sh[field]).trim() : '';
+            var boldArr = (sh && Array.isArray(sh[prefix + '_bold'])) ? sh[prefix + '_bold'] : null;
+            var iconsArr = (sh && Array.isArray(sh[prefix + '_icons'])) ? sh[prefix + '_icons'] : null;
             return {
                 isManual: true,
                 refName: (mRef && mRef.name) ? mRef.name : ((currentRef && currentRef.name) || 'Reference Manual'),
                 sheetNo: activeSheetNo,
-                text: txt
+                text: txt,
+                boldTokens: boldArr,
+                iconLabels: iconsArr
             };
         }
 
@@ -2775,6 +2781,35 @@
             }
         }
         preEl.textContent = info.text !== '' ? info.text : '(kosong / SKIP — tidak ada teks acuan pada slot ini)';
+
+        var extraEl = document.getElementById('check-sim-modal-ref-extra');
+        if (!extraEl && wrap) {
+            extraEl = document.createElement('div');
+            extraEl.id = 'check-sim-modal-ref-extra';
+            extraEl.className = 'mt-2 pt-2 border-t border-[#0284C7]/15 flex flex-wrap items-center gap-1.5 text-[11px] text-[#212529]';
+            wrap.appendChild(extraEl);
+        }
+        if (extraEl) {
+            extraEl.innerHTML = '';
+            var hasExtras = false;
+            if (info.isManual && Array.isArray(info.boldTokens) && info.boldTokens.length > 0) {
+                hasExtras = true;
+                var bSpan = document.createElement('span');
+                bSpan.className = 'inline-block px-2 py-0.5 rounded bg-white border border-[#0284C7]/25 font-mono text-[10px]';
+                bSpan.textContent = 'Bold Acuan: ' + info.boldTokens.join(' · ');
+                extraEl.appendChild(bSpan);
+            }
+            if (info.isManual && Array.isArray(info.iconLabels)) {
+                hasExtras = true;
+                var iSpan = document.createElement('span');
+                iSpan.className = 'inline-block px-2 py-0.5 rounded bg-white border border-[#0284C7]/25 font-mono text-[10px]';
+                iSpan.textContent = info.iconLabels.length > 0
+                    ? ('Simbol Acuan: [' + info.iconLabels.join(', ') + ']')
+                    : 'Simbol Acuan: [] (0 simbol)';
+                extraEl.appendChild(iSpan);
+            }
+            extraEl.classList.toggle('hidden', !hasExtras);
+        }
     }
 
     function checkFetchTypoSuggestions(text) {
@@ -5115,7 +5150,7 @@
         fd.append('side', side);
         fd.append('label_slot', String(idx));
         fd.append('template_id', (checkTestMode === 'manual') ? 'MAN' : (currentRef.template_id || 'M'));
-        fd.append('template_name', currentRef.template_name || currentRef.template_id || 'M');
+        fd.append('template_name', String(currentRef.template_name || currentRef.template_id || 'M').slice(0, 50));
         fd.append('template_width', String(currentRef.template_width || 160));
         fd.append('template_height', String(currentRef.template_height || 35));
         fd.append('filename', cap.filename);
@@ -5204,8 +5239,9 @@
             checkSplitSetCheck(side, idx, false);
             checkSplitNavMark(side, idx, true);
             try { checkOcrLoaderHideIfDone(side); } catch (e) {}
+            var errDetail = (body && body.message) ? String(body.message) : '';
             checkSplitSetText(side, idx, 'Gagal mengirim ke OCR. Klik "Proses ' + sideLabelErr + '" untuk mencoba ulang sisi ini.');
-            try { checkSplitSetMeta(side, idx, 'Gagal preview OCR — klik Proses ' + sideLabelErr); } catch (e) {}
+            try { checkSplitSetMeta(side, idx, (errDetail ? (errDetail + ' — ') : '') + 'klik Proses ' + sideLabelErr); } catch (e) {}
             try { checkUpdateProcessAllState(); } catch (e) {}
             console.warn('[CHECK SPLIT] preview failed side=' + side + ' idx=' + idx, err);
         });
@@ -7326,6 +7362,23 @@
         if (b1) b1.textContent = sh.back1_text || '(kosong / SKIP)';
         if (b2) b2.textContent = sh.back2_text || '(kosong / SKIP)';
 
+        [
+            { id: 'check-notif-manual-f1-meta', prefix: 'front1' },
+            { id: 'check-notif-manual-f2-meta', prefix: 'front2' },
+            { id: 'check-notif-manual-b1-meta', prefix: 'back1' },
+            { id: 'check-notif-manual-b2-meta', prefix: 'back2' }
+        ].forEach(function (cfg) {
+            var metaEl = document.getElementById(cfg.id);
+            if (!metaEl) return;
+            var parts = [];
+            var bArr = Array.isArray(sh[cfg.prefix + '_bold']) ? sh[cfg.prefix + '_bold'] : null;
+            var iArr = Array.isArray(sh[cfg.prefix + '_icons']) ? sh[cfg.prefix + '_icons'] : null;
+            if (bArr && bArr.length > 0) parts.push('Bold: ' + bArr.join(', '));
+            if (iArr) parts.push('Simbol: ' + (iArr.length > 0 ? ('[' + iArr.join(', ') + ']') : '0 simbol'));
+            metaEl.textContent = parts.join(' | ');
+            metaEl.classList.toggle('hidden', parts.length === 0);
+        });
+
         var sub = document.getElementById('check-notif-subtitle');
         var multiTxt = checkSheetCount > 1 ? (' · ' + checkSheetCount + ' Lembar (Aktif: Lembar ' + checkCurrentSheet + ')') : '';
         if (sub) sub.textContent = 'MAN -- ' + (checkManualRef.name || '-') + multiTxt;
@@ -7405,7 +7458,7 @@
                 id: manualRef.id,
                 name: manualRef.name,
                 template_id: 'MAN',
-                template_name: manualRef.name,
+                template_name: String(manualRef.name || 'Reference Manual').slice(0, 50),
                 template_width: 160,
                 template_height: 35,
                 sheet_no: i,

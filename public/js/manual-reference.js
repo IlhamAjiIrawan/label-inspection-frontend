@@ -21,12 +21,42 @@
     var isSaving = false;
     var isDeleting = false;
 
+    var SLOT_MAP = [
+        { shortKey: 'f1', prefix: 'front1' },
+        { shortKey: 'f2', prefix: 'front2' },
+        { shortKey: 'b1', prefix: 'back1' },
+        { shortKey: 'b2', prefix: 'back2' }
+    ];
+
     function createEmptySheets() {
         var map = {};
         for (var i = 1; i <= MAX_SHEETS; i++) {
-            map[i] = { sheet_no: i, front1_text: '', front2_text: '', back1_text: '', back2_text: '' };
+            var sh = { sheet_no: i };
+            for (var s = 0; s < SLOT_MAP.length; s++) {
+                var p = SLOT_MAP[s].prefix;
+                sh[p + '_text'] = '';
+                sh[p + '_bold'] = null;
+                sh[p + '_icons'] = null;
+            }
+            map[i] = sh;
         }
         return map;
+    }
+
+    function parseBoldInput(raw) {
+        var str = String(raw || '');
+        if (!str.trim()) return null;
+        var lines = str.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+        var out = [];
+        for (var i = 0; i < lines.length; i++) {
+            var clean = lines[i].replace(/\s+/g, ' ').trim();
+            if (clean && clean.toLowerCase() !== 'none') out.push(clean);
+        }
+        return out.length > 0 ? out : null;
+    }
+
+    function formatBoldTextarea(arr) {
+        return Array.isArray(arr) && arr.length > 0 ? arr.join('\n') : '';
     }
 
     function getToken() {
@@ -101,20 +131,73 @@
 
     function syncActiveSheetFromInputs() {
         if (!formSheetsData[formActiveSheet]) {
-            formSheetsData[formActiveSheet] = { sheet_no: formActiveSheet, front1_text: '', front2_text: '', back1_text: '', back2_text: '' };
+            formSheetsData[formActiveSheet] = createEmptySheets()[1];
+            formSheetsData[formActiveSheet].sheet_no = formActiveSheet;
         }
-        formSheetsData[formActiveSheet].front1_text = el.f1 ? el.f1.value : '';
-        formSheetsData[formActiveSheet].front2_text = el.f2 ? el.f2.value : '';
-        formSheetsData[formActiveSheet].back1_text = el.b1 ? el.b1.value : '';
-        formSheetsData[formActiveSheet].back2_text = el.b2 ? el.b2.value : '';
+        var sh = formSheetsData[formActiveSheet];
+        for (var i = 0; i < SLOT_MAP.length; i++) {
+            var m = SLOT_MAP[i];
+            var txtEl = el[m.shortKey];
+            var boldEl = el[m.shortKey + 'Bold'];
+            if (txtEl) sh[m.prefix + '_text'] = txtEl.value;
+            if (boldEl) sh[m.prefix + '_bold'] = parseBoldInput(boldEl.value);
+        }
+    }
+
+    function renderIconChipsForSlot(shortKey, prefix) {
+        var wrap = el[shortKey + 'IconsChips'];
+        if (!wrap) return;
+        wrap.innerHTML = '';
+
+        var sh = formSheetsData[formActiveSheet] || {};
+        var list = sh[prefix + '_icons'];
+
+        if (list === null || list === undefined) {
+            var skipBadge = document.createElement('span');
+            skipBadge.className = 'inline-block px-2 py-0.5 rounded-full bg-[#F6F7F9] border border-[#DCE1E7] text-[10px] text-[#5B6673]';
+            skipBadge.textContent = 'Simbol: Dilewati (tidak dicek)';
+            wrap.appendChild(skipBadge);
+            return;
+        }
+
+        if (Array.isArray(list) && list.length === 0) {
+            var zeroBadge = document.createElement('span');
+            zeroBadge.className = 'inline-block px-2 py-0.5 rounded-full bg-sky-50 border border-[#0B6E99]/30 text-[10px] font-semibold text-[#0B6E99]';
+            zeroBadge.textContent = 'Simbol: Tidak Ada (0 ikon)';
+            wrap.appendChild(zeroBadge);
+            return;
+        }
+
+        for (var idx = 0; idx < list.length; idx++) {
+            (function (pos, label) {
+                var chip = document.createElement('span');
+                chip.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EFF6FA] border border-[#0B6E99]/30 text-[10px] font-semibold text-[#0B6E99]';
+                chip.textContent = (pos + 1) + '. ' + label;
+
+                var rm = document.createElement('button');
+                rm.type = 'button';
+                rm.setAttribute('aria-label', 'Hapus simbol ' + label);
+                rm.className = 'ml-0.5 text-[#5B6673] hover:text-[#E04438] font-bold leading-none';
+                rm.textContent = '×';
+                rm.addEventListener('click', function () {
+                    if (!Array.isArray(sh[prefix + '_icons'])) return;
+                    sh[prefix + '_icons'].splice(pos, 1);
+                    renderIconChipsForSlot(shortKey, prefix);
+                });
+                chip.appendChild(rm);
+                wrap.appendChild(chip);
+            })(idx, list[idx]);
+        }
     }
 
     function renderInputsForActiveSheet() {
-        var data = formSheetsData[formActiveSheet] || { front1_text: '', front2_text: '', back1_text: '', back2_text: '' };
-        if (el.f1) el.f1.value = data.front1_text || '';
-        if (el.f2) el.f2.value = data.front2_text || '';
-        if (el.b1) el.b1.value = data.back1_text || '';
-        if (el.b2) el.b2.value = data.back2_text || '';
+        var data = formSheetsData[formActiveSheet] || {};
+        for (var i = 0; i < SLOT_MAP.length; i++) {
+            var m = SLOT_MAP[i];
+            if (el[m.shortKey]) el[m.shortKey].value = data[m.prefix + '_text'] || '';
+            if (el[m.shortKey + 'Bold']) el[m.shortKey + 'Bold'].value = formatBoldTextarea(data[m.prefix + '_bold']);
+            renderIconChipsForSlot(m.shortKey, m.prefix);
+        }
     }
 
     function renderSheetCountButtons() {
@@ -225,13 +308,14 @@
             var s = sheets[i];
             var sNo = parseInt(s.sheet_no, 10);
             if (sNo >= 1 && sNo <= MAX_SHEETS) {
-                formSheetsData[sNo] = {
-                    sheet_no: sNo,
-                    front1_text: s.front1_text || '',
-                    front2_text: s.front2_text || '',
-                    back1_text: s.back1_text || '',
-                    back2_text: s.back2_text || ''
-                };
+                var entry = { sheet_no: sNo };
+                for (var k = 0; k < SLOT_MAP.length; k++) {
+                    var p = SLOT_MAP[k].prefix;
+                    entry[p + '_text'] = s[p + '_text'] || '';
+                    entry[p + '_bold'] = Array.isArray(s[p + '_bold']) ? s[p + '_bold'].slice() : null;
+                    entry[p + '_icons'] = Array.isArray(s[p + '_icons']) ? s[p + '_icons'].slice() : null;
+                }
+                formSheetsData[sNo] = entry;
             }
         }
 
@@ -406,13 +490,14 @@
                 renderInputsForActiveSheet();
                 return;
             }
-            sheetsPayload.push({
-                sheet_no: i,
-                front1_text: f1 || null,
-                front2_text: f2 || null,
-                back1_text: b1 || null,
-                back2_text: b2 || null
-            });
+            var shObj = { sheet_no: i };
+            for (var k = 0; k < SLOT_MAP.length; k++) {
+                var p = SLOT_MAP[k].prefix;
+                shObj[p + '_text'] = String(s[p + '_text'] || '').trim() || null;
+                shObj[p + '_bold'] = Array.isArray(s[p + '_bold']) ? s[p + '_bold'] : null;
+                shObj[p + '_icons'] = Array.isArray(s[p + '_icons']) ? s[p + '_icons'] : null;
+            }
+            sheetsPayload.push(shObj);
         }
 
         isSaving = true;
@@ -559,6 +644,18 @@
             f2: document.getElementById('manual-ref-f2'),
             b1: document.getElementById('manual-ref-b1'),
             b2: document.getElementById('manual-ref-b2'),
+            f1Bold: document.getElementById('manual-ref-f1-bold'),
+            f2Bold: document.getElementById('manual-ref-f2-bold'),
+            b1Bold: document.getElementById('manual-ref-b1-bold'),
+            b2Bold: document.getElementById('manual-ref-b2-bold'),
+            f1IconsChips: document.getElementById('manual-ref-f1-icons-chips'),
+            f2IconsChips: document.getElementById('manual-ref-f2-icons-chips'),
+            b1IconsChips: document.getElementById('manual-ref-b1-icons-chips'),
+            b2IconsChips: document.getElementById('manual-ref-b2-icons-chips'),
+            f1IconSelect: document.getElementById('manual-ref-f1-icon-select'),
+            f2IconSelect: document.getElementById('manual-ref-f2-icon-select'),
+            b1IconSelect: document.getElementById('manual-ref-b1-icon-select'),
+            b2IconSelect: document.getElementById('manual-ref-b2-icon-select'),
             formFeedback: document.getElementById('manual-ref-form-feedback'),
             saveBtn: document.getElementById('manual-ref-save-btn'),
             saveBtnText: document.getElementById('manual-ref-save-text'),
@@ -627,6 +724,52 @@
                     ta.value = 'none';
                     syncActiveSheetFromInputs();
                 }
+            });
+        }
+
+        function findPrefixByShortKey(shortKey) {
+            for (var k = 0; k < SLOT_MAP.length; k++) {
+                if (SLOT_MAP[k].shortKey === shortKey) return SLOT_MAP[k].prefix;
+            }
+            return null;
+        }
+
+        var addIconBtns = document.querySelectorAll('[data-manual-icon-add]');
+        for (var a = 0; a < addIconBtns.length; a++) {
+            addIconBtns[a].addEventListener('click', function () {
+                var sk = this.getAttribute('data-manual-icon-add');
+                var prefix = findPrefixByShortKey(sk);
+                var sel = el[sk + 'IconSelect'];
+                if (!prefix || !sel || !sel.value) return;
+                syncActiveSheetFromInputs();
+                var sh = formSheetsData[formActiveSheet];
+                if (!Array.isArray(sh[prefix + '_icons'])) sh[prefix + '_icons'] = [];
+                sh[prefix + '_icons'].push(sel.value);
+                renderIconChipsForSlot(sk, prefix);
+            });
+        }
+
+        var emptyIconBtns = document.querySelectorAll('[data-manual-icon-empty]');
+        for (var b = 0; b < emptyIconBtns.length; b++) {
+            emptyIconBtns[b].addEventListener('click', function () {
+                var sk = this.getAttribute('data-manual-icon-empty');
+                var prefix = findPrefixByShortKey(sk);
+                if (!prefix) return;
+                syncActiveSheetFromInputs();
+                formSheetsData[formActiveSheet][prefix + '_icons'] = [];
+                renderIconChipsForSlot(sk, prefix);
+            });
+        }
+
+        var skipIconBtns = document.querySelectorAll('[data-manual-icon-skip]');
+        for (var c = 0; c < skipIconBtns.length; c++) {
+            skipIconBtns[c].addEventListener('click', function () {
+                var sk = this.getAttribute('data-manual-icon-skip');
+                var prefix = findPrefixByShortKey(sk);
+                if (!prefix) return;
+                syncActiveSheetFromInputs();
+                formSheetsData[formActiveSheet][prefix + '_icons'] = null;
+                renderIconChipsForSlot(sk, prefix);
             });
         }
 

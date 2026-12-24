@@ -438,57 +438,77 @@
 
                     <div id="manual-ref-sheet-tabs" class="hidden mt-3 flex flex-wrap items-center gap-1.5"></div>
 
-                    {{-- 4 Slot Textarea (FRONT 1-2 & BACK 1-2) --}}
+                    {{-- 4 Slot Textarea + Bold & Simbol ISO 3758 (FRONT 1-2 & BACK 1-2) --}}
+                    @php
+                        $manualGroups = [
+                            [
+                                'badge' => 'FRONT',
+                                'title' => 'Sisi Depan (Label 1 & Label 2)',
+                                'slots' => [
+                                    ['key' => 'f1', 'label' => 'Front · Label 1', 'ph' => 'Tempel atau ketik teks Front Label 1...', 'bold_ph' => "IMPORTADO POR:\nMX:\nCO:\nAR:\nBR:"],
+                                    ['key' => 'f2', 'label' => 'Front · Label 2', 'ph' => 'Tempel atau ketik teks Front Label 2...', 'bold_ph' => "TAM:\nEN:\nES:"],
+                                ],
+                            ],
+                            [
+                                'badge' => 'BACK',
+                                'title' => 'Sisi Belakang (Label 1 & Label 2)',
+                                'slots' => [
+                                    ['key' => 'b1', 'label' => 'Back · Label 1', 'ph' => 'Tempel atau ketik teks Back Label 1...', 'bold_ph' => "PT:\nFR:\nEN:\nES:"],
+                                    ['key' => 'b2', 'label' => 'Back · Label 2', 'ph' => 'Tempel atau ketik teks Back Label 2...', 'bold_ph' => "EN:\nES:\nPT:\nFR:"],
+                                ],
+                            ],
+                        ];
+                        $iconCatalog = \App\Models\ManualReference::ICON_CATALOG;
+                    @endphp
                     <div class="mt-4 space-y-3">
-                        <div class="rounded-xl border border-[#DCE1E7] bg-[#F6F7F9] p-3">
-                            <div class="flex items-center gap-2 mb-2.5">
-                                <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#0284C7] text-white">FRONT</span>
-                                <span class="text-xs font-semibold text-[#141A21]">Sisi Depan (Label 1 &amp; Label 2)</span>
-                            </div>
-                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                <div>
-                                    <div class="flex items-center justify-between gap-2 mb-1">
-                                        <label for="manual-ref-f1" class="text-xs font-semibold text-[#141A21]">Front · Label 1</label>
-                                        <button type="button" data-target="manual-ref-f1" class="manual-mark-none-btn px-2 py-0.5 rounded-lg border border-[#DCE1E7] bg-white text-[11px] text-[#5B6673] hover:text-[#141A21]">Tandai Kosong (none)</button>
-                                    </div>
-                                    <textarea id="manual-ref-f1" rows="7" placeholder="Tempel atau ketik teks Front Label 1..."
-                                              class="w-full rounded-xl border border-[#DCE1E7] bg-white p-2.5 text-xs font-mono text-[#141A21] focus:outline-none focus:ring-2 focus:ring-[#0B6E99]/30 focus:border-[#0B6E99]"></textarea>
+                        @foreach ($manualGroups as $grp)
+                            <div class="rounded-xl border border-[#DCE1E7] bg-[#F6F7F9] p-3">
+                                <div class="flex items-center gap-2 mb-2.5">
+                                    <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#0284C7] text-white">{{ $grp['badge'] }}</span>
+                                    <span class="text-xs font-semibold text-[#141A21]">{{ $grp['title'] }}</span>
                                 </div>
-                                <div>
-                                    <div class="flex items-center justify-between gap-2 mb-1">
-                                        <label for="manual-ref-f2" class="text-xs font-semibold text-[#141A21]">Front · Label 2</label>
-                                        <button type="button" data-target="manual-ref-f2" class="manual-mark-none-btn px-2 py-0.5 rounded-lg border border-[#DCE1E7] bg-white text-[11px] text-[#5B6673] hover:text-[#141A21]">Tandai Kosong (none)</button>
-                                    </div>
-                                    <textarea id="manual-ref-f2" rows="7" placeholder="Tempel atau ketik teks Front Label 2..."
-                                              class="w-full rounded-xl border border-[#DCE1E7] bg-white p-2.5 text-xs font-mono text-[#141A21] focus:outline-none focus:ring-2 focus:ring-[#0B6E99]/30 focus:border-[#0B6E99]"></textarea>
+                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    @foreach ($grp['slots'] as $sl)
+                                        @php($sk = $sl['key'])
+                                        <div class="rounded-xl border border-[#DCE1E7] bg-white p-2.5 space-y-2.5">
+                                            <div>
+                                                <div class="flex items-center justify-between gap-2 mb-1">
+                                                    <label for="manual-ref-{{ $sk }}" class="text-xs font-semibold text-[#141A21]">{{ $sl['label'] }}</label>
+                                                    <button type="button" data-target="manual-ref-{{ $sk }}" class="manual-mark-none-btn px-2 py-0.5 rounded-lg border border-[#DCE1E7] bg-[#F6F7F9] text-[11px] text-[#5B6673] hover:text-[#141A21]">Tandai Kosong (none)</button>
+                                                </div>
+                                                <textarea id="manual-ref-{{ $sk }}" rows="6" placeholder="{{ $sl['ph'] }}"
+                                                          class="w-full rounded-xl border border-[#DCE1E7] bg-white p-2 text-xs font-mono text-[#141A21] focus:outline-none focus:ring-2 focus:ring-[#0B6E99]/30 focus:border-[#0B6E99]"></textarea>
+                                            </div>
+                                            <div class="pt-2 border-t border-[#EEF1F4]">
+                                                <label for="manual-ref-{{ $sk }}-bold" class="block text-[11px] font-semibold text-[#141A21] mb-1">
+                                                    Teks / Awalan Bold <span class="font-normal text-[#5B6673]">(opsional · 1 per baris)</span>
+                                                </label>
+                                                <textarea id="manual-ref-{{ $sk }}-bold" rows="2" placeholder="{{ $sl['bold_ph'] }}"
+                                                          class="w-full rounded-lg border border-[#DCE1E7] bg-[#FAFBFC] p-2 text-[11px] font-mono text-[#141A21] focus:outline-none focus:ring-2 focus:ring-[#0B6E99]/30 focus:border-[#0B6E99]"></textarea>
+                                            </div>
+                                            <div class="pt-2 border-t border-[#EEF1F4]">
+                                                <div class="flex items-center justify-between gap-1.5 mb-1">
+                                                    <label for="manual-ref-{{ $sk }}-icon-select" class="text-[11px] font-semibold text-[#141A21]">Simbol Perawatan (ISO 3758)</label>
+                                                    <div class="flex items-center gap-1">
+                                                        <button type="button" data-manual-icon-empty="{{ $sk }}" class="px-1.5 py-0.5 rounded border border-[#DCE1E7] bg-[#F6F7F9] text-[10px] font-medium text-[#141A21] hover:bg-[#EFF6FA]">0 Simbol</button>
+                                                        <button type="button" data-manual-icon-skip="{{ $sk }}" class="px-1.5 py-0.5 rounded border border-[#DCE1E7] bg-white text-[10px] text-[#5B6673] hover:text-[#141A21]">Lewati</button>
+                                                    </div>
+                                                </div>
+                                                <div id="manual-ref-{{ $sk }}-icons-chips" class="flex flex-wrap items-center gap-1 mb-1.5 min-h-[24px]"></div>
+                                                <div class="flex items-center gap-1.5">
+                                                    <select id="manual-ref-{{ $sk }}-icon-select" class="flex-1 min-w-0 rounded-lg border border-[#DCE1E7] bg-white px-2 py-1 text-[11px] text-[#141A21] focus:outline-none focus:ring-2 focus:ring-[#0B6E99]/30">
+                                                        @foreach ($iconCatalog as $ic)
+                                                            <option value="{{ $ic['label'] }}">{{ $ic['label'] }}</option>
+                                                        @endforeach
+                                                    </select>
+                                                    <button type="button" data-manual-icon-add="{{ $sk }}" class="shrink-0 px-2.5 py-1 rounded-lg bg-[#0B6E99] hover:bg-[#08587B] text-white text-[11px] font-semibold transition">+ Tambah</button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    @endforeach
                                 </div>
                             </div>
-                        </div>
-
-                        <div class="rounded-xl border border-[#DCE1E7] bg-[#F6F7F9] p-3">
-                            <div class="flex items-center gap-2 mb-2.5">
-                                <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#0284C7] text-white">BACK</span>
-                                <span class="text-xs font-semibold text-[#141A21]">Sisi Belakang (Label 1 &amp; Label 2)</span>
-                            </div>
-                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                <div>
-                                    <div class="flex items-center justify-between gap-2 mb-1">
-                                        <label for="manual-ref-b1" class="text-xs font-semibold text-[#141A21]">Back · Label 1</label>
-                                        <button type="button" data-target="manual-ref-b1" class="manual-mark-none-btn px-2 py-0.5 rounded-lg border border-[#DCE1E7] bg-white text-[11px] text-[#5B6673] hover:text-[#141A21]">Tandai Kosong (none)</button>
-                                    </div>
-                                    <textarea id="manual-ref-b1" rows="7" placeholder="Tempel atau ketik teks Back Label 1..."
-                                              class="w-full rounded-xl border border-[#DCE1E7] bg-white p-2.5 text-xs font-mono text-[#141A21] focus:outline-none focus:ring-2 focus:ring-[#0B6E99]/30 focus:border-[#0B6E99]"></textarea>
-                                </div>
-                                <div>
-                                    <div class="flex items-center justify-between gap-2 mb-1">
-                                        <label for="manual-ref-b2" class="text-xs font-semibold text-[#141A21]">Back · Label 2</label>
-                                        <button type="button" data-target="manual-ref-b2" class="manual-mark-none-btn px-2 py-0.5 rounded-lg border border-[#DCE1E7] bg-white text-[11px] text-[#5B6673] hover:text-[#141A21]">Tandai Kosong (none)</button>
-                                    </div>
-                                    <textarea id="manual-ref-b2" rows="7" placeholder="Tempel atau ketik teks Back Label 2..."
-                                              class="w-full rounded-xl border border-[#DCE1E7] bg-white p-2.5 text-xs font-mono text-[#141A21] focus:outline-none focus:ring-2 focus:ring-[#0B6E99]/30 focus:border-[#0B6E99]"></textarea>
-                                </div>
-                            </div>
-                        </div>
+                        @endforeach
                     </div>
 
                     <div id="manual-ref-form-feedback" class="hidden"></div>
@@ -1341,6 +1361,7 @@
 @endsection
 
 @push('scripts')
+<script>window.MANUAL_REF_ICON_CATALOG = @json(\App\Models\ManualReference::ICON_CATALOG);</script>
 <script src="{{ asset('js/app.js') }}?v={{ filemtime(public_path('js/app.js')) }}"></script>
 <script src="{{ asset('js/reference.js') }}?v={{ filemtime(public_path('js/reference.js')) }}"></script>
 <script src="{{ asset('js/manual-reference.js') }}?v={{ filemtime(public_path('js/manual-reference.js')) }}"></script>

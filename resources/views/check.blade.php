@@ -108,18 +108,22 @@
                     <div class="rounded-xl bg-white border border-[#6C757D]/20 p-2.5">
                         <span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0284C7] text-white mb-1.5">FRONT · Label 1</span>
                         <pre id="check-notif-manual-f1" class="text-[11px] font-mono text-[#212529] whitespace-pre-wrap break-words max-h-40 overflow-auto">-</pre>
+                        <p id="check-notif-manual-f1-meta" class="hidden mt-1.5 pt-1.5 border-t border-[#6C757D]/15 text-[10px] text-[#5B6673]"></p>
                     </div>
                     <div class="rounded-xl bg-white border border-[#6C757D]/20 p-2.5">
                         <span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0284C7] text-white mb-1.5">FRONT · Label 2</span>
                         <pre id="check-notif-manual-f2" class="text-[11px] font-mono text-[#212529] whitespace-pre-wrap break-words max-h-40 overflow-auto">-</pre>
+                        <p id="check-notif-manual-f2-meta" class="hidden mt-1.5 pt-1.5 border-t border-[#6C757D]/15 text-[10px] text-[#5B6673]"></p>
                     </div>
                     <div class="rounded-xl bg-white border border-[#6C757D]/20 p-2.5">
                         <span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0284C7] text-white mb-1.5">BACK · Label 1</span>
                         <pre id="check-notif-manual-b1" class="text-[11px] font-mono text-[#212529] whitespace-pre-wrap break-words max-h-40 overflow-auto">-</pre>
+                        <p id="check-notif-manual-b1-meta" class="hidden mt-1.5 pt-1.5 border-t border-[#6C757D]/15 text-[10px] text-[#5B6673]"></p>
                     </div>
                     <div class="rounded-xl bg-white border border-[#6C757D]/20 p-2.5">
                         <span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0284C7] text-white mb-1.5">BACK · Label 2</span>
                         <pre id="check-notif-manual-b2" class="text-[11px] font-mono text-[#212529] whitespace-pre-wrap break-words max-h-40 overflow-auto">-</pre>
+                        <p id="check-notif-manual-b2-meta" class="hidden mt-1.5 pt-1.5 border-t border-[#6C757D]/15 text-[10px] text-[#5B6673]"></p>
                     </div>
                 </div>
                 <div id="check-notif-dual-grid" class="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-3">

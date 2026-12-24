@@ -45,6 +45,57 @@ class ManualReferenceController extends Controller
     }
 
     /**
+     * Normalisasi array token (bold / simbol): null tetap null (dilewati),
+     * array kosong [] dipertahankan (eksplisit 0 item), tiap item di-trim
+     * dan baris kosong dibuang.
+     *
+     * @return array<int, string>|null
+     */
+    private function normalizeTokenArray($raw): ?array
+    {
+        if ($raw === null || !is_array($raw)) {
+            return null;
+        }
+
+        $out = [];
+        foreach ($raw as $item) {
+            $clean = preg_replace('/[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{FEFF}]/u', '', (string) $item) ?? (string) $item;
+            $clean = trim((string) preg_replace('/\s+/u', ' ', $clean));
+            if ($clean !== '' && strtolower($clean) !== 'none') {
+                $out[] = $clean;
+            }
+        }
+
+        return array_values($out);
+    }
+
+    /**
+     * Validasi aturan request store & update Reference Manual.
+     *
+     * @return array<string, string>
+     */
+    private function sheetValidationRules(): array
+    {
+        $rules = [
+            'name'              => 'required|string|min:3|max:100',
+            'description'       => 'nullable|string|max:255',
+            'sheet_count'       => 'nullable|integer|min:1|max:' . ManualReference::MAX_SHEETS,
+            'sheets'            => 'required|array|min:1|max:' . ManualReference::MAX_SHEETS,
+            'sheets.*.sheet_no' => 'nullable|integer|min:1|max:' . ManualReference::MAX_SHEETS,
+        ];
+
+        foreach (ManualReferenceSheet::SLOT_PREFIXES as $prefix) {
+            $rules["sheets.*.{$prefix}_text"] = 'nullable|string|max:20000';
+            $rules["sheets.*.{$prefix}_bold"] = 'nullable|array|max:100';
+            $rules["sheets.*.{$prefix}_bold.*"] = 'nullable|string|max:500';
+            $rules["sheets.*.{$prefix}_icons"] = 'nullable|array|max:30';
+            $rules["sheets.*.{$prefix}_icons.*"] = 'nullable|string|max:100';
+        }
+
+        return $rules;
+    }
+
+    /**
      * Validasi dan normalisasi payload sheets dari request.
      *
      * @return array{ok: bool, error?: string, sheet_count?: int, sheets?: array<int, array>}
@@ -78,25 +129,27 @@ class ManualReferenceController extends Controller
                 ];
             }
 
-            $f1 = $this->normalizeSlotText($s['front1_text'] ?? null);
-            $f2 = $this->normalizeSlotText($s['front2_text'] ?? null);
-            $b1 = $this->normalizeSlotText($s['back1_text'] ?? null);
-            $b2 = $this->normalizeSlotText($s['back2_text'] ?? null);
+            $row = ['sheet_no' => $sNo];
+            $hasAnyText = false;
 
-            if ($f1 === null && $f2 === null && $b1 === null && $b2 === null) {
+            foreach (ManualReferenceSheet::SLOT_PREFIXES as $prefix) {
+                $txt = $this->normalizeSlotText($s["{$prefix}_text"] ?? null);
+                $row["{$prefix}_text"] = $txt;
+                $row["{$prefix}_bold"] = $this->normalizeTokenArray($s["{$prefix}_bold"] ?? null);
+                $row["{$prefix}_icons"] = $this->normalizeTokenArray($s["{$prefix}_icons"] ?? null);
+                if ($txt !== null) {
+                    $hasAnyText = true;
+                }
+            }
+
+            if (!$hasAnyText) {
                 return [
                     'ok'    => false,
                     'error' => "Lembar {$sNo} wajib memiliki minimal 1 slot teks yang terisi (atau isi 'none' bila label kosong).",
                 ];
             }
 
-            $bySheetNo[$sNo] = [
-                'sheet_no'    => $sNo,
-                'front1_text' => $f1,
-                'front2_text' => $f2,
-                'back1_text'  => $b1,
-                'back2_text'  => $b2,
-            ];
+            $bySheetNo[$sNo] = $row;
         }
 
         for ($i = 1; $i <= $sheetCount; $i++) {
@@ -134,14 +187,18 @@ class ManualReferenceController extends Controller
 
         if ($includeSheets) {
             $arr['sheets'] = $ref->sheets->sortBy('sheet_no')->values()->map(function (ManualReferenceSheet $s) {
-                return [
-                    'id'          => (int) $s->id,
-                    'sheet_no'    => (int) $s->sheet_no,
-                    'front1_text' => $s->front1_text,
-                    'front2_text' => $s->front2_text,
-                    'back1_text'  => $s->back1_text,
-                    'back2_text'  => $s->back2_text,
+                $item = [
+                    'id'       => (int) $s->id,
+                    'sheet_no' => (int) $s->sheet_no,
                 ];
+                foreach (ManualReferenceSheet::SLOT_PREFIXES as $prefix) {
+                    $item["{$prefix}_text"] = $s->{"{$prefix}_text"};
+                    $bold = $s->{"{$prefix}_bold"};
+                    $icons = $s->{"{$prefix}_icons"};
+                    $item["{$prefix}_bold"] = is_array($bold) ? array_values($bold) : null;
+                    $item["{$prefix}_icons"] = is_array($icons) ? array_values($icons) : null;
+                }
+                return $item;
             })->all();
         }
 
@@ -218,17 +275,7 @@ class ManualReferenceController extends Controller
      */
     public function store(Request $request)
     {
-        $validated = $request->validate([
-            'name'                 => 'required|string|min:3|max:100',
-            'description'          => 'nullable|string|max:255',
-            'sheet_count'          => 'nullable|integer|min:1|max:' . ManualReference::MAX_SHEETS,
-            'sheets'               => 'required|array|min:1|max:' . ManualReference::MAX_SHEETS,
-            'sheets.*.sheet_no'    => 'nullable|integer|min:1|max:' . ManualReference::MAX_SHEETS,
-            'sheets.*.front1_text' => 'nullable|string|max:20000',
-            'sheets.*.front2_text' => 'nullable|string|max:20000',
-            'sheets.*.back1_text'  => 'nullable|string|max:20000',
-            'sheets.*.back2_text'  => 'nullable|string|max:20000',
-        ]);
+        $validated = $request->validate($this->sheetValidationRules());
 
         $prep = $this->prepareSheetsPayload($validated);
         if (!$prep['ok']) {
@@ -288,17 +335,7 @@ class ManualReferenceController extends Controller
             ], 404);
         }
 
-        $validated = $request->validate([
-            'name'                 => 'required|string|min:3|max:100',
-            'description'          => 'nullable|string|max:255',
-            'sheet_count'          => 'nullable|integer|min:1|max:' . ManualReference::MAX_SHEETS,
-            'sheets'               => 'required|array|min:1|max:' . ManualReference::MAX_SHEETS,
-            'sheets.*.sheet_no'    => 'nullable|integer|min:1|max:' . ManualReference::MAX_SHEETS,
-            'sheets.*.front1_text' => 'nullable|string|max:20000',
-            'sheets.*.front2_text' => 'nullable|string|max:20000',
-            'sheets.*.back1_text'  => 'nullable|string|max:20000',
-            'sheets.*.back2_text'  => 'nullable|string|max:20000',
-        ]);
+        $validated = $request->validate($this->sheetValidationRules());
 
         $prep = $this->prepareSheetsPayload($validated);
         if (!$prep['ok']) {
@@ -320,17 +357,19 @@ class ManualReferenceController extends Controller
             ]);
 
             foreach ($prep['sheets'] as $sheetData) {
+                $sheetFields = [];
+                foreach (ManualReferenceSheet::SLOT_PREFIXES as $prefix) {
+                    $sheetFields["{$prefix}_text"] = $sheetData["{$prefix}_text"];
+                    $sheetFields["{$prefix}_bold"] = $sheetData["{$prefix}_bold"];
+                    $sheetFields["{$prefix}_icons"] = $sheetData["{$prefix}_icons"];
+                }
+
                 ManualReferenceSheet::updateOrCreate(
                     [
                         'manual_reference_id' => $ref->id,
                         'sheet_no'            => $sheetData['sheet_no'],
                     ],
-                    [
-                        'front1_text' => $sheetData['front1_text'],
-                        'front2_text' => $sheetData['front2_text'],
-                        'back1_text'  => $sheetData['back1_text'],
-                        'back2_text'  => $sheetData['back2_text'],
-                    ]
+                    $sheetFields
                 );
             }
 

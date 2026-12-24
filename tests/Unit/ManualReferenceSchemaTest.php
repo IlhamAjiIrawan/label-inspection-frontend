@@ -35,6 +35,16 @@ class ManualReferenceSchemaTest extends TestCase
     {
         $this->assertTrue(Schema::hasTable('manual_references'));
         $this->assertTrue(Schema::hasTable('manual_reference_sheets'));
+        $this->assertTrue(Schema::hasColumns('manual_reference_sheets', [
+            'front1_bold',
+            'front2_bold',
+            'back1_bold',
+            'back2_bold',
+            'front1_icons',
+            'front2_icons',
+            'back1_icons',
+            'back2_icons',
+        ]));
         $this->assertTrue(Schema::hasColumns('checking_sessions', [
             'manual_reference_id',
             'is_manual_test',
@@ -89,6 +99,28 @@ class ManualReferenceSchemaTest extends TestCase
             '3' => 'BACK 1 TEXT',
             '4' => 'none',
         ], $sheet1->toSlotMap());
+
+        $sheet1->update([
+            'front1_bold'  => ['IMPORTADO POR:', 'MX:'],
+            'back1_icons'  => ['Machine Wash Cold Delicate', 'Do Not Bleach'],
+            'front1_icons' => [],
+        ]);
+        $sheet1->refresh();
+
+        $this->assertSame(['IMPORTADO POR:', 'MX:'], $sheet1->toBoldSlotMap()['1']);
+        $this->assertNull($sheet1->toBoldSlotMap()['2']);
+        $this->assertSame([], $sheet1->toIconSlotMap()['1']);
+        $this->assertNull($sheet1->toIconSlotMap()['2']);
+        $this->assertSame(['Machine Wash Cold Delicate', 'Do Not Bleach'], $sheet1->toIconSlotMap()['3']);
+
+        $boldPayload = ManualReferenceSheet::buildBoldLinesPayload(['IMPORTADO POR:']);
+        $this->assertSame([['text' => 'IMPORTADO POR:', 'is_bold' => true, 'bold_prefix' => null]], $boldPayload);
+
+        $iconPayload = ManualReferenceSheet::buildIconSummaryPayload(['Machine Wash Cold Delicate', 'Do Not Bleach']);
+        $this->assertSame(2, $iconPayload['icon_count']);
+        $this->assertTrue($iconPayload['is_manual']);
+        $this->assertSame('[Machine Wash Cold Delicate, Do Not Bleach]', $iconPayload['formatted_text']);
+        $this->assertTrue($iconPayload['icons'][0]['manual_symbol']);
 
         // Unique constraint (manual_reference_id, sheet_no)
         $this->expectException(QueryException::class);
@@ -195,5 +227,27 @@ class ManualReferenceSchemaTest extends TestCase
         $this->assertStringContainsString('CAZADORA', (string) $sheet->front2_text);
         $this->assertStringContainsString('MACHINE WASH COLD', (string) $sheet->back1_text);
         $this->assertStringContainsString('SECADO EN SECADORA A', (string) $sheet->back2_text);
+        $this->assertSame(['IMPORTADO POR:', 'MX:', 'CO:', 'AR:', 'BR:'], $sheet->front1_bold);
+        $this->assertSame([], $sheet->front1_icons);
+        $this->assertCount(5, $sheet->back1_icons);
+        $this->assertSame('Machine Wash Cold Delicate', $sheet->back1_icons[0]);
+
+        $presetsXs = ManualReference::where('is_preset', true)
+            ->where('name', 'Adidas Cazadora Size XS (1/2) — Ground Truth Manual')
+            ->get();
+
+        $this->assertCount(1, $presetsXs);
+        $presetXs = $presetsXs->first();
+        $this->assertSame(1, $presetXs->sheet_count);
+        $this->assertCount(1, $presetXs->sheets);
+
+        $sheetXs = $presetXs->sheets->first();
+        $this->assertStringContainsString('IMPORTADO POR:', (string) $sheetXs->front1_text);
+        $this->assertStringContainsString('EXCH/EXTRA', (string) $sheetXs->front2_text);
+        $this->assertStringContainsString('TAM: PP', (string) $sheetXs->front2_text);
+        $this->assertStringContainsString('MACHINE WASH COLD', (string) $sheetXs->back1_text);
+        $this->assertStringContainsString('SECADO EN SECADORA A', (string) $sheetXs->back2_text);
+        $this->assertSame(['PT:', 'FR:', 'EN:', 'ES:'], $sheetXs->back1_bold);
+        $this->assertCount(5, $sheetXs->back1_icons);
     }
 }

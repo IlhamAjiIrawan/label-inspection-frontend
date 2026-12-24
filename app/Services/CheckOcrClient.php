@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\CheckingSession;
+use App\Models\ManualReferenceSheet;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\RequestException;
@@ -94,6 +95,31 @@ class CheckOcrClient
                         $referenceText = $txt;
                         break;
                     }
+                }
+
+                $boldSlotMap = $sheet->toBoldSlotMap();
+                $manualBoldMap = [];
+                foreach ($boldSlotMap as $slotKey => $tokens) {
+                    if (is_array($tokens) && !empty($tokens)) {
+                        $builtBold = ManualReferenceSheet::buildBoldLinesPayload($tokens);
+                        if (!empty($builtBold)) {
+                            $manualBoldMap[(int) $slotKey] = $builtBold;
+                        }
+                    }
+                }
+                if (!empty($manualBoldMap)) {
+                    $referenceBoldLines = $manualBoldMap;
+                }
+
+                $iconSlotMap = $sheet->toIconSlotMap();
+                $manualIconMap = [];
+                foreach ($iconSlotMap as $slotKey => $labels) {
+                    if (is_array($labels)) {
+                        $manualIconMap[(int) $slotKey] = ManualReferenceSheet::buildIconSummaryPayload($labels);
+                    }
+                }
+                if (!empty($manualIconMap)) {
+                    $referenceIconSummaries = $manualIconMap;
                 }
             }
         } else {
@@ -197,6 +223,8 @@ class CheckOcrClient
             // FIX_WRONG_REFERENCE (2026-10-07): ringkas map per slot (bukan teks penuh).
             'ref_texts_slots' => $referenceTexts ? array_keys($referenceTexts) : [],
             'ref_texts_lens'  => $referenceTexts ? array_map('strlen', array_values($referenceTexts)) : [],
+            'ref_bold_slots'  => $referenceBoldLines ? array_keys($referenceBoldLines) : [],
+            'ref_icon_slots'  => $referenceIconSummaries ? array_keys($referenceIconSummaries) : [],
         ]);
 
         try {

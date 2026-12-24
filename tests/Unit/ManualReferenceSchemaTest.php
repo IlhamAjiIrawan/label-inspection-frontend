@@ -249,5 +249,87 @@ class ManualReferenceSchemaTest extends TestCase
         $this->assertStringContainsString('SECADO EN SECADORA A', (string) $sheetXs->back2_text);
         $this->assertSame(['PT:', 'FR:', 'EN:', 'ES:'], $sheetXs->back1_bold);
         $this->assertCount(5, $sheetXs->back1_icons);
+
+        $presetsAmst = ManualReference::where('is_preset', true)
+            ->where('name', 'Adidas Amsterdam Page 1/4 Multi-Script — Ground Truth Manual')
+            ->get();
+
+        $this->assertCount(1, $presetsAmst);
+        $presetAmst = $presetsAmst->first();
+        $this->assertSame(1, $presetAmst->sheet_count);
+        $this->assertCount(1, $presetAmst->sheets);
+
+        $sheetAmst = $presetAmst->sheets->first();
+        $this->assertStringContainsString('ET: LOPUTUSVAHENDIT MITTE', (string) $sheetAmst->front1_text);
+        $this->assertStringContainsString('بلد المنشأ : اندونسيا', (string) $sheetAmst->front2_text);
+        $this->assertStringContainsString('DE: KEINEN WEICHSPUELER', (string) $sheetAmst->back1_text);
+        $this->assertStringContainsString('NL: GEEN WASVERZACHTER', (string) $sheetAmst->back2_text);
+        $this->assertSame(['ET:', 'LV:', 'LT:', 'PL:', 'UK:'], $sheetAmst->front1_bold);
+        $this->assertSame(['NL:', 'DA:', 'SV:', 'FI:', 'NO:'], $sheetAmst->back2_bold);
+        $this->assertCount(5, $sheetAmst->front2_icons);
+        $this->assertSame([], $sheetAmst->back1_icons);
+
+        $presetsGlove = ManualReference::where('is_preset', true)
+            ->where('name', 'Adidas Glove Page 2/4 Multi-Script — Ground Truth Manual')
+            ->get();
+
+        $this->assertCount(1, $presetsGlove);
+        $presetGlove = $presetsGlove->first();
+        $this->assertSame(1, $presetGlove->sheet_count);
+        $this->assertCount(1, $presetGlove->sheets);
+
+        $sheetGlove = $presetGlove->sheets->first();
+        $this->assertStringContainsString('DE: VORDERSEITE: 87% POLYAMID', (string) $sheetGlove->front1_text);
+        $this->assertStringContainsString('NEMUDOMA VZEMITE IZ', (string) $sheetGlove->front2_text);
+        $this->assertStringContainsString('EL: ΜΗ ΧΡΗΣΙΜΟΠΟΙΕΙΤΕ ΜΑΛΑΚΤΙΚΑ', (string) $sheetGlove->back1_text);
+        $this->assertStringContainsString('KK: ЖҰМСАРТАТЫН ШАЙҚАҒЫШ', (string) $sheetGlove->back2_text);
+        $this->assertSame(['DE:', 'FR:', 'ES:'], $sheetGlove->front1_bold);
+        $this->assertSame(['CS:', 'SK:', 'HU:', 'RO:', 'SL:'], $sheetGlove->front2_bold);
+        $this->assertSame(['EL:', 'TR:', 'RU:', 'BG:', 'HR:'], $sheetGlove->back1_bold);
+        $this->assertSame(['KK:', 'SR:', 'AR:', 'EN (US):', 'EN (EU):'], $sheetGlove->back2_bold);
+        $this->assertSame([], $sheetGlove->front1_icons);
+        $this->assertSame([], $sheetGlove->back2_icons);
+
+        $presetsGlove3 = ManualReference::where('is_preset', true)
+            ->where('name', 'Adidas Glove Page 3/4 Multi-Script — Ground Truth Manual')
+            ->get();
+
+        $this->assertCount(1, $presetsGlove3);
+        $presetGlove3 = $presetsGlove3->first();
+        $this->assertSame(1, $presetGlove3->sheet_count);
+        $this->assertCount(1, $presetGlove3->sheets);
+
+        $sheetGlove3 = $presetGlove3->sheets->first();
+        $this->assertStringContainsString('VNUTORNÁ: 100% POLYESTER', (string) $sheetGlove3->front1_text);
+        $this->assertStringContainsString('Page 3/4', (string) $sheetGlove3->front2_text);
+        $this->assertStringContainsString('ÕLATÄIDIS:', (string) $sheetGlove3->back1_text);
+        $this->assertStringContainsString('UK: ПЕРЕДНЯ ЧАСТИНА ОБОЛОНКИ:', (string) $sheetGlove3->back2_text);
+        $this->assertSame(['CS:', 'SK:', 'HU:', 'RO:'], $sheetGlove3->front1_bold);
+        $this->assertSame(['PT:', 'IT:', 'NL:', 'DA:'], $sheetGlove3->front2_bold);
+        $this->assertSame(['SV:', 'FI:', 'NO:', 'ET:'], $sheetGlove3->back1_bold);
+        $this->assertSame(['LV:', 'LT:', 'PL:', 'UK:'], $sheetGlove3->back2_bold);
+        $this->assertSame([], $sheetGlove3->front1_icons);
+        $this->assertSame([], $sheetGlove3->back2_icons);
+
+        $presetsGlove4 = ManualReference::where('is_preset', true)
+            ->where('name', 'Adidas Glove Page 4/4 Multi-Script — Ground Truth Manual')
+            ->get();
+
+        $this->assertCount(1, $presetsGlove4);
+        $presetGlove4 = $presetsGlove4->first();
+        $this->assertSame(1, $presetGlove4->sheet_count);
+        $this->assertCount(1, $presetGlove4->sheets);
+
+        $sheetGlove4 = $presetGlove4->sheets->first();
+        $this->assertSame('none', $sheetGlove4->front1_text);
+        $this->assertStringContainsString('Page 4/4', (string) $sheetGlove4->front2_text);
+        $this->assertStringContainsString('BG: ПРЕДНИЦА: 87% НАЙЛОН', (string) $sheetGlove4->back1_text);
+        $this->assertStringContainsString('Oreškovićeva 6 H, 10000 Zagreb', (string) $sheetGlove4->back2_text);
+        $this->assertNull($sheetGlove4->front1_bold);
+        $this->assertSame(['SL:', 'EL:', 'TR:', 'RU:'], $sheetGlove4->front2_bold);
+        $this->assertSame(['BG:', 'HR:', 'KK:', 'SR:'], $sheetGlove4->back1_bold);
+        $this->assertSame(['AR:', 'UK:', 'HR:', 'EG:'], $sheetGlove4->back2_bold);
+        $this->assertSame([], $sheetGlove4->front1_icons);
+        $this->assertSame([], $sheetGlove4->back2_icons);
     }
 }

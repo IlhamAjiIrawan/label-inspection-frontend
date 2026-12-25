@@ -275,6 +275,8 @@ class CheckOcrCallbackController extends Controller
             // punct_ignored_count = jumlah diff punct-only yang difilter.
             'similarity.numeric_diff' => 'nullable|boolean',
             'similarity.punct_ignored_count' => 'nullable|integer|min:0|max:10000',
+            'similarity.diacritic_diff_count' => 'nullable|integer|min:0|max:10000',
+            'similarity.diacritic_fold_mode' => 'nullable|string|in:off,warn,tolerant',
             // Fase 1 Bold Compare (Mode warn/fail — aditif).
             'similarity.bold_diff' => 'nullable|boolean',
             'similarity.bold_compare_mode' => 'nullable|string|in:off,warn,fail',

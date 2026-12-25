@@ -2470,6 +2470,9 @@
             if (sim && Number(sim.punct_ignored_count || 0) > 0) {
                 metaBadges.push({ text: Number(sim.punct_ignored_count) + ' perbedaan tanda baca/spasi diabaikan', tone: 'neutral' });
             }
+            if (sim && Number(sim.diacritic_diff_count || 0) > 0) {
+                metaBadges.push({ text: Number(sim.diacritic_diff_count) + ' kata berbeda diakritik/aksen ditoleransi', tone: 'warn' });
+            }
             if (sim && (sim.critical_count != null || sim.minor_count != null)) {
                 metaBadges.push({ text: 'Critical: ' + (sim.critical_count != null ? sim.critical_count : 0) + ' · Minor: ' + (sim.minor_count != null ? sim.minor_count : 0), tone: 'neutral' });
             }
